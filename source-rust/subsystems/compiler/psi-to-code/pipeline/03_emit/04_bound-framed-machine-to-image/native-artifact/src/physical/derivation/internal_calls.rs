@@ -174,7 +174,7 @@ pub(super) fn derive_boundary_internal_call_child(
         .site(machine, site)
         .ok_or("selected boundary has no admitted invocation")?;
     let boundary = &call.boundary;
-    let completion_receipts = call.receipts.as_slice();
+    let completion_receipts = call.receipts.as_ref();
     let semantic_site = match occurrence.invocation_site() {
         InvocationSite::InvokeNoNormal(_) | InvocationSite::Cleanup { .. } => {
             return Err("invocation cannot acquire boundary selection authority");

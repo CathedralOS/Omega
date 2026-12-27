@@ -343,14 +343,14 @@ impl NativeImageArchive {
             crate::native_artifact_error("physical publication", "missing admitted boundary calls")
         })?;
         if calls.native_digest != providers.native_bindings.identity_digest()
-            || calls.calling != providers.native_calling
+            || calls.calling.as_ref() != providers.native_calling.as_slice()
         {
             return Err(crate::native_artifact_error(
                 "native image providers",
                 "published object changed its native binding or calling authority",
             ));
         }
-        let selected_provider_plans = calls.plans.clone();
+        let selected_provider_plans = std::sync::Arc::clone(&calls.plans);
         let boundary_application_coverage = calls.operations.coverage.clone();
         let coverage = boundary_application_coverage.as_ref().ok_or_else(|| {
             crate::native_artifact_error(
@@ -556,7 +556,7 @@ pub struct NativeArtifactParts<Image = image_emission::ExecutableImage> {
     pub image: Image, // Parameterized so the same carrier moves from `ExecutableImageEmissionRequest` to emitted `ExecutableImage` / `RequestedDynamicElfImage`.
     pub selected_provider_closure_report_identity: u64, // Non-zero report identity for the selected provider closure.
     pub selected_provider_closure_digest: NativeSelectedProviderClosureDigest,
-    pub selected_provider_plans: Vec<NativeSelectedProviderPlan>, // Sorted strictly by `report_identity` with deduplicated `requirement_identities`.
+    pub selected_provider_plans: std::sync::Arc<[NativeSelectedProviderPlan]>, // Sorted strictly by `report_identity` with deduplicated `requirement_identities`.
     pub provider_executions: Vec<NativeProviderExecution>, // Canonical order by `(requirement_identity, plan_report_identity, exec_report_identity)`.
     pub native_bindings: native_binding_admission::RetainedNativeBindings,
     pub native_calling: Vec<calling_conventions::BoundaryCallingApplication>,

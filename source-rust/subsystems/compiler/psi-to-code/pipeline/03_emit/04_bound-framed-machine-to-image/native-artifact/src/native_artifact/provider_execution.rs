@@ -130,9 +130,9 @@ pub(super) fn replay_provider_executions(
     let calls = admission
         .calls()
         .ok_or(ProviderExecutionReplayError::MissingForeignOperationOwner)?;
-    if calls.plans != selected_provider_plans
+    if calls.plans.as_ref() != selected_provider_plans
         || calls.native_digest != native_bindings.identity_digest()
-        || calls.calling != native_calling
+        || calls.calling.as_ref() != native_calling
     {
         return Err(ProviderExecutionReplayError::Shared(
             "native archive changed the admitted bindings or calling applications",
