@@ -683,10 +683,13 @@ machine validate_one_dependency_acquisition(
                                 false -> PKG_ERR_ACQ_REACH_MISMATCH,
                                 true -> {
                                     let edge: PackageEdgeRecord = edges[edge_hit.index];
-                                    match {
-                                        edge.max_reach != acquisition.max_reach -> PKG_ERR_ACQ_REACH_MISMATCH,
-                                        edge.target_id != acquisition.package_id -> PKG_ERR_ACQ_ALIAS_OR_PURPOSE_MISMATCH,
-                                        _ -> PKG_OK
+                                    match edge.max_reach == acquisition.max_reach {
+                                        false -> PKG_ERR_ACQ_REACH_MISMATCH,
+                                        true ->
+                                            match edge.target_id == acquisition.package_id {
+                                                false -> PKG_ERR_ACQ_ALIAS_OR_PURPOSE_MISMATCH,
+                                                true -> PKG_OK
+                                            }
                                     }
                                 }
                             }
