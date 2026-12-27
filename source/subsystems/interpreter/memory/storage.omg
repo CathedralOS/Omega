@@ -14,6 +14,7 @@ use {interpreter_byte_sequences}/predicates/predicate.omg as bs_pred;
 use {interpreter_byte_sequences}/access/storage.omg as bs_store;
 use {interpreter_byte_sequences}/access/write.omg as bs_write;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
+use {interpreter_memory_extents}/loans_and_claims.omg as lc;
 use {interpreter_storage_access}/storage_access.omg as sa_check;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
@@ -993,6 +994,57 @@ public data GuestStorageAddr [copy] {
     byte_len: u32;
 }
 
+public data ActivationFrameRange [copy] {
+    frame_depth: u64;
+    start_index: u64;
+}
+
+public data ActivationGrant [copy] {
+    frame_depth: u64;
+    machine_id: u64;
+    backing_root_id: u64;
+    site_id: u64;
+    claim_type: u64;
+    claim_id: u64;
+    split_active: bool8;
+    split_lower_id: u64;
+    split_upper_id: u64;
+    capacity: u64;
+    committed: u64;
+    arena_offset: u64;
+}
+
+public data ActivationDescriptor [copy] {
+    descriptor_root_id: u64;
+    descriptor_path: PathKey;
+    backing_root_id: u64;
+    claim_type: u64;
+    claim_id: u64;
+    frame_depth: u64;
+    machine_id: u64;
+    active: bool8;
+}
+
+public data SplitClaimResult [copy] {
+    malformed: bool8;
+    covered: bool8;
+    backing_root_id: u64;
+    claim_type: u64;
+    arena_offset: u64;
+    committed: u64;
+    capacity: u64;
+}
+
+public data MergeClaimResult [copy] {
+    malformed: bool8;
+    covered: bool8;
+    backing_root_id: u64;
+    claim_type: u64;
+    arena_offset: u64;
+    committed: u64;
+    capacity: u64;
+}
+
 public data InterpreterState [linear] {
     entry_result: EntryResult;
     prepared_record: PreparedRecord;
@@ -1155,6 +1207,17 @@ public data InterpreterState [linear] {
     guest_storage_addrs: OptionalBuffer<GuestStorageAddr>;
     guest_storage_addr_count: u64;
 
+    // Per-frame dynamic activation storage claim ledger, grants, and descriptors (opcodes 127-130).
+    activation_claims: OptionalBuffer<|lc|::ActivationClaim>;
+    activation_claim_count: u64;
+    activation_claim_next_id: u64;
+    activation_claim_frames: OptionalBuffer<ActivationFrameRange>;
+    activation_claim_frame_count: u64;
+    activation_grants: OptionalBuffer<ActivationGrant>;
+    activation_grant_count: u64;
+    activation_descriptors: OptionalBuffer<ActivationDescriptor>;
+    activation_descriptor_count: u64;
+
     // Reusable queue for pop_frame backing-root discovery.
     backing_roots: OptionalBuffer<u64>;
 
@@ -1271,6 +1334,11 @@ public machine create_interpreter_state(
                             guest_storage_cursor: 0x10000000u32,
                             guest_machine_addr_count: 0u64,
                             guest_storage_addr_count: 0u64,
+                            activation_claim_count: 0u64,
+                            activation_claim_next_id: 0u64,
+                            activation_claim_frame_count: 0u64,
+                            activation_grant_count: 0u64,
+                            activation_descriptor_count: 0u64,
                             work: |meter|::WorkMeter { .. },
                             next_root_id: 0u64,
                             host_adapters: opt_empty::<HostAdapterSlot>(),
@@ -1316,7 +1384,11 @@ public machine create_interpreter_state(
                             cleanup_place_quals: opt_empty::<ArgumentQualifications>(),
                             tracked_paths: opt_empty::<TrackedPathEntry>(),
                             guest_machine_addrs: opt_empty::<GuestMachineAddr>(),
-                            guest_storage_addrs: opt_empty::<GuestStorageAddr>()
+                            guest_storage_addrs: opt_empty::<GuestStorageAddr>(),
+                            activation_claims: opt_empty::<|lc|::ActivationClaim>(),
+                            activation_claim_frames: opt_empty::<ActivationFrameRange>(),
+                            activation_grants: opt_empty::<ActivationGrant>(),
+                            activation_descriptors: opt_empty::<ActivationDescriptor>()
                         }
                     }
                 }
@@ -1412,6 +1484,11 @@ public machine release_interpreter_state(
         guest_storage_cursor as _,
         guest_machine_addr_count as _,
         guest_storage_addr_count as _,
+        activation_claim_count as _,
+        activation_claim_next_id as _,
+        activation_claim_frame_count as _,
+        activation_grant_count as _,
+        activation_descriptor_count as _,
         work as _,
         next_root_id as _,
         host_adapters,
@@ -1457,8 +1534,16 @@ public machine release_interpreter_state(
         cleanup_place_quals,
         tracked_paths,
         guest_machine_addrs,
-        guest_storage_addrs
+        guest_storage_addrs,
+        activation_claims,
+        activation_claim_frames,
+        activation_grants,
+        activation_descriptors
     } = move vm;
+    opt_release::<ActivationDescriptor>(move activation_descriptors);
+    opt_release::<ActivationGrant>(move activation_grants);
+    opt_release::<ActivationFrameRange>(move activation_claim_frames);
+    opt_release::<|lc|::ActivationClaim>(move activation_claims);
     opt_release::<GuestStorageAddr>(move guest_storage_addrs);
     opt_release::<GuestMachineAddr>(move guest_machine_addrs);
     opt_release::<TrackedPathEntry>(move tracked_paths);
@@ -1835,6 +1920,15 @@ public machine reset_run_buffers(
     vm.guest_machine_addr_count = 0u64;
     opt_clear::<GuestStorageAddr>(@mutable vm.guest_storage_addrs);
     vm.guest_storage_addr_count = 0u64;
+    opt_clear::<|lc|::ActivationClaim>(@mutable vm.activation_claims);
+    vm.activation_claim_count = 0u64;
+    vm.activation_claim_next_id = 0u64;
+    opt_clear::<ActivationFrameRange>(@mutable vm.activation_claim_frames);
+    vm.activation_claim_frame_count = 0u64;
+    opt_clear::<ActivationGrant>(@mutable vm.activation_grants);
+    vm.activation_grant_count = 0u64;
+    opt_clear::<ActivationDescriptor>(@mutable vm.activation_descriptors);
+    vm.activation_descriptor_count = 0u64;
 }
 
 machine is_power_of_two(
@@ -4707,6 +4801,7 @@ public machine pop_frame(
     let frames_ro: @[CallFrame] = |dyn|::as_slice::<CallFrame>(@vm.frames);
     let outcome: bool8 = match {
         index >= frames_ro.length || vm.frame_depth != index + 1u64 -> false,
+        has_activation_claims_at_or_above(vm, index) -> false,
         _ -> {
             let base: u64 = frames_ro[index].root_base;
             let no_normal: bool8 = frames_ro[index].no_normal;
@@ -9033,6 +9128,788 @@ public machine alloc_guest_storage_address(
         }
     }
     ;
+    outcome
+}
+
+machine find_activation_site_loop(
+    grants: @[ActivationGrant],
+    frame_depth: u64,
+    machine_id: u64,
+    site_id: u64,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires limit <= grants.length, index <= limit
+    terminates by limit - index
+    reaches none
+{
+    transition {
+        index >= limit -> false,
+        grants[index].frame_depth == frame_depth && grants[index].machine_id == machine_id && grants[index].site_id == site_id -> true,
+        _ -> find_activation_site_loop(grants, frame_depth, machine_id, site_id, index + 1u64, limit)
+    }
+}
+
+public machine activation_has_site_grant(
+    vm: @InterpreterState,
+    frame_depth: u64,
+    machine_id: u64,
+    site_id: u64
+) -> bool8
+    reaches none
+{
+    let count: u64 = vm.activation_grant_count;
+    let grants: @[ActivationGrant] = opt_as_slice::<ActivationGrant>(@vm.activation_grants);
+    transition count <= grants.length {
+        true -> find_activation_site_loop(grants, frame_depth, machine_id, site_id, 0u64, count),
+        false -> true
+    }
+}
+
+machine find_activation_grant_loop(
+    grants: @[ActivationGrant],
+    backing_root_id: u64,
+    index: u64,
+    limit: u64
+) -> IndexLookupResult
+    requires limit <= grants.length, index <= limit
+    terminates by limit - index
+    reaches none
+{
+    transition {
+        index >= limit -> IndexLookupResult { found: false, index: 0u64 },
+        grants[index].backing_root_id == backing_root_id -> IndexLookupResult { found: true, index: index },
+        _ -> find_activation_grant_loop(grants, backing_root_id, index + 1u64, limit)
+    }
+}
+
+machine find_activation_desc_loop(
+    descs: @[ActivationDescriptor],
+    desc_root_id: u64,
+    desc_path: @PathKey,
+    index: u64,
+    limit: u64
+) -> IndexLookupResult
+    requires limit <= descs.length, index <= limit
+    terminates by limit - index
+    reaches none
+{
+    let outcome: IndexLookupResult = match index >= limit {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match descs[index].active && descs[index].descriptor_root_id == desc_root_id && path_equal_ref(@descs[index].descriptor_path, desc_path) {
+                true -> IndexLookupResult { found: true, index: index },
+                false -> find_activation_desc_loop(descs, desc_root_id, desc_path, index + 1u64, limit)
+            }
+    };
+    outcome
+}
+
+machine has_other_activation_desc_loop(
+    descs: @[ActivationDescriptor],
+    backing_root_id: u64,
+    exclude_root: u64,
+    exclude_path: @PathKey,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires limit <= descs.length, index <= limit
+    terminates by limit - index
+    reaches none
+{
+    let outcome: bool8 = match index >= limit {
+        true -> false,
+        false ->
+            match descs[index].active && descs[index].backing_root_id == backing_root_id && !(descs[index].descriptor_root_id == exclude_root
+                    && path_equal_ref(@descs[index].descriptor_path, exclude_path)) {
+                true -> true,
+                false -> has_other_activation_desc_loop(descs, backing_root_id, exclude_root, exclude_path, index + 1u64, limit)
+            }
+    };
+    outcome
+}
+
+machine has_grant_at_or_above_loop(
+    grants: @[ActivationGrant],
+    min_frame_depth: u64,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires limit <= grants.length, index <= limit
+    terminates by limit - index
+    reaches none
+{
+    transition {
+        index >= limit -> false,
+        grants[index].frame_depth >= min_frame_depth -> true,
+        _ -> has_grant_at_or_above_loop(grants, min_frame_depth, index + 1u64, limit)
+    }
+}
+
+machine has_activation_claims_at_or_above(
+    vm: @InterpreterState,
+    min_frame_depth: u64
+) -> bool8
+    reaches none
+{
+    let frame_count: u64 = vm.activation_claim_frame_count;
+    let frames: @[ActivationFrameRange] = opt_as_slice::<ActivationFrameRange>(@vm.activation_claim_frames);
+    let grant_count: u64 = vm.activation_grant_count;
+    let grants: @[ActivationGrant] = opt_as_slice::<ActivationGrant>(@vm.activation_grants);
+    let frame_live: bool8 = match frame_count > 0u64 && frame_count <= frames.length {
+        true -> frames[frame_count - 1u64].frame_depth >= min_frame_depth,
+        false -> frame_count > 0u64
+    };
+    let grant_live: bool8 = match grant_count <= grants.length {
+        true -> has_grant_at_or_above_loop(grants, min_frame_depth, 0u64, grant_count),
+        false -> true
+    };
+    frame_live || grant_live
+}
+
+machine swap_remove_activation_grant(
+    vm: @mutable InterpreterState,
+    index: u64
+) -> bool8
+    reaches none
+{
+    let count: u64 = vm.activation_grant_count;
+    let outcome: bool8 = match @mutable vm.activation_grants.inner {
+        OptionalBufferInner::Empty -> false,
+        OptionalBufferInner::Live { buffer } -> {
+            let grants: @mutable [ActivationGrant] = |dyn|::as_mut_slice::<ActivationGrant>(@mutable buffer);
+            match index < count && count <= grants.length {
+                false -> false,
+                true -> {
+                    let last: u64 = count - 1u64;
+                    match index < last {
+                        true -> {
+                            grants[index] = grants[last];
+                        },
+                        false -> {}
+                    };
+                    vm.activation_grant_count = last;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine swap_remove_activation_desc(
+    vm: @mutable InterpreterState,
+    index: u64
+) -> bool8
+    reaches none
+{
+    let count: u64 = vm.activation_descriptor_count;
+    let outcome: bool8 = match @mutable vm.activation_descriptors.inner {
+        OptionalBufferInner::Empty -> false,
+        OptionalBufferInner::Live { buffer } -> {
+            let descs: @mutable [ActivationDescriptor] = |dyn|::as_mut_slice::<ActivationDescriptor>(@mutable buffer);
+            match index < count && count <= descs.length {
+                false -> false,
+                true -> {
+                    let last: u64 = count - 1u64;
+                    match index < last {
+                        true -> {
+                            descs[index] = descs[last];
+                        },
+                        false -> {}
+                    };
+                    vm.activation_descriptor_count = last;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine ledger_establish_in_tail(
+    slot: @mutable OptionalBuffer<|lc|::ActivationClaim>,
+    frame_start: u64,
+    frame_len: u64,
+    next_id: u64,
+    site_id: u64,
+    bound: u64,
+    committed: u64
+) -> |lc|::ClaimLedgerOpResult
+    reaches none
+{
+    let fail: |lc|::ClaimLedgerOpResult = |lc|::ClaimLedgerOpResult {
+        status: |lc|::LC_ERR_CAPACITY,
+        new_len: frame_len,
+        next_id: next_id,
+        id_a: 0u64,
+        id_b: 0u64
+    };
+    let outcome: |lc|::ClaimLedgerOpResult = match @mutable slot.inner {
+        OptionalBufferInner::Empty -> fail,
+        OptionalBufferInner::Live { buffer } -> {
+            let claims: @mutable [|lc|::ActivationClaim] = |dyn|::as_mut_slice::<|lc|::ActivationClaim>(@mutable buffer);
+            let claims_len: u64 = claims.length;
+            match frame_start <= claims_len && frame_len <= claims_len - frame_start {
+                false -> fail,
+                true -> |lc|::ledger_establish(@mutable claims[frame_start..claims_len], frame_len, next_id, site_id, 0u64, bound, 1u64, committed)
+            }
+        }
+    };
+    outcome
+}
+
+machine ledger_release_in_tail(
+    slot: @OptionalBuffer<|lc|::ActivationClaim>,
+    frame_start: u64,
+    frame_len: u64,
+    next_id: u64,
+    claim_id: u64
+) -> |lc|::ClaimLedgerOpResult
+    reaches none
+{
+    let fail: |lc|::ClaimLedgerOpResult = |lc|::ClaimLedgerOpResult {
+        status: |lc|::LC_ERR_NOT_LIVE,
+        new_len: frame_len,
+        next_id: next_id,
+        id_a: 0u64,
+        id_b: 0u64
+    };
+    let outcome: |lc|::ClaimLedgerOpResult = match @slot.inner {
+        OptionalBufferInner::Empty -> fail,
+        OptionalBufferInner::Live { buffer } -> {
+            let claims: @[|lc|::ActivationClaim] = |dyn|::as_slice::<|lc|::ActivationClaim>(buffer);
+            let claims_len: u64 = claims.length;
+            match frame_start <= claims_len && frame_len <= claims_len - frame_start {
+                false -> fail,
+                true -> |lc|::ledger_release(@claims[frame_start..claims_len], frame_len, next_id, claim_id)
+            }
+        }
+    };
+    outcome
+}
+
+machine ledger_split_in_tail(
+    slot: @mutable OptionalBuffer<|lc|::ActivationClaim>,
+    frame_start: u64,
+    frame_len: u64,
+    next_id: u64,
+    claim_id: u64,
+    committed_at: u64,
+    bound_at: u64
+) -> |lc|::ClaimLedgerOpResult
+    reaches none
+{
+    let fail: |lc|::ClaimLedgerOpResult = |lc|::ClaimLedgerOpResult {
+        status: |lc|::LC_ERR_CAPACITY,
+        new_len: frame_len,
+        next_id: next_id,
+        id_a: 0u64,
+        id_b: 0u64
+    };
+    let outcome: |lc|::ClaimLedgerOpResult = match @mutable slot.inner {
+        OptionalBufferInner::Empty -> fail,
+        OptionalBufferInner::Live { buffer } -> {
+            let claims: @mutable [|lc|::ActivationClaim] = |dyn|::as_mut_slice::<|lc|::ActivationClaim>(@mutable buffer);
+            let claims_len: u64 = claims.length;
+            match frame_start <= claims_len && frame_len <= claims_len - frame_start {
+                false -> fail,
+                true -> |lc|::ledger_split_claim(@mutable claims[frame_start..claims_len], frame_len, next_id, claim_id, committed_at, bound_at)
+            }
+        }
+    };
+    outcome
+}
+
+machine ledger_merge_in_tail(
+    slot: @mutable OptionalBuffer<|lc|::ActivationClaim>,
+    frame_start: u64,
+    frame_len: u64,
+    next_id: u64,
+    lower_id: u64,
+    upper_id: u64
+) -> |lc|::ClaimLedgerOpResult
+    reaches none
+{
+    let fail: |lc|::ClaimLedgerOpResult = |lc|::ClaimLedgerOpResult {
+        status: |lc|::LC_ERR_NOT_LIVE,
+        new_len: frame_len,
+        next_id: next_id,
+        id_a: 0u64,
+        id_b: 0u64
+    };
+    let outcome: |lc|::ClaimLedgerOpResult = match @mutable slot.inner {
+        OptionalBufferInner::Empty -> fail,
+        OptionalBufferInner::Live { buffer } -> {
+            let claims: @mutable [|lc|::ActivationClaim] = |dyn|::as_mut_slice::<|lc|::ActivationClaim>(@mutable buffer);
+            let claims_len: u64 = claims.length;
+            match frame_start <= claims_len && frame_len <= claims_len - frame_start {
+                false -> fail,
+                true -> |lc|::ledger_merge_claims(@mutable claims[frame_start..claims_len], frame_len, next_id, lower_id, upper_id)
+            }
+        }
+    };
+    outcome
+}
+
+public machine activation_establish(
+    vm: @mutable InterpreterState,
+    frame_depth: u64,
+    machine_id: u64,
+    site_id: u64,
+    backing_root_id: u64,
+    claim_type: u64,
+    bound: u64,
+    committed: u64,
+    arena_offset: u64,
+    desc_root_id: u64,
+    desc_path: PathKey
+) -> u64
+    reaches |vmem|::OsPageMemory
+{
+    let count: u64 = vm.activation_claim_count;
+    let frame_count: u64 = vm.activation_claim_frame_count;
+    let grant_count: u64 = vm.activation_grant_count;
+    let desc_count: u64 = vm.activation_descriptor_count;
+    let frames_ro: @[ActivationFrameRange] = opt_as_slice::<ActivationFrameRange>(@vm.activation_claim_frames);
+    let need_frame: bool8 = match frame_count == 0u64 {
+        true -> true,
+        false -> frame_count <= frames_ro.length && frames_ro[frame_count - 1u64].frame_depth != frame_depth
+    };
+    let frame_order_ok: bool8 = match frame_count == 0u64 {
+        true -> true,
+        false -> frame_count <= frames_ro.length && frames_ro[frame_count - 1u64].frame_depth <= frame_depth
+    };
+    let frame_start: u64 = match need_frame {
+        true -> count,
+        false ->
+            match frame_count > 0u64 && frame_count <= frames_ro.length {
+                true -> frames_ro[frame_count - 1u64].start_index,
+                false -> count +| 1u64
+            }
+    };
+    let next_frame_count: u64 = match need_frame {
+        true -> frame_count +| 1u64,
+        false -> frame_count
+    };
+    let outcome: u64 = match {
+        backing_root_id == 0u64 || desc_root_id == 0u64 || !path_is_valid(@desc_path) || !frame_order_ok || frame_start > count -> 0u64,
+        count == MAX_U64 || grant_count == MAX_U64 || desc_count == MAX_U64 || (need_frame && frame_count == MAX_U64) -> 0u64,
+        !opt_ensure_len_zeroed_in_place::<|lc|::ActivationClaim>(@mutable vm.activation_claims, count + 1u64) -> 0u64,
+        need_frame && !opt_ensure_len_zeroed_in_place::<ActivationFrameRange>(@mutable vm.activation_claim_frames, next_frame_count) -> 0u64,
+        !opt_ensure_len_zeroed_in_place::<ActivationGrant>(@mutable vm.activation_grants, grant_count + 1u64) -> 0u64,
+        !opt_ensure_len_zeroed_in_place::<ActivationDescriptor>(@mutable vm.activation_descriptors, desc_count + 1u64) -> 0u64,
+        _ -> {
+            let res: |lc|::ClaimLedgerOpResult = ledger_establish_in_tail(
+                @mutable vm.activation_claims,
+                frame_start,
+                count - frame_start,
+                vm.activation_claim_next_id,
+                site_id,
+                bound,
+                committed
+            );
+            match res.status != |lc|::LC_OK || res.id_a == 0u64 || res.new_len > MAX_U64 - frame_start {
+                true -> 0u64,
+                false -> {
+                    let frame_ok: bool8 = match need_frame {
+                        false -> true,
+                        true ->
+                            opt_set_at::<ActivationFrameRange>(
+                                @mutable vm.activation_claim_frames,
+                                frame_count,
+                                ActivationFrameRange { frame_depth: frame_depth, start_index: frame_start }
+                            )
+                    };
+                    let grant_ok: bool8 = opt_set_at::<ActivationGrant>(
+                        @mutable vm.activation_grants,
+                        grant_count,
+                        ActivationGrant {
+                            frame_depth: frame_depth,
+                            machine_id: machine_id,
+                            backing_root_id: backing_root_id,
+                            site_id: site_id,
+                            claim_type: claim_type,
+                            claim_id: res.id_a,
+                            split_active: false,
+                            split_lower_id: 0u64,
+                            split_upper_id: 0u64,
+                            capacity: bound,
+                            committed: committed,
+                            arena_offset: arena_offset
+                        }
+                    );
+                    let desc_ok: bool8 = opt_set_at::<ActivationDescriptor>(
+                        @mutable vm.activation_descriptors,
+                        desc_count,
+                        ActivationDescriptor {
+                            descriptor_root_id: desc_root_id,
+                            descriptor_path: desc_path,
+                            backing_root_id: backing_root_id,
+                            claim_type: claim_type,
+                            claim_id: res.id_a,
+                            frame_depth: frame_depth,
+                            machine_id: machine_id,
+                            active: true
+                        }
+                    );
+                    match frame_ok && grant_ok && desc_ok {
+                        false -> 0u64,
+                        true -> {
+                            vm.activation_claim_count = frame_start + res.new_len;
+                            vm.activation_claim_next_id = res.next_id;
+                            vm.activation_claim_frame_count = next_frame_count;
+                            vm.activation_grant_count = grant_count + 1u64;
+                            vm.activation_descriptor_count = desc_count + 1u64;
+                            res.id_a
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine activation_release(
+    vm: @mutable InterpreterState,
+    frame_depth: u64,
+    machine_id: u64,
+    desc_root_id: u64,
+    desc_path: PathKey,
+    claim_id: u64
+) -> bool8
+    reaches none
+{
+    let count: u64 = vm.activation_claim_count;
+    let frame_count: u64 = vm.activation_claim_frame_count;
+    let grant_count: u64 = vm.activation_grant_count;
+    let desc_count: u64 = vm.activation_descriptor_count;
+    let frames_ro: @[ActivationFrameRange] = opt_as_slice::<ActivationFrameRange>(@vm.activation_claim_frames);
+    let grants_ro: @[ActivationGrant] = opt_as_slice::<ActivationGrant>(@vm.activation_grants);
+    let descs_ro: @[ActivationDescriptor] = opt_as_slice::<ActivationDescriptor>(@vm.activation_descriptors);
+    let outcome: bool8 = match {
+        frame_count == 0u64 || frame_count > frames_ro.length || grant_count > grants_ro.length || desc_count > descs_ro.length -> false,
+        frames_ro[frame_count - 1u64].frame_depth != frame_depth || frames_ro[frame_count - 1u64].start_index > count -> false,
+        _ -> {
+            let desc_found: IndexLookupResult = find_activation_desc_loop(descs_ro, desc_root_id, @desc_path, 0u64, desc_count);
+            match !desc_found.found || desc_found.index >= desc_count {
+                true -> false,
+                false -> {
+                    let desc: ActivationDescriptor = descs_ro[desc_found.index];
+                    let grant_found: IndexLookupResult = find_activation_grant_loop(grants_ro, desc.backing_root_id, 0u64, grant_count);
+                    match {
+                        !grant_found.found || grant_found.index >= grant_count -> false,
+                        desc.frame_depth != frame_depth || desc.machine_id != machine_id || desc.claim_id != claim_id -> false,
+                        has_other_activation_desc_loop(descs_ro, desc.backing_root_id, desc_root_id, @desc_path, 0u64, desc_count) -> false,
+                        _ -> {
+                            let grant: ActivationGrant = grants_ro[grant_found.index];
+                            match grant.frame_depth != frame_depth || grant.machine_id != machine_id || grant.split_active || grant.claim_id != claim_id {
+                                true -> false,
+                                false -> {
+                                    let frame_start: u64 = frames_ro[frame_count - 1u64].start_index;
+                                    match frame_start > count {
+                                        true -> false,
+                                        false -> {
+                                            let res: |lc|::ClaimLedgerOpResult = ledger_release_in_tail(
+                                                @vm.activation_claims,
+                                                frame_start,
+                                                count - frame_start,
+                                                vm.activation_claim_next_id,
+                                                claim_id
+                                            );
+                                            match res.status != |lc|::LC_OK || res.new_len > MAX_U64 - frame_start {
+                                                true -> false,
+                                                false -> {
+                                                    let next_count: u64 = frame_start + res.new_len;
+                                                    vm.activation_claim_count = next_count;
+                                                    match next_count == frame_start {
+                                                        true -> {
+                                                            vm.activation_claim_frame_count = frame_count - 1u64;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    swap_remove_activation_desc(vm, desc_found.index) && swap_remove_activation_grant(vm, grant_found.index)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine activation_split(
+    vm: @mutable InterpreterState,
+    frame_depth: u64,
+    machine_id: u64,
+    desc_root_id: u64,
+    desc_path: PathKey,
+    claim_id: u64,
+    committed_at: u64,
+    bound_at: u64,
+    result_root_id: u64,
+    lower_path: PathKey,
+    upper_path: PathKey
+) -> SplitClaimResult
+    reaches |vmem|::OsPageMemory
+{
+    let malformed: SplitClaimResult = SplitClaimResult { malformed: true, .. };
+    let rejected: SplitClaimResult = SplitClaimResult { malformed: false, covered: false, .. };
+    let count: u64 = vm.activation_claim_count;
+    let frame_count: u64 = vm.activation_claim_frame_count;
+    let grant_count: u64 = vm.activation_grant_count;
+    let desc_count: u64 = vm.activation_descriptor_count;
+    let frames_ro: @[ActivationFrameRange] = opt_as_slice::<ActivationFrameRange>(@vm.activation_claim_frames);
+    let grants_ro: @[ActivationGrant] = opt_as_slice::<ActivationGrant>(@vm.activation_grants);
+    let descs_ro: @[ActivationDescriptor] = opt_as_slice::<ActivationDescriptor>(@vm.activation_descriptors);
+    let outcome: SplitClaimResult = match {
+        frame_count == 0u64 || frame_count > frames_ro.length || grant_count > grants_ro.length || desc_count > descs_ro.length -> malformed,
+        frames_ro[frame_count - 1u64].frame_depth != frame_depth || frames_ro[frame_count - 1u64].start_index > count -> malformed,
+        count == MAX_U64 || desc_count > MAX_U64 - 2u64 || !path_is_valid(@lower_path) || !path_is_valid(@upper_path) -> malformed,
+        _ -> {
+            let desc_found: IndexLookupResult = find_activation_desc_loop(descs_ro, desc_root_id, @desc_path, 0u64, desc_count);
+            match !desc_found.found || desc_found.index >= desc_count {
+                true -> malformed,
+                false -> {
+                    let desc: ActivationDescriptor = descs_ro[desc_found.index];
+                    let grant_found: IndexLookupResult = find_activation_grant_loop(grants_ro, desc.backing_root_id, 0u64, grant_count);
+                    match !grant_found.found || grant_found.index >= grant_count || desc.frame_depth != frame_depth || desc.machine_id != machine_id
+                            || desc.claim_id != claim_id {
+                        true -> malformed,
+                        false -> {
+                            let grant: ActivationGrant = grants_ro[grant_found.index];
+                            match grant.frame_depth != frame_depth || grant.machine_id != machine_id || grant.split_active || grant.claim_id != claim_id {
+                                true -> malformed,
+                                false -> {
+                                    let frame_start: u64 = frames_ro[frame_count - 1u64].start_index;
+                                    match frame_start > count || !opt_ensure_len_zeroed_in_place::<|lc|::ActivationClaim>(
+                                            @mutable vm.activation_claims,
+                                            count + 1u64
+                                        ) || !opt_ensure_len_zeroed_in_place::<ActivationDescriptor>(@mutable vm.activation_descriptors, desc_count + 2u64) {
+                                        true -> malformed,
+                                        false -> {
+                                            let res: |lc|::ClaimLedgerOpResult = ledger_split_in_tail(
+                                                @mutable vm.activation_claims,
+                                                frame_start,
+                                                count - frame_start,
+                                                vm.activation_claim_next_id,
+                                                claim_id,
+                                                committed_at,
+                                                bound_at
+                                            );
+                                            match {
+                                                res.status != |lc|::LC_OK -> rejected,
+                                                res.new_len > MAX_U64 - frame_start -> malformed,
+                                                _ -> {
+                                                    let lower_ok: bool8 = opt_set_at::<ActivationDescriptor>(
+                                                        @mutable vm.activation_descriptors,
+                                                        desc_found.index,
+                                                        ActivationDescriptor {
+                                                            descriptor_root_id: result_root_id,
+                                                            descriptor_path: lower_path,
+                                                            backing_root_id: grant.backing_root_id,
+                                                            claim_type: grant.claim_type,
+                                                            claim_id: res.id_a,
+                                                            frame_depth: frame_depth,
+                                                            machine_id: machine_id,
+                                                            active: true
+                                                        }
+                                                    );
+                                                    let upper_ok: bool8 = opt_set_at::<ActivationDescriptor>(
+                                                        @mutable vm.activation_descriptors,
+                                                        desc_count,
+                                                        ActivationDescriptor {
+                                                            descriptor_root_id: result_root_id,
+                                                            descriptor_path: upper_path,
+                                                            backing_root_id: grant.backing_root_id,
+                                                            claim_type: grant.claim_type,
+                                                            claim_id: res.id_b,
+                                                            frame_depth: frame_depth,
+                                                            machine_id: machine_id,
+                                                            active: true
+                                                        }
+                                                    );
+                                                    let grant_ok: bool8 = opt_set_at::<ActivationGrant>(
+                                                        @mutable vm.activation_grants,
+                                                        grant_found.index,
+                                                        ActivationGrant {
+                                                            frame_depth: grant.frame_depth,
+                                                            machine_id: grant.machine_id,
+                                                            backing_root_id: grant.backing_root_id,
+                                                            site_id: grant.site_id,
+                                                            claim_type: grant.claim_type,
+                                                            claim_id: grant.claim_id,
+                                                            split_active: true,
+                                                            split_lower_id: res.id_a,
+                                                            split_upper_id: res.id_b,
+                                                            capacity: grant.capacity,
+                                                            committed: grant.committed,
+                                                            arena_offset: grant.arena_offset
+                                                        }
+                                                    );
+                                                    match lower_ok && upper_ok && grant_ok {
+                                                        false -> malformed,
+                                                        true -> {
+                                                            vm.activation_claim_count = frame_start + res.new_len;
+                                                            vm.activation_claim_next_id = res.next_id;
+                                                            vm.activation_descriptor_count = desc_count + 1u64;
+                                                            SplitClaimResult {
+                                                                malformed: false,
+                                                                covered: true,
+                                                                backing_root_id: grant.backing_root_id,
+                                                                claim_type: grant.claim_type,
+                                                                arena_offset: grant.arena_offset,
+                                                                committed: grant.committed,
+                                                                capacity: grant.capacity
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine activation_merge(
+    vm: @mutable InterpreterState,
+    frame_depth: u64,
+    machine_id: u64,
+    lower_root: u64,
+    lower_path: PathKey,
+    upper_root: u64,
+    upper_path: PathKey,
+    lower_claim: u64,
+    upper_claim: u64,
+    result_root_id: u64,
+    merged_path: PathKey
+) -> MergeClaimResult
+    reaches none
+{
+    let malformed: MergeClaimResult = MergeClaimResult { malformed: true, .. };
+    let rejected: MergeClaimResult = MergeClaimResult { malformed: false, covered: false, .. };
+    let count: u64 = vm.activation_claim_count;
+    let frame_count: u64 = vm.activation_claim_frame_count;
+    let grant_count: u64 = vm.activation_grant_count;
+    let desc_count: u64 = vm.activation_descriptor_count;
+    let frames_ro: @[ActivationFrameRange] = opt_as_slice::<ActivationFrameRange>(@vm.activation_claim_frames);
+    let grants_ro: @[ActivationGrant] = opt_as_slice::<ActivationGrant>(@vm.activation_grants);
+    let descs_ro: @[ActivationDescriptor] = opt_as_slice::<ActivationDescriptor>(@vm.activation_descriptors);
+    let outcome: MergeClaimResult = match {
+        frame_count == 0u64 || frame_count > frames_ro.length || grant_count > grants_ro.length || desc_count > descs_ro.length -> malformed,
+        frames_ro[frame_count - 1u64].frame_depth != frame_depth || frames_ro[frame_count - 1u64].start_index > count -> malformed,
+        !path_is_valid(@merged_path) -> malformed,
+        _ -> {
+            let lower_found: IndexLookupResult = find_activation_desc_loop(descs_ro, lower_root, @lower_path, 0u64, desc_count);
+            let upper_found: IndexLookupResult = find_activation_desc_loop(descs_ro, upper_root, @upper_path, 0u64, desc_count);
+            match !lower_found.found || !upper_found.found || lower_found.index >= desc_count || upper_found.index >= desc_count {
+                true -> malformed,
+                false -> {
+                    let lower_desc: ActivationDescriptor = descs_ro[lower_found.index];
+                    let upper_desc: ActivationDescriptor = descs_ro[upper_found.index];
+                    let grant_found: IndexLookupResult = find_activation_grant_loop(grants_ro, lower_desc.backing_root_id, 0u64, grant_count);
+                    match {
+                        !grant_found.found || grant_found.index >= grant_count -> malformed,
+                        lower_desc.frame_depth != frame_depth || lower_desc.machine_id != machine_id || lower_desc.claim_id != lower_claim -> malformed,
+                        upper_desc.frame_depth != frame_depth || upper_desc.machine_id != machine_id || upper_desc.claim_id != upper_claim -> malformed,
+                        _ -> {
+                            let grant: ActivationGrant = grants_ro[grant_found.index];
+                            match {
+                                grant.frame_depth != frame_depth || grant.machine_id != machine_id -> malformed,
+                                lower_desc.backing_root_id != upper_desc.backing_root_id || lower_found.index == upper_found.index -> rejected,
+                                !grant.split_active || grant.split_lower_id != lower_claim || grant.split_upper_id != upper_claim -> rejected,
+                                _ -> {
+                                    let frame_start: u64 = frames_ro[frame_count - 1u64].start_index;
+                                    match frame_start > count {
+                                        true -> malformed,
+                                        false -> {
+                                            let res: |lc|::ClaimLedgerOpResult = ledger_merge_in_tail(
+                                                @mutable vm.activation_claims,
+                                                frame_start,
+                                                count - frame_start,
+                                                vm.activation_claim_next_id,
+                                                lower_claim,
+                                                upper_claim
+                                            );
+                                            match {
+                                                res.status != |lc|::LC_OK -> rejected,
+                                                res.new_len > MAX_U64 - frame_start -> malformed,
+                                                _ -> {
+                                                    let grant_ok: bool8 = opt_set_at::<ActivationGrant>(
+                                                        @mutable vm.activation_grants,
+                                                        grant_found.index,
+                                                        ActivationGrant {
+                                                            frame_depth: grant.frame_depth,
+                                                            machine_id: grant.machine_id,
+                                                            backing_root_id: grant.backing_root_id,
+                                                            site_id: grant.site_id,
+                                                            claim_type: grant.claim_type,
+                                                            claim_id: res.id_a,
+                                                            split_active: false,
+                                                            split_lower_id: 0u64,
+                                                            split_upper_id: 0u64,
+                                                            capacity: grant.capacity,
+                                                            committed: grant.committed,
+                                                            arena_offset: grant.arena_offset
+                                                        }
+                                                    );
+                                                    let desc_ok: bool8 = opt_set_at::<ActivationDescriptor>(
+                                                        @mutable vm.activation_descriptors,
+                                                        lower_found.index,
+                                                        ActivationDescriptor {
+                                                            descriptor_root_id: result_root_id,
+                                                            descriptor_path: merged_path,
+                                                            backing_root_id: grant.backing_root_id,
+                                                            claim_type: grant.claim_type,
+                                                            claim_id: res.id_a,
+                                                            frame_depth: frame_depth,
+                                                            machine_id: machine_id,
+                                                            active: true
+                                                        }
+                                                    );
+                                                    match grant_ok && desc_ok && swap_remove_activation_desc(vm, upper_found.index) {
+                                                        false -> malformed,
+                                                        true -> {
+                                                            vm.activation_claim_count = frame_start + res.new_len;
+                                                            vm.activation_claim_next_id = res.next_id;
+                                                            MergeClaimResult {
+                                                                malformed: false,
+                                                                covered: true,
+                                                                backing_root_id: grant.backing_root_id,
+                                                                claim_type: grant.claim_type,
+                                                                arena_offset: grant.arena_offset,
+                                                                committed: grant.committed,
+                                                                capacity: grant.capacity
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
     outcome
 }
 

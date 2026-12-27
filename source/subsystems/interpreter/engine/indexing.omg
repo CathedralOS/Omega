@@ -87,6 +87,7 @@ machine local_operation(
             true,
         tag == 36u8 || tag == 121u8 || tag == 126u8 || tag == 133u8 || tag == 134u8 || tag == 135u8 || tag == 136u8 || tag == 137u8 || tag == 141u8 || tag == 123u8 || tag == 150u8 ->
             true,
+        tag == 127u8 || tag == 128u8 || tag == 129u8 || tag == 130u8 -> true,
         _ -> false
     }
 }

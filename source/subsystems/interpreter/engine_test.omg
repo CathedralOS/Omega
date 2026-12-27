@@ -12041,3 +12041,585 @@ public machine test_machine_and_storage_address_ops(
     run_storage_address_case(bufs, 4u8, false);
     run_storage_address_case(bufs, 5u8, false);
 }
+
+machine write_activation_byte_type(
+    bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    row_index: u64,
+    type_id: u64,
+    is_claim_view: bool8,
+    capacity: u64
+)
+    crashes? Trap
+{
+    let start_off: u64 = writer.offset;
+    match is_claim_view {
+        true -> {
+            _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
+            _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_ACCESS_MUTABLE_BORROW);
+        },
+        false -> {
+            _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BOUNDED_OWNED);
+            _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], capacity);
+        }
+    };
+    let end_off: u64 = writer.offset;
+    let rows: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    require_ok(row_index < rows.length);
+    rows[row_index] = |structural|::StructuralRow {
+        start: start_off,
+        payload_end: end_off,
+        header: |stype|::DeclarationHeader {
+            type_id: type_id,
+            multiplicity: match is_claim_view {
+                true -> |tags|::MULTIPLICITY_LINEAR,
+                false -> |tags|::MULTIPLICITY_AFFINE
+            },
+            owns_linear_claim: is_claim_view,
+            no_code_affine_cleanup: !is_claim_view,
+            descriptor_cleanup: false,
+            shape: |stype|::ShapeHeaderDecoded {
+                shape_tag: |stype|::TAG_BYTE_SEQUENCE,
+                declares_requires: false,
+                offset: start_off,
+                ..
+            },
+            ..
+        },
+        ..
+    };
+}
+
+machine write_claim_case_field(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    field_id: u64,
+    field_identity: u32,
+    claim_type_id: u64
+) {
+    let field_decl: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
+        header: |sfield|::StructuralFieldHeader {
+            field_id: field_id,
+            identity: field_identity,
+            declaration_identity: field_identity,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            has_inline_carrier: false,
+            inline_carrier: 0u64
+        },
+        field_type: |sfield|::FieldType::Structural { type_id: claim_type_id },
+        end: 0u64
+    };
+    _ = |sfield|::encode_field(writer, bytes, @field_decl);
+}
+
+machine write_claim_sum_type(
+    bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    row_index: u64,
+    type_id: u64,
+    primary_case_id: u64,
+    primary_field_count: u32,
+    rejected_case_id: u64,
+    claim_type_id: u64
+)
+    crashes? Trap
+{
+    let cases_off: u64 = writer.offset;
+    require_ok(primary_case_id <= 4294967295u64 && rejected_case_id <= 4294967295u64);
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 2u32);
+    // Primary outcome case carrying 1 or 2 linear claim view fields.
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], primary_case_id);
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], primary_case_id as u32);
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], primary_field_count);
+    write_claim_case_field(writer, @mutable bufs.semantic[..], 1u64, 1u32, claim_type_id);
+    match primary_field_count == 2u32 {
+        true -> write_claim_case_field(writer, @mutable bufs.semantic[..], 2u64, 2u32, claim_type_id),
+        false -> {}
+    };
+    // Empty rejected outcome case.
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], rejected_case_id);
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], rejected_case_id as u32);
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0u32);
+    let end_off: u64 = writer.offset;
+    let rows: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    require_ok(row_index < rows.length);
+    rows[row_index] = |structural|::StructuralRow {
+        start: cases_off,
+        cases_start: cases_off,
+        payload_end: end_off,
+        case_count: 2u64,
+        header: |stype|::DeclarationHeader {
+            type_id: type_id,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: true,
+            shape: |stype|::ShapeHeaderDecoded {
+                shape_tag: |stype|::TAG_SUM,
+                declares_requires: false,
+                offset: cases_off,
+                ..
+            },
+            ..
+        },
+        ..
+    };
+}
+
+machine write_claim_binding_entry(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    claim_id: u64,
+    case_id: u64,
+    field_identity: u32
+) {
+    _ = |wire|::write_id(writer, bytes, claim_id);
+    _ = |wire|::write_u32(writer, bytes, 2u32);
+    _ = |wire|::write_u8(writer, bytes, |places|::SEG_CASE);
+    _ = |wire|::write_id(writer, bytes, case_id);
+    _ = |wire|::write_u8(writer, bytes, |places|::SEG_FIELD);
+    _ = |wire|::write_u32(writer, bytes, field_identity);
+}
+
+machine write_claim_op_header(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    op_id: u64,
+    place_id: u64,
+    sum_type_id: u64,
+    multiplicity: u8,
+    case_id: u64,
+    claim_count: u32,
+    first_claim_id: u64,
+    second_claim_id: u64
+) {
+    _ = |wire|::write_id(writer, bytes, op_id);
+    _ = |wire|::write_bool(writer, bytes, false);
+    _ = |wire|::write_optional_id(writer, bytes, false, 0u64);
+    _ = |wire|::write_u8(writer, bytes, 2u8);
+    _ = |wire|::write_id(writer, bytes, place_id);
+    _ = |wire|::write_id(writer, bytes, sum_type_id);
+    _ = |wire|::write_u8(writer, bytes, multiplicity);
+    _ = |wire|::write_u32(writer, bytes, 0u32);
+    _ = |wire|::write_u32(writer, bytes, 0u32);
+    _ = |wire|::write_u32(writer, bytes, 0u32);
+    _ = |wire|::write_u32(writer, bytes, 0u32);
+    _ = |wire|::write_u32(writer, bytes, claim_count);
+    match claim_count >= 1u32 {
+        true -> write_claim_binding_entry(writer, bytes, first_claim_id, case_id, 1u32),
+        false -> {}
+    };
+    match claim_count >= 2u32 {
+        true -> write_claim_binding_entry(writer, bytes, second_claim_id, case_id, 2u32),
+        false -> {}
+    };
+}
+
+machine write_claim_descriptor_arg(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    place_id: u64,
+    case_id: u64,
+    field_identity: u32
+) {
+    _ = |wire|::write_id(writer, bytes, place_id);
+    _ = |wire|::write_u8(writer, bytes, |tags|::ACCESS_OWNED);
+    _ = |wire|::write_u32(writer, bytes, 2u32);
+    _ = |wire|::write_u8(writer, bytes, |places|::SEG_CASE);
+    _ = |wire|::write_id(writer, bytes, case_id);
+    _ = |wire|::write_u8(writer, bytes, |places|::SEG_FIELD);
+    _ = |wire|::write_u32(writer, bytes, field_identity);
+}
+
+machine write_establish_op(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    op_id: u64,
+    place_id: u64,
+    multiplicity: u8,
+    bound: u64,
+    committed_val_id: u64,
+    backing_type_id: u64,
+    trailing_junk: bool8
+) {
+    write_claim_op_header(writer, bytes, op_id, place_id, 12u64, multiplicity, 1u64, 1u32, 1u64, 0u64);
+    _ = |wire|::write_u8(writer, bytes, 127u8);
+    _ = |wire|::write_u64(writer, bytes, bound);
+    _ = |wire|::write_id(writer, bytes, committed_val_id);
+    _ = |wire|::write_id(writer, bytes, backing_type_id);
+    _ = |wire|::write_id(writer, bytes, 1u64);
+    _ = |wire|::write_id(writer, bytes, 2u64);
+    match trailing_junk {
+        true -> {
+            _ = |wire|::write_u8(writer, bytes, 0x99u8);
+        },
+        false -> {}
+    };
+    write_op_trailer(writer, bytes);
+}
+
+machine write_release_op(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    op_id: u64,
+    place_id: u64,
+    case_id: u64,
+    field_identity: u32,
+    claim_id: u64
+) {
+    write_op_header_unit(writer, bytes, op_id);
+    _ = |wire|::write_u8(writer, bytes, 128u8);
+    write_claim_descriptor_arg(writer, bytes, place_id, case_id, field_identity);
+    _ = |wire|::write_id(writer, bytes, claim_id);
+    write_op_trailer(writer, bytes);
+}
+
+machine write_split_op(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    op_id: u64,
+    result_place: u64,
+    src_place: u64,
+    src_case: u64,
+    src_claim: u64,
+    bound_at: u64,
+    committed_at_val_id: u64
+) {
+    write_claim_op_header(writer, bytes, op_id, result_place, 13u64, |tags|::MULTIPLICITY_AFFINE, 3u64, 2u32, 2u64, 3u64);
+    _ = |wire|::write_u8(writer, bytes, 129u8);
+    write_claim_descriptor_arg(writer, bytes, src_place, src_case, 1u32);
+    _ = |wire|::write_id(writer, bytes, src_claim);
+    _ = |wire|::write_u64(writer, bytes, bound_at);
+    _ = |wire|::write_id(writer, bytes, committed_at_val_id);
+    _ = |wire|::write_id(writer, bytes, 3u64);
+    _ = |wire|::write_id(writer, bytes, 4u64);
+    write_op_trailer(writer, bytes);
+}
+
+machine write_merge_op(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    op_id: u64,
+    result_place: u64,
+    lower_place: u64,
+    lower_field: u32,
+    upper_place: u64,
+    upper_field: u32,
+    lower_claim: u64,
+    upper_claim: u64
+) {
+    write_claim_op_header(writer, bytes, op_id, result_place, 14u64, |tags|::MULTIPLICITY_AFFINE, 5u64, 1u32, 4u64, 0u64);
+    _ = |wire|::write_u8(writer, bytes, 130u8);
+    write_claim_descriptor_arg(writer, bytes, lower_place, 3u64, lower_field);
+    write_claim_descriptor_arg(writer, bytes, upper_place, 3u64, upper_field);
+    _ = |wire|::write_id(writer, bytes, lower_claim);
+    _ = |wire|::write_id(writer, bytes, upper_claim);
+    _ = |wire|::write_id(writer, bytes, 5u64);
+    _ = |wire|::write_id(writer, bytes, 6u64);
+    write_op_trailer(writer, bytes);
+}
+
+machine claim_case_path(
+    case_id: u64,
+    field_id: u64
+) -> |st|::PathKey {
+    |st|::path_append(|st|::path_append(|st|::empty_path(), |st|::SEG_KIND_CASE, case_id), |st|::SEG_KIND_FIELD, field_id)
+}
+
+machine assert_claim_view(
+    vm: @|st|::InterpreterState,
+    root_id: u64,
+    case_id: u64,
+    field_id: u64,
+    expected_len: u64,
+    expected_cap: u64
+)
+    crashes? Trap
+{
+    let view: |st|::PlaceLookupResult = |st|::byte_field_get(vm, root_id, claim_case_path(case_id, field_id));
+    require_ok(view.found && view.binding.kind == |st|::PLACE_BYTES_ARENA && view.binding.len == expected_len && view.binding.cap == expected_cap);
+}
+
+machine assert_activation_counts_zero(
+    vm: @|st|::InterpreterState
+)
+    crashes? Trap
+{
+    require_ok(vm.activation_claim_count == 0u64 && vm.activation_claim_frame_count == 0u64 && vm.activation_grant_count == 0u64 && vm.activation_descriptor_count == 0u64);
+}
+
+machine begin_activation_claim_module(
+    case_bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    op_count: u32,
+    committed_val: u64
+) -> u64
+    crashes? Trap
+{
+    reset_entry_literal_places(case_bufs);
+    write_activation_byte_type(case_bufs, writer, 0u64, 10u64, false, 64u64);
+    write_activation_byte_type(case_bufs, writer, 1u64, 11u64, true, 0u64);
+    write_claim_sum_type(case_bufs, writer, 2u64, 12u64, 1u64, 1u32, 2u64, 11u64);
+    write_claim_sum_type(case_bufs, writer, 3u64, 13u64, 3u64, 2u32, 4u64, 11u64);
+    write_claim_sum_type(case_bufs, writer, 4u64, 14u64, 5u64, 1u32, 6u64, 11u64);
+    write_activation_byte_type(case_bufs, writer, 5u64, 15u64, false, 32u64);
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(writer, @mutable case_bufs.semantic[..], 0u32);
+    write_block_prefix(writer, @mutable case_bufs.semantic[..], 10u64, op_count);
+    write_u64_const_op(writer, @mutable case_bufs.semantic[..], 100u64, 1u64, scalar_u64_type(), committed_val, 0u64);
+    empty_off
+}
+
+machine finish_activation_claim_module(
+    case_bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    empty_off: u64,
+    blocks_off: u64,
+    expect_init_malformed: bool8
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    write_return_unit_terminator(writer, @mutable case_bufs.semantic[..], 900u64);
+    let end_off: u64 = writer.offset;
+    require_ok(end_off <= 4096u64);
+    register_entry_machine(case_bufs, empty_off, blocks_off, end_off);
+    run_simd_module(case_bufs, end_off, 6u64, expect_init_malformed)
+}
+
+machine write_claim_module_header(
+    case_bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    op_count: u32,
+    committed_val: u64,
+    out_blocks_off: @mutable u64
+) -> u64
+    crashes? Trap
+{
+    let empty_off: u64 = begin_activation_claim_module(case_bufs, writer, op_count, committed_val);
+    $out_blocks_off = empty_off +| 4u64;
+    empty_off
+}
+
+machine assert_claim_complete_and_empty(
+    case_bufs: @EngineTestBufs,
+    outcome: |eng|::RunEvent
+)
+    crashes? Trap
+{
+    require_ok(is_complete_unit(outcome));
+    assert_activation_counts_zero(@case_bufs.vm);
+}
+
+machine run_claim_establish_release(
+    case_bufs: @mutable EngineTestBufs
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = write_claim_module_header(case_bufs, @mutable writer, 3u32, 16u64, @mutable blocks_off);
+    write_establish_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, |tags|::MULTIPLICITY_AFFINE, 64u64, 1u64, 10u64, false);
+    write_release_op(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 1u64, 1u64, 1u32, 1u64);
+    assert_claim_complete_and_empty(case_bufs, finish_activation_claim_module(case_bufs, @mutable writer, empty_off, blocks_off, false));
+    let place0_root: u64 = vm_place(@case_bufs.vm, 0u64).root_id;
+    let c0: |st|::CaseLookupResult = |st|::case_get(@case_bufs.vm, place0_root, |st|::empty_path());
+    require_ok(c0.found && c0.case_id == 1u64);
+    assert_claim_view(@case_bufs.vm, place0_root, 1u64, 1u64, 16u64, 64u64);
+}
+
+machine run_claim_split_merge_release(
+    case_bufs: @mutable EngineTestBufs
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = write_claim_module_header(case_bufs, @mutable writer, 6u32, 16u64, @mutable blocks_off);
+    write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, scalar_u64_type(), 6u64, 0u64);
+    write_establish_op(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 1u64, |tags|::MULTIPLICITY_AFFINE, 64u64, 1u64, 10u64, false);
+    write_split_op(@mutable writer, @mutable case_bufs.semantic[..], 103u64, 2u64, 1u64, 1u64, 1u64, 24u64, 2u64);
+    write_merge_op(@mutable writer, @mutable case_bufs.semantic[..], 104u64, 3u64, 2u64, 1u32, 2u64, 2u32, 2u64, 3u64);
+    write_release_op(@mutable writer, @mutable case_bufs.semantic[..], 105u64, 3u64, 5u64, 1u32, 4u64);
+    assert_claim_complete_and_empty(case_bufs, finish_activation_claim_module(case_bufs, @mutable writer, empty_off, blocks_off, false));
+    let place0_root: u64 = vm_place(@case_bufs.vm, 0u64).root_id;
+    let place1_root: u64 = vm_place(@case_bufs.vm, 1u64).root_id;
+    let place2_root: u64 = vm_place(@case_bufs.vm, 2u64).root_id;
+    let c0: |st|::CaseLookupResult = |st|::case_get(@case_bufs.vm, place0_root, |st|::empty_path());
+    let c1: |st|::CaseLookupResult = |st|::case_get(@case_bufs.vm, place1_root, |st|::empty_path());
+    let c2: |st|::CaseLookupResult = |st|::case_get(@case_bufs.vm, place2_root, |st|::empty_path());
+    require_ok(c0.found && c0.case_id == 1u64 && c1.found && c1.case_id == 3u64 && c2.found && c2.case_id == 5u64);
+    assert_claim_view(@case_bufs.vm, place1_root, 3u64, 1u64, 6u64, 24u64);
+    assert_claim_view(@case_bufs.vm, place1_root, 3u64, 2u64, 10u64, 40u64);
+    let lower_off: u64 = |st|::byte_field_get(@case_bufs.vm, place1_root, claim_case_path(3u64, 1u64)).binding.offset;
+    let upper_off: u64 = |st|::byte_field_get(@case_bufs.vm, place1_root, claim_case_path(3u64, 2u64)).binding.offset;
+    require_ok(upper_off == lower_off +| 6u64);
+    assert_claim_view(@case_bufs.vm, place2_root, 5u64, 1u64, 16u64, 64u64);
+}
+
+machine run_claim_establish_rejected(
+    case_bufs: @mutable EngineTestBufs
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = write_claim_module_header(case_bufs, @mutable writer, 2u32, 80u64, @mutable blocks_off);
+    write_establish_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, |tags|::MULTIPLICITY_AFFINE, 64u64, 1u64, 10u64, false);
+    assert_claim_complete_and_empty(case_bufs, finish_activation_claim_module(case_bufs, @mutable writer, empty_off, blocks_off, false));
+    let place0_root: u64 = vm_place(@case_bufs.vm, 0u64).root_id;
+    let c0: |st|::CaseLookupResult = |st|::case_get(@case_bufs.vm, place0_root, |st|::empty_path());
+    require_ok(c0.found && c0.case_id == 2u64);
+}
+
+machine run_claim_invalid_split(
+    case_bufs: @mutable EngineTestBufs,
+    committed_at: u64,
+    bound_at: u64
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = write_claim_module_header(case_bufs, @mutable writer, 5u32, 16u64, @mutable blocks_off);
+    write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, scalar_u64_type(), committed_at, 0u64);
+    write_establish_op(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 1u64, |tags|::MULTIPLICITY_AFFINE, 64u64, 1u64, 10u64, false);
+    write_split_op(@mutable writer, @mutable case_bufs.semantic[..], 103u64, 2u64, 1u64, 1u64, 1u64, bound_at, 2u64);
+    write_release_op(@mutable writer, @mutable case_bufs.semantic[..], 104u64, 1u64, 1u64, 1u32, 1u64);
+    assert_claim_complete_and_empty(case_bufs, finish_activation_claim_module(case_bufs, @mutable writer, empty_off, blocks_off, false));
+    let place0_root: u64 = vm_place(@case_bufs.vm, 0u64).root_id;
+    let place1_root: u64 = vm_place(@case_bufs.vm, 1u64).root_id;
+    let c0: |st|::CaseLookupResult = |st|::case_get(@case_bufs.vm, place0_root, |st|::empty_path());
+    let c1: |st|::CaseLookupResult = |st|::case_get(@case_bufs.vm, place1_root, |st|::empty_path());
+    require_ok(c0.found && c0.case_id == 1u64 && c1.found && c1.case_id == 4u64);
+}
+
+machine run_claim_merge_rejected(
+    case_bufs: @mutable EngineTestBufs,
+    lower_field: u32,
+    upper_field: u32,
+    lower_claim: u64,
+    upper_claim: u64
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = write_claim_module_header(case_bufs, @mutable writer, 7u32, 16u64, @mutable blocks_off);
+    write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, scalar_u64_type(), 6u64, 0u64);
+    write_establish_op(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 1u64, |tags|::MULTIPLICITY_AFFINE, 64u64, 1u64, 10u64, false);
+    write_split_op(@mutable writer, @mutable case_bufs.semantic[..], 103u64, 2u64, 1u64, 1u64, 1u64, 24u64, 2u64);
+    write_merge_op(@mutable writer, @mutable case_bufs.semantic[..], 104u64, 3u64, 2u64, lower_field, 2u64, upper_field, lower_claim, upper_claim);
+    write_merge_op(@mutable writer, @mutable case_bufs.semantic[..], 105u64, 4u64, 2u64, 1u32, 2u64, 2u32, 2u64, 3u64);
+    write_release_op(@mutable writer, @mutable case_bufs.semantic[..], 106u64, 4u64, 5u64, 1u32, 4u64);
+    assert_claim_complete_and_empty(case_bufs, finish_activation_claim_module(case_bufs, @mutable writer, empty_off, blocks_off, false));
+    let place2_root: u64 = vm_place(@case_bufs.vm, 2u64).root_id;
+    let place3_root: u64 = vm_place(@case_bufs.vm, 3u64).root_id;
+    let c2: |st|::CaseLookupResult = |st|::case_get(@case_bufs.vm, place2_root, |st|::empty_path());
+    let c3: |st|::CaseLookupResult = |st|::case_get(@case_bufs.vm, place3_root, |st|::empty_path());
+    require_ok(c2.found && c2.case_id == 6u64 && c3.found && c3.case_id == 5u64);
+}
+
+machine run_claim_malformed_establish(
+    case_bufs: @mutable EngineTestBufs,
+    multiplicity: u8,
+    backing_type_id: u64,
+    trailing_junk: bool8
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = write_claim_module_header(case_bufs, @mutable writer, 2u32, 16u64, @mutable blocks_off);
+    write_establish_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, multiplicity, 64u64, 1u64, backing_type_id, trailing_junk);
+    require_ok(is_malformed(finish_activation_claim_module(case_bufs, @mutable writer, empty_off, blocks_off, trailing_junk)));
+}
+
+machine run_claim_malformed_release(
+    case_bufs: @mutable EngineTestBufs,
+    field_identity: u32,
+    claim_id: u64
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = write_claim_module_header(case_bufs, @mutable writer, 3u32, 16u64, @mutable blocks_off);
+    write_establish_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, |tags|::MULTIPLICITY_AFFINE, 64u64, 1u64, 10u64, false);
+    write_release_op(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 1u64, 1u64, field_identity, claim_id);
+    require_ok(is_malformed(finish_activation_claim_module(case_bufs, @mutable writer, empty_off, blocks_off, false)));
+}
+
+machine run_claim_malformed_non_lifo(
+    case_bufs: @mutable EngineTestBufs
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = write_claim_module_header(case_bufs, @mutable writer, 4u32, 16u64, @mutable blocks_off);
+    write_establish_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 1u64, |tags|::MULTIPLICITY_AFFINE, 64u64, 1u64, 10u64, false);
+    write_establish_op(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 2u64, |tags|::MULTIPLICITY_AFFINE, 64u64, 1u64, 10u64, false);
+    write_release_op(@mutable writer, @mutable case_bufs.semantic[..], 103u64, 1u64, 1u64, 1u32, 1u64);
+    require_ok(is_malformed(finish_activation_claim_module(case_bufs, @mutable writer, empty_off, blocks_off, false)));
+}
+
+machine run_claim_malformed_after_split(
+    case_bufs: @mutable EngineTestBufs,
+    kind: u8
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable blocks_off: u64 = 0u64;
+    let empty_off: u64 = write_claim_module_header(case_bufs, @mutable writer, 5u32, 16u64, @mutable blocks_off);
+    write_u64_const_op(@mutable writer, @mutable case_bufs.semantic[..], 101u64, 2u64, scalar_u64_type(), 6u64, 0u64);
+    write_establish_op(@mutable writer, @mutable case_bufs.semantic[..], 102u64, 1u64, |tags|::MULTIPLICITY_AFFINE, 64u64, 1u64, 10u64, false);
+    write_split_op(@mutable writer, @mutable case_bufs.semantic[..], 103u64, 2u64, 1u64, 1u64, 1u64, 24u64, 2u64);
+    match kind {
+        0u8 -> write_release_op(@mutable writer, @mutable case_bufs.semantic[..], 104u64, 1u64, 1u64, 1u32, 1u64),
+        1u8 -> write_split_op(@mutable writer, @mutable case_bufs.semantic[..], 104u64, 3u64, 1u64, 1u64, 1u64, 24u64, 2u64),
+        _ -> write_merge_op(@mutable writer, @mutable case_bufs.semantic[..], 104u64, 3u64, 2u64, 1u32, 2u64, 2u32, 99u64, 3u64)
+    };
+    require_ok(is_malformed(finish_activation_claim_module(case_bufs, @mutable writer, empty_off, blocks_off, false)));
+}
+
+public machine test_activation_claim_ops(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap
+{
+    // Positive and rejected-outcome cases: establish/release, establish/split/merge/release, overflow establish, invalid splits, reversed/duplicate merges.
+    run_claim_establish_release(bufs);
+    run_claim_split_merge_release(bufs);
+    run_claim_establish_rejected(bufs);
+    run_claim_invalid_split(bufs, 0u64, 24u64);
+    run_claim_invalid_split(bufs, 12u64, 8u64);
+    run_claim_invalid_split(bufs, 4u64, 60u64);
+    run_claim_merge_rejected(bufs, 2u32, 1u32, 3u64, 2u64);
+    run_claim_merge_rejected(bufs, 1u32, 1u32, 2u64, 2u64);
+    // Negative malformed cases: non-affine establish, wrong backing bound, live claim on frame exit, trailing byte, wrong claim ID, missing descriptor, non-LIFO release, release while split, split parent twice, merge claim mismatch.
+    run_claim_malformed_establish(bufs, |tags|::MULTIPLICITY_UNRESTRICTED, 10u64, false);
+    run_claim_malformed_establish(bufs, |tags|::MULTIPLICITY_AFFINE, 15u64, false);
+    run_claim_malformed_establish(bufs, |tags|::MULTIPLICITY_AFFINE, 10u64, false);
+    run_claim_malformed_establish(bufs, |tags|::MULTIPLICITY_AFFINE, 10u64, true);
+    run_claim_malformed_release(bufs, 1u32, 99u64);
+    run_claim_malformed_release(bufs, 2u32, 1u64);
+    run_claim_malformed_non_lifo(bufs);
+    run_claim_malformed_after_split(bufs, 0u8);
+    run_claim_malformed_after_split(bufs, 1u8);
+    run_claim_malformed_after_split(bufs, 2u8);
+}

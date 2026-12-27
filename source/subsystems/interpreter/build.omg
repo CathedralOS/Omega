@@ -53,6 +53,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "host/filesystem" }), @memory_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/structural/scalar-array-init-loans" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "memory/memory-references" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "memory/memory-extents" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "embedding/boundary-effects" }));
     _ = builder.tests.group::<|vtest|::ValueTests::run>();
     let contained_tests: TestGroup = builder.tests.group::<|contained|::ContainedTests::run>();
