@@ -1,4 +1,5 @@
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -449,10 +450,68 @@ public machine test_outcome_group_row_requires_single_fact()
         0u32, 1u32, 3u32, 5u32, 7u32, 8u32, 9u32, 10u32, 12u32, 13u32, 14u32, 15u32, 16u32, 17u32
     ];
 
-    // Positive twin: one membership fact inside an outcome-specific ensures row parses.
+    // Positive twin: one membership fact inside an outcome-specific ensures row parses (with or without `;`).
     assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "R::Ok->{x in A;}", @single_domain_kinds[..], @single_domain_starts[..]) in |facts|::Result::Parsed);
     // Negative twin: conjunct membership emitting two facts inside one row fails closed.
     assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "R::Ok->{x in A&B;}", @multi_domain_kinds[..], @multi_domain_starts[..]) in |facts|::Result::ExpectedSeparator);
+
+    let unsemi_single_kinds: [u8; 11] = [
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let unsemi_single_starts: [u32; 11] = [
+        0u32, 1u32, 3u32, 5u32, 7u32, 8u32, 9u32, 10u32, 12u32, 13u32, 14u32
+    ];
+    let unsemi_alt_kinds: [u8; 13] = [
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_PIPE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let unsemi_alt_starts: [u32; 13] = [
+        0u32, 1u32, 3u32, 5u32, 7u32, 8u32, 9u32, 10u32, 12u32, 13u32, 14u32, 15u32, 16u32
+    ];
+    let unsemi_conj_kinds: [u8; 13] = [
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COLON_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE
+    ];
+    let unsemi_conj_starts: [u32; 13] = [
+        0u32, 1u32, 3u32, 5u32, 7u32, 8u32, 9u32, 10u32, 12u32, 13u32, 14u32, 15u32, 16u32
+    ];
+    // Positive twins: `}` terminates un-semicoloned single and alternative membership rows inside outcome groups.
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "R::Ok->{x in A}", @unsemi_single_kinds[..], @unsemi_single_starts[..]) in |facts|::Result::Parsed);
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "R::Ok->{x in A|B}", @unsemi_alt_kinds[..], @unsemi_alt_starts[..]) in |facts|::Result::Parsed);
+    // Negative twin: un-semicoloned conjunct membership emitting two facts fails closed with ExpectedSeparator.
+    assert_true(parse_outcome_group_probe(|declarations|::ClauseKind::Ensures, "R::Ok->{x in A&B}", @unsemi_conj_kinds[..], @unsemi_conj_starts[..]) in |facts|::Result::ExpectedSeparator);
 }
 
 machine parse_clauses_probe(
@@ -696,4 +755,67 @@ public machine test_clause_validation_named_requires_fact_count_and_selector_sco
         true
     );
     assert_true(delegate_sel in |clauses|::Result::Parsed);
+}
+
+public machine test_machine_final_semicolon_and_crash_delegation_identifier_check()
+    satisfies Stage01MachinesAndMathBindingsTests::run
+    crashes? Trap
+{
+    let trailing_public_kinds: [u8; 5] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_SEMICOLON,
+        |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC
+    ];
+    let trailing_public_starts: [u32; 5] = [0u32, 7u32, 8u32, 9u32, 10u32];
+    let trailing_public: |clauses|::Result = parse_clauses_probe(
+        "ensures x;public",
+        @trailing_public_kinds[..],
+        @trailing_public_starts[..],
+        |clauses|::Owner::Signature,
+        true,
+        true
+    );
+    assert_true(
+        match trailing_public {
+            |clauses|::Result::Parsed { rest,.. } -> rest.pos == 3u32,
+            _ -> false
+        }
+    );
+
+    // Positive twin: keyword `true` after `from` is a guard expression, not callback delegation, so non-boundary machine accepts it.
+    let guard_true_kinds: [u8; 9] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_QUESTION,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE,
+        |input|::PUNCT_SEMICOLON
+    ];
+    let guard_true_starts: [u32; 9] = [0u32, 7u32, 8u32, 9u32, 13u32, 14u32, 18u32, 19u32, 23u32];
+    assert_true(parse_clauses_probe("crashes? Trap from true;", @guard_true_kinds[..], @guard_true_starts[..], |clauses|::Owner::Machine, false, false) in |clauses|::Result::Parsed);
+
+    // Negative twin: ordinary identifier `cb` after `from` is callback delegation and is rejected on a non-boundary machine.
+    let delegate_cb_kinds: [u8; 9] = [
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_QUESTION,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::KIND_WHITESPACE,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_SEMICOLON
+    ];
+    let delegate_cb_starts: [u32; 9] = [0u32, 7u32, 8u32, 9u32, 13u32, 14u32, 18u32, 19u32, 21u32];
+    assert_true(
+        match parse_clauses_probe("crashes? Trap from cb;", @delegate_cb_kinds[..], @delegate_cb_starts[..], |clauses|::Owner::Machine, false, false) {
+            |clauses|::Result::Invalid { issue,.. } -> issue in |clauses|::Issue::InvalidCallbackDelegation,
+            _ -> false
+        }
+    );
 }
