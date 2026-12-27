@@ -22,7 +22,7 @@ on each VM. On Windows use the published .exe path.
 
 ```sh
 timeout 300 omega build --target linux_x86_64 tools/bench/runtime/scalar_allocation/build.omg </dev/null
-timeout 10 tools/bench/runtime/scalar_allocation/build/omega-program 0 1 </dev/null
+timeout 10 tools/bench/runtime/scalar_allocation/build/bench_runtime_scalar_allocation 0 1 </dev/null
 ```
 
 The arguments are iteration count and allocation ABI. Zero runs verification

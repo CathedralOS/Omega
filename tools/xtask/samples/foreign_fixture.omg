@@ -483,8 +483,8 @@ public machine build_spec_fixture_prepare(
         crashes? Trap
         crashes? Abort {
         let bin_name: @[u8] = match is_windows {
-            true -> "omega-program.exe",
-            false -> "omega-program"
+            true -> "spec_fixture_prepare.exe",
+            false -> "spec_fixture_prepare"
         };
         let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(4096u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,

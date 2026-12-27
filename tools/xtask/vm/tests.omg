@@ -458,7 +458,7 @@ public machine test_vm_fetch_unpack_and_scripts()
                             let worktree_script_matched: bool8 = |byte_text|::contains_bytes(slice, "prepare_worktree orchestrator") && |byte_text|::contains_bytes(
                                 slice,
                                 "worktree_dir=\"$HOME/omega-agent/worktrees/orchestrator\""
-                            ) && |byte_text|::contains_bytes(slice, "./target/release/omega-xtask-build/omega-program sample-gate") && !|byte_text|::contains_bytes(
+                            ) && |byte_text|::contains_bytes(slice, "./target/release/omega-xtask-build/xtask sample-gate") && !|byte_text|::contains_bytes(
                                 slice,
                                 "$HOME/omega-agent/work/"
                             );
@@ -520,7 +520,7 @@ public machine test_vm_fetch_unpack_and_scripts()
                                     let slice: @[u8] = @full[0..used];
                                     let bench_script_matched: bool8 = |byte_text|::contains_bytes(
                                         slice,
-                                        "./target/release/omega-xtask-build/omega-program bench all"
+                                        "./target/release/omega-xtask-build/xtask bench all"
                                     ) && |byte_text|::contains_bytes(slice, "--build-wall-s") && !|byte_text|::contains_bytes(slice, "bench all --target");
                                     |page_arena|::arena_close(move script);
                                     bench_script_matched
@@ -812,7 +812,7 @@ public machine test_vm_cli_validation_and_orchestration_help()
                                     let slice: @[u8] = @full[0..used];
                                     let has_wasm: bool8 = |byte_text|::contains_bytes(
                                         slice,
-                                        "./target/release/omega-xtask-build/omega-program qualify --target 'wasm32_wasi'"
+                                        "./target/release/omega-xtask-build/xtask qualify --target 'wasm32_wasi'"
                                     ) && |byte_text|::contains_bytes(slice, "mbx test -p omega --test wasm_compare_tests") && !|byte_text|::contains_bytes(
                                         slice,
                                         "qualify all"

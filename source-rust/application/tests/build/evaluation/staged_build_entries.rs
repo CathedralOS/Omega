@@ -1109,7 +1109,7 @@ crashes? Abort { crash Abort; }"#,
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr),
     );
-    let image = std::fs::read(out_dir.join("omega-program.exe")).unwrap();
+    let image = std::fs::read(out_dir.join("firmware.exe")).unwrap();
     let pe = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
     assert_eq!(&image[pe..pe + 6], b"PE\0\0\x64\x86");
     let subsystem = u16::from_le_bytes(image[pe + 24 + 68..pe + 24 + 70].try_into().unwrap());

@@ -42,9 +42,9 @@ fi
 materialize_gamma_evaluator "$OUTPUT_DIR/gamma.tape" >/dev/null
 echo "Beta self-reconstruction and Gamma source construction: byte-exact"
 # Native Omega gate executable receives host paths, including any path options supplied by the caller.
-GATE_BIN=$(ensure_bootstrap_tool omega_executable "$GATE_DIR/cli") || exit $?
-OMEGA_BOOTSTRAP_ROUTE_BIN=$(ensure_bootstrap_tool bootstrap_route "$OMEGA_REPO_ROOT/tests/bootstrap/route/cli") || exit $?
-OMEGA_DEPLOYMENT_COMPILER_BIN=$(ensure_bootstrap_tool deployment_compiler "$OMEGA_REPO_ROOT/tests/bootstrap/independent/epsilon/deployment_compiler/cli") || exit $?
+GATE_BIN=$(ensure_bootstrap_tool omega_executable_cli "$GATE_DIR/cli") || exit $?
+OMEGA_BOOTSTRAP_ROUTE_BIN=$(ensure_bootstrap_tool bootstrap_route_cli "$OMEGA_REPO_ROOT/tests/bootstrap/route/cli") || exit $?
+OMEGA_DEPLOYMENT_COMPILER_BIN=$(ensure_bootstrap_tool deployment_compiler_cli "$OMEGA_REPO_ROOT/tests/bootstrap/independent/epsilon/deployment_compiler/cli") || exit $?
 export OMEGA_BOOTSTRAP_ROUTE_BIN OMEGA_DEPLOYMENT_COMPILER_BIN
 if [ "$(uname -s)" = Linux ]; then
     OMEGA_LINUX_IMAGE_COMPILER_BIN=$(ensure_bootstrap_tool linux_image_compiler "$OMEGA_REPO_ROOT/tests/bootstrap/independent/native/linux_image_compiler") || exit $?

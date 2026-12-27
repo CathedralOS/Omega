@@ -2,15 +2,15 @@
 
 Copy this directory with the winning chain. Run the checks from any working directory with `omega` and the executable under test. The fixtures, expected results and request framing travel together.
 
-Build the conformance runner once (`omega build --build-dir build/bootstrap-tools/check tests/bootstrap/conformance/check/build.omg`), then invoke `build/bootstrap-tools/check/omega-program`:
+Build the conformance runner once (`omega build --build-dir build/bootstrap-tools/check tests/bootstrap/conformance/check/build.omg`), then invoke `build/bootstrap-tools/check/check`:
 
 | Check | Command | Observations |
 | --- | --- | --- |
-| Gamma evaluator | `build/bootstrap-tools/check/omega-program gamma /path/to/evaluator` | Framed source and stdin, exit status, output bytes, traps and malformed-source refusals. |
-| Epsilon evaluator | `build/bootstrap-tools/check/omega-program epsilon /path/to/evaluator /path/to/packed-evaluator.delta` | Exit, stdin, trap, refusal and malformed-envelope bytes. The request includes the digest of the supplied closure. |
-| Epsilon input views | `build/bootstrap-tools/check/omega-program epsilon --profile input-view /path/to/evaluator /path/to/packed-evaluator.delta` | Cursor snapshots, EOF, bounds, immutability and ordinary field lookup. |
-| Epsilon syntax controls | `build/bootstrap-tools/check/omega-program epsilon --profile syntax-controls /path/to/evaluator /path/to/packed-evaluator.delta` | Retired spellings, operators, literals and duplicate selectors, including exact rejection locations. |
-| Omega program | `build/bootstrap-tools/check/omega-program omega /path/to/compile-and-run` | The command receives the source path as its last argument and executes it. The program must exit 42 with empty stdout and stderr. |
+| Gamma evaluator | `build/bootstrap-tools/check/check gamma /path/to/evaluator` | Framed source and stdin, exit status, output bytes, traps and malformed-source refusals. |
+| Epsilon evaluator | `build/bootstrap-tools/check/check epsilon /path/to/evaluator /path/to/packed-evaluator.delta` | Exit, stdin, trap, refusal and malformed-envelope bytes. The request includes the digest of the supplied closure. |
+| Epsilon input views | `build/bootstrap-tools/check/check epsilon --profile input-view /path/to/evaluator /path/to/packed-evaluator.delta` | Cursor snapshots, EOF, bounds, immutability and ordinary field lookup. |
+| Epsilon syntax controls | `build/bootstrap-tools/check/check epsilon --profile syntax-controls /path/to/evaluator /path/to/packed-evaluator.delta` | Retired spellings, operators, literals and duplicate selectors, including exact rejection locations. |
+| Omega program | `build/bootstrap-tools/check/check omega /path/to/compile-and-run` | The command receives the source path as its last argument and executes it. The program must exit 42 with empty stdout and stderr. |
 
 A route supplies the adapter for the interface it implements. The compiled routes also use these vectors in their differential checks. The sources in `omega/` exercise the bootstrap compiler through its existing entries. The Epsilon evaluator entry binds its packed source digest. The executable-gate controls use comma-separated Omega transition arms.
 
@@ -19,7 +19,7 @@ The portable [program](omega/program.omg) calls `helper()` twice. It [explicitly
 From the repository root, run the positive case through the whole successor chain and check the original source through the diagnostic entry.
 
 ```sh
-omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && timeout 1250 build/successor-cli/omega-program --seconds 360 --omega < /dev/null
+omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && timeout 1250 build/successor-cli/native_successor_test_cli --seconds 360 --omega < /dev/null
 timeout 16200 sh tests/bootstrap/interpreted/omega-executable/run.sh --diagnostic --source tests/bootstrap/conformance/omega/values/implicit_discard.omg --expect-compile 1 < /dev/null
 ```
 

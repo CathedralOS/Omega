@@ -102,7 +102,7 @@ public UncontendedWaitWake{parking}"#
                         std::fs::read_to_string(root.join("out/omega-components.tsv")).unwrap();
                     assert!(manifest.contains(".so"), "{manifest}");
                 }
-                project::assert_native_returns(&root.join("out/omega-program"), provider);
+                project::assert_native_returns(&root.join("out/linear_waits"), provider);
             }
         }
     }

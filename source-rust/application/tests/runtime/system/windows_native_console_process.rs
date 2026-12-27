@@ -161,7 +161,7 @@ fn windows_native_console_process_preserves_runtime_env_and_honors_override() {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(dir.join("out/omega-program.exe"))
+    let ran = Command::new(dir.join("out/windows_cp_test.exe"))
         .current_dir(dir)
         .output()
         .unwrap();

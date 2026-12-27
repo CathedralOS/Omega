@@ -21,6 +21,8 @@ fn build(root: &Path) -> std::process::Output {
             "--target",
             "linux_riscv64",
             "--every-validator",
+            "--report-file",
+            "output.txt",
             "--build-dir",
             "out",
             program_source(root),
@@ -59,7 +61,13 @@ fn check_program(case: &str, files: &[(&str, &str)], stdout: &[u8], expected_exi
             line == "stage validator TargetOperationCorrespondence (target linux_riscv64, stage target operations): passed"),
         "{case}: {compiler:?}"
     );
-    let executable = root.join("out/omega-program");
+    let report = fs::read_to_string(root.join("output.txt")).unwrap();
+    let executable = Path::new(
+        report
+            .lines()
+            .find_map(|line| line.strip_prefix("published native output to "))
+            .expect("published executable"),
+    );
     let bytes = fs::read(&executable).unwrap();
     assert_eq!(&bytes[..7], b"\x7fELF\x02\x01\x01");
     assert_eq!(&bytes[16..18], &2u16.to_le_bytes(), "ET_EXEC");

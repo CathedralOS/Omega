@@ -209,10 +209,10 @@ fn a_native_batch_publishes_source_once_and_realizes_each_targets_own_provider()
     let output = compile_targets(&project, &batch, &targets, &["build"]);
     assert!(output.status.success(), "{}", printed(&output));
     assert_one_source_publication(&output);
-    for (target, file) in targets
-        .into_iter()
-        .zip(["omega-program", "omega-program.exe"])
-    {
+    for (target, file) in targets.into_iter().zip([
+        "target_selected_implementation",
+        "target_selected_implementation.exe",
+    ]) {
         let single = scratch.path().join(target);
         let output = compile_targets(&project, &single, &[target], &["build"]);
         assert!(output.status.success(), "{}", printed(&output));
@@ -249,13 +249,16 @@ fn a_shared_publication_keeps_target_specific_provider_failures_independent() {
         "{text}"
     );
     assert!(
-        scratch.path().join("linux_x86_64/omega-program").is_file(),
+        scratch
+            .path()
+            .join("linux_x86_64/target_selected_implementation_missing_row")
+            .is_file(),
         "{text}"
     );
     assert!(
         !scratch
             .path()
-            .join("windows_x86_64/omega-program.exe")
+            .join("windows_x86_64/target_selected_implementation_missing_row.exe")
             .exists(),
         "{text}"
     );
@@ -300,7 +303,7 @@ machine build(builder: @mutable BuildPlan) {
         assert!(text.contains("has no bound required root slot"), "{text}");
         assert!(!text.contains("target linux_x86_64 failed"), "{text}");
         assert_eq!(
-            out.join("linux_x86_64/omega-program").is_file(),
+            out.join("linux_x86_64/one_native_entry").is_file(),
             mode == "native",
             "{text}"
         );

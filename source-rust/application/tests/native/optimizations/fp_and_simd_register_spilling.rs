@@ -493,7 +493,7 @@ machine build(builder: @mutable BuildPlan) {
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch.path().join("out-macos-arm64/omega-program");
+        let bin = scratch.path().join("out-macos-arm64/fp_and_simd_spilling");
         let run = std::process::Command::new(&bin).output().unwrap();
         assert_eq!(
             run.status.code(),
@@ -517,7 +517,7 @@ machine build(builder: @mutable BuildPlan) {
             "expected direct AArch64 str q / ldr q 128-bit SIMD spills in disassembly"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let bin = scratch.path().join("out-linux-x86_64/fp_and_simd_spilling");
         let run = std::process::Command::new(&bin).output().unwrap();
         assert_eq!(
             run.status.code(),

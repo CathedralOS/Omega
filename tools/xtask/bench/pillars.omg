@@ -327,6 +327,30 @@ machine join_two_paths(
     outcome
 }
 
+machine product_executable_path(
+    directory: @[u8],
+    name: @[u8],
+    windows: bool8
+) -> |page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let outcome: |page_arena|::ArenaOpenOutcome = match join_two_paths(directory, name) {
+        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> match windows {
+            false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
+            true -> match |page_arena|::arena_push_slice(move arena, ".exe") {
+                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |page_arena|::arena_close(move kept);
+                    |page_arena|::ArenaOpenOutcome::Failed
+                },
+                |page_arena|::ArenaGrowOutcome::Ready { arena as path } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move path }
+            }
+        }
+    };
+    outcome
+}
+
 machine join_three_paths(
     base: @[u8],
     middle: @[u8],
@@ -2087,7 +2111,8 @@ public machine run_pillars_command(
         omega_bin: @[u8],
         library_root: @[u8],
         manifest_path: @[u8],
-        build_dir: @[u8]
+        build_dir: @[u8],
+        product_name: @[u8]
     ) -> ExeBuildOutcome
         blocks?
         terminates?
@@ -2151,11 +2176,8 @@ public machine run_pillars_command(
                                                         match !passed {
                                                             true -> ExeBuildOutcome::Failed,
                                                             false -> {
-                                                                let exe_leaf: @[u8] = match blocks? is_windows_host_environment() {
-                                                                    true -> "omega-program.exe",
-                                                                    false -> "omega-program"
-                                                                };
-                                                                match join_two_paths(build_dir, exe_leaf) {
+                                                                let windows: bool8 = blocks? is_windows_host_environment();
+                                                                match product_executable_path(build_dir, product_name, windows) {
                                                                     |page_arena|::ArenaOpenOutcome::Failed -> ExeBuildOutcome::Failed,
                                                                     |page_arena|::ArenaOpenOutcome::Ready { arena as exe_arena } ->
                                                                         match blocks? check_is_file(arena_slice(@exe_arena)) {
@@ -3943,7 +3965,7 @@ public machine run_pillars_command(
                                 false -> |stderr|::ErrorConsole::write_line("  [WARN] source-to-psi --check skipped (upstream WIP failure)"),
                                 true -> {}
                             };
-                            match blocks? run_omega_build_emit(repo_root, omega_bin, library_root, workload_six_manifest, workload_six_build_dir) {
+                            match blocks? run_omega_build_emit(repo_root, omega_bin, library_root, workload_six_manifest, workload_six_build_dir, "bench_runtime_omega_lexer") {
                                 ExeBuildOutcome::Failed -> 1i32,
                                 ExeBuildOutcome::Ready { build_wall_ns, executable_path as workload_six_executable_arena } -> {
                                     let workload_six_binary_kib: u64 = blocks? query_file_kib(arena_slice(@workload_six_executable_arena));
@@ -4662,7 +4684,7 @@ public machine run_pillars_command(
                                                                 omega_bin,
                                                                 library_root,
                                                                 arena_slice(@dest_build),
-                                                                arena_slice(@dest_out)
+                                                                arena_slice(@dest_out), "squalr_bench_omega"
                                                             ) {
                                                             ExeBuildOutcome::Failed -> 1i32,
                                                             ExeBuildOutcome::Ready { build_wall_ns as omega_build_ns, executable_path as omega_executable } -> {
@@ -5852,7 +5874,7 @@ public machine run_pillars_command(
                                                                 omega_bin,
                                                                 library_root,
                                                                 arena_slice(@dst_build),
-                                                                arena_slice(@dst_out)
+                                                                arena_slice(@dst_out), "prism_bench_omega"
                                                             ) {
                                                             ExeBuildOutcome::Failed -> 1i32,
                                                             ExeBuildOutcome::Ready { build_wall_ns as omega_build_ns, executable_path as omega_executable } -> {
@@ -7357,7 +7379,7 @@ public machine run_pillars_command(
                                     omega_bin,
                                     library_root,
                                     arena_slice(@cli_build_arena),
-                                    arena_slice(@cli_out_arena)
+                                    arena_slice(@cli_out_arena), "stories15m"
                                 );
                                 |page_arena|::arena_close(move cli_out_arena);
                                 |page_arena|::arena_close(move cli_build_arena);
@@ -7393,7 +7415,7 @@ public machine run_pillars_command(
                                     omega_bin,
                                     library_root,
                                     arena_slice(@gemv_build_arena),
-                                    arena_slice(@gemv_output_arena)
+                                    arena_slice(@gemv_output_arena), "tensor_gemv_omega"
                                 );
                                 |page_arena|::arena_close(move gemv_output_arena);
                                 |page_arena|::arena_close(move gemv_build_arena);

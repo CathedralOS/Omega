@@ -263,7 +263,7 @@ fn returned_cell_and_its_input_share_the_same_atomic_storage() {
                 ],
             ));
             assert!(built, "{name}: {report}");
-            let executable = format!("omega-program{}", std::env::consts::EXE_SUFFIX);
+            let executable = format!("viewer{}", std::env::consts::EXE_SUFFIX);
             project::assert_native_returns(&app.join("out").join(executable), name);
             let (ran, report) = project::status(&project::omega(
                 app,
@@ -416,7 +416,7 @@ machine main() reaches |cells|::Loan {
     assert!(built, "{report}");
     let components = std::fs::read_to_string(root.join("out/omega-components.tsv")).unwrap();
     assert!(components.contains(".so"), "{components}");
-    let ran = std::process::Command::new(root.join("out/omega-program"))
+    let ran = std::process::Command::new(root.join("out/viewer"))
         .current_dir(&root)
         .output()
         .unwrap();

@@ -791,7 +791,17 @@ fn failing_registered_fixture(name: &str, host: target::TargetProfile, options: 
     let output = project::omega(scratch.path(), &arguments);
     let report = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(!output.status.success(), "{report}");
-    for artifact in ["omega-program", "omega-program.exe"] {
+    let product = match name {
+        "registered_process_exit" => "registered_process_exit",
+        "registered_output_limit" => "test_output_allowance",
+        _ => panic!("missing product name for {name}"),
+    };
+    for artifact in [
+        product,
+        &format!("{product}.exe"),
+        "omega-program",
+        "omega-program.exe",
+    ] {
         assert!(
             !scratch.path().join(artifact).exists(),
             "{name} published {artifact}"

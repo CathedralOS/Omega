@@ -1191,7 +1191,7 @@ machine main() crashes? Trap {
             b"host sentinel"
         );
 
-        let app_status = Command::new(outputs.path().join("omega-program"))
+        let app_status = Command::new(outputs.path().join("delegated_fs_app"))
             .stdin(Stdio::null())
             .status()
             .expect("the published application runs");

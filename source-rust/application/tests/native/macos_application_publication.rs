@@ -264,14 +264,14 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
     let windows_dir = root.join("out-first/windows_x86_64");
     assert!(!windows_dir.join("bundle_demo.app").exists());
     assert!(
-        fs::read(windows_dir.join("omega-program.exe"))
+        fs::read(windows_dir.join("bundle_demo.exe"))
             .unwrap()
             .starts_with(b"MZ")
     );
     let linux_dir = root.join("out-first/linux_x86_64");
     assert!(!linux_dir.join("bundle_demo.app").exists());
     assert!(
-        fs::read(linux_dir.join("omega-program"))
+        fs::read(linux_dir.join("bundle_demo"))
             .unwrap()
             .starts_with(b"\x7fELF")
     );
@@ -450,7 +450,7 @@ fn macos_application_publication_controls_enforce_identifier_and_subsystem_rules
         "Windows GUI without identifier must succeed: {}",
         String::from_utf8_lossy(&win_ok.stderr)
     );
-    assert!(no_id.join("out-win/omega-program.exe").is_file());
+    assert!(no_id.join("out-win/bundle_demo.exe").is_file());
 
     let psi_ok = project::omega(
         &no_id,
@@ -493,7 +493,7 @@ fn macos_application_publication_controls_enforce_identifier_and_subsystem_rules
         String::from_utf8_lossy(&unspec_ok.stderr)
     );
     assert!(!unspec2.join("out/bundle_demo.app").exists());
-    assert!(unspec2.join("out/omega-program").is_file());
+    assert!(unspec2.join("out/bundle_demo").is_file());
 
     // 3. Console output on macOS stays flat and honors an explicit identifier.
     let console_id = workspace.path().join("console_id");
@@ -519,7 +519,7 @@ fn macos_application_publication_controls_enforce_identifier_and_subsystem_rules
         String::from_utf8_lossy(&console_ok.stderr)
     );
     assert!(!console_id.join("out/bundle_demo.app").exists());
-    let console_bytes = fs::read(console_id.join("out/omega-program")).unwrap();
+    let console_bytes = fs::read(console_id.join("out/bundle_demo")).unwrap();
     assert_eq!(
         macho_code_directory_identifier(&console_bytes).as_deref(),
         Some("com.omega.console-only")

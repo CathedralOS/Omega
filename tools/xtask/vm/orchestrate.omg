@@ -2312,7 +2312,7 @@ public machine build_status_refresh_job_script(
                 let script_with_commit_value: |page_arena|::ArenaGrowOutcome = push_sh_quoted_checked(move script_with_commit_key, commit_hash);
                 let script_with_worktree: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
                     move script_with_commit_value,
-                    "\nensure_commit \"$commit_sha\" ''\nprepare_worktree orchestrator \"$commit_sha\"\nworktree_dir=\"$HOME/omega-agent/worktrees/orchestrator\"\n\ncd \"$worktree_dir\"\nif [ ! -x target/release/omega ]; then mbx build --release --locked -p omega </dev/null; fi\nOMEGA_LIBRARY_ROOT=\"$worktree_dir/source/library\" ./target/release/omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg </dev/null\ncode=0\n./target/release/omega-xtask-build/omega-program sample-gate"
+                    "\nensure_commit \"$commit_sha\" ''\nprepare_worktree orchestrator \"$commit_sha\"\nworktree_dir=\"$HOME/omega-agent/worktrees/orchestrator\"\n\ncd \"$worktree_dir\"\nif [ ! -x target/release/omega ]; then mbx build --release --locked -p omega </dev/null; fi\nOMEGA_LIBRARY_ROOT=\"$worktree_dir/source/library\" ./target/release/omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg </dev/null\ncode=0\n./target/release/omega-xtask-build/xtask sample-gate"
                 );
                 let script_with_filter: |page_arena|::ArenaGrowOutcome = match filter_slice.length > 0u64 {
                     true -> push_sh_quoted_checked(|arithmetic|::push_arena_slice_checked(move script_with_worktree, " --filter "), filter_slice),
@@ -2448,7 +2448,7 @@ public machine build_bench_refresh_job_script(
                     push_sh_quoted_checked(
                         |arithmetic|::push_arena_slice_checked(
                             move script_with_build_wall,
-                            "OMEGA_LIBRARY_ROOT=\"$worktree_dir/source/library\" ./target/release/omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg </dev/null\n./target/release/omega-xtask-build/omega-program bench all --out-dir \"$artifacts/bench-out\" --data-file "
+                            "OMEGA_LIBRARY_ROOT=\"$worktree_dir/source/library\" ./target/release/omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg </dev/null\n./target/release/omega-xtask-build/xtask bench all --out-dir \"$artifacts/bench-out\" --data-file "
                         ),
                         data_file
                     ),
@@ -2645,7 +2645,7 @@ public machine build_qualify_job_script(
                 };
                 let script_with_qualify_command: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
                     move script_with_wasm_suite,
-                    "if [ ! -x target/release/omega ]; then mbx build --release --locked -p omega </dev/null; fi\nOMEGA_LIBRARY_ROOT=\"$worktree_dir/source/library\" ./target/release/omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg </dev/null\n./target/release/omega-xtask-build/omega-program qualify"
+                    "if [ ! -x target/release/omega ]; then mbx build --release --locked -p omega </dev/null; fi\nOMEGA_LIBRARY_ROOT=\"$worktree_dir/source/library\" ./target/release/omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg </dev/null\n./target/release/omega-xtask-build/xtask qualify"
                 );
                 let script_with_target: |page_arena|::ArenaGrowOutcome = match target_slice.length > 0u64 {
                     true -> push_sh_quoted_checked(|arithmetic|::push_arena_slice_checked(move script_with_qualify_command, " --target "), target_slice),

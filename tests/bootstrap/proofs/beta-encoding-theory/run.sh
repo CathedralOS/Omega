@@ -66,9 +66,9 @@ GATE_BUILD_DIR="$ENCODING_TMP/gate-build"
 GATE_BUILD_HOST=$(to_host_path "$GATE_BUILD_DIR")
 GATE_MANIFEST_HOST=$(to_host_path "$GATE_DIR/runner/build.omg")
 "$OMEGA_CLI" build --build-dir "$GATE_BUILD_HOST" "$GATE_MANIFEST_HOST" >/dev/null
-GATE_EXE="$GATE_BUILD_DIR/omega-program"
-if [ -x "$GATE_BUILD_DIR/omega-program.exe" ]; then
-    GATE_EXE="$GATE_BUILD_DIR/omega-program.exe"
+GATE_EXE="$GATE_BUILD_DIR/beta_encoding_theory_gate"
+if [ -x "$GATE_BUILD_DIR/beta_encoding_theory_gate.exe" ]; then
+    GATE_EXE="$GATE_BUILD_DIR/beta_encoding_theory_gate.exe"
 fi
 
 GIT_CLI=${GIT_BIN:-$(command -v git || true)}

@@ -1118,7 +1118,7 @@ crashes? Abort { crash Abort; }
             .unwrap();
         (
             manifest.to_owned(),
-            std::fs::read(direct.join("omega-program.exe")).unwrap(),
+            std::fs::read(direct.join("firmware.exe")).unwrap(),
         )
     };
     let replay = omega(consumer.path())

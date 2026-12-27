@@ -110,7 +110,7 @@ $omega = (Resolve-Path target/release/omega.exe).Path
 New-Item -ItemType Directory -Force build/bench-out/bins | Out-Null
 foreach ($k in @('omega_lexer', 'numerical', 'aggregate_memory', 'call_heavy', 'simd', 'prism_dsp')) {
   & $omega build --build-dir "build/bench-out/build_$k" "tools/bench/runtime/$k/build.omg"
-  Copy-Item -Force "build/bench-out/build_$k/omega-program.exe" "build/bench-out/bins/bench_runtime_$k.exe"
+  Copy-Item -Force "build/bench-out/build_$k/bench_runtime_$k.exe" "build/bench-out/bins/bench_runtime_$k.exe"
 }
 
 & $omega run --psi-work-budget 100000000 `
@@ -129,7 +129,7 @@ foreach ($k in @('omega_lexer', 'numerical', 'aggregate_memory', 'call_heavy', '
 mkdir -p build/bench-out/bins
 for k in omega_lexer numerical aggregate_memory call_heavy simd prism_dsp; do
   target/release/omega build --build-dir "build/bench-out/build_$k" "tools/bench/runtime/$k/build.omg"
-  cp "build/bench-out/build_$k/omega-program" "build/bench-out/bins/bench_runtime_$k"
+  cp "build/bench-out/build_$k/bench_runtime_$k" "build/bench-out/bins/bench_runtime_$k"
 done
 
 target/release/omega run --psi-work-budget 100000000 \
@@ -236,7 +236,7 @@ mbx build --release -p omega < /dev/null
 target/release/omega build --build-dir build/wave6/native tools/bench/runtime/wave6/build.omg < /dev/null
 mbx bench -p source-lexer --bench stage1_scan --no-run < /dev/null
 target/release/omega build --build-dir build/wave6/compare tools/bench/runtime/wave6/compare/build.omg < /dev/null
-build/wave6/compare/omega-program build/wave6/native/omega-program "$RUST_STAGE1"
+build/wave6/compare/compare_wave6 build/wave6/native/bench_wave6 "$RUST_STAGE1"
 ```
 
 Set `RUST_STAGE1` to the executable printed by the third command. The runner

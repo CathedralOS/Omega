@@ -210,7 +210,7 @@ fn images(output: &Path) -> BTreeMap<std::ffi::OsString, [u8; 32]> {
         let path = entry.unwrap().path();
         if path.is_file()
             && (path.extension().is_some_and(|ext| ext == "so")
-                || path.file_name().is_some_and(|name| name == "omega-program"))
+                || path.file_name().is_some_and(|name| name == "viewer"))
         {
             result.insert(
                 path.file_name().unwrap().to_owned(),
@@ -349,7 +349,7 @@ machine main() reaches |signals|::Samples crashes? Trap {{
         .output()
         .unwrap();
     assert!(compiled.status.success(), "{compiled:?}");
-    let cli_run = Command::new(control.join("omega-program"))
+    let cli_run = Command::new(control.join("viewer"))
         .current_dir(&control)
         .env_remove("LD_LIBRARY_PATH")
         .output()

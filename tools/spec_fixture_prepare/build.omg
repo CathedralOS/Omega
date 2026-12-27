@@ -4,7 +4,7 @@
 //
 // Usage:
 //   omega build --build-dir build/spec_fixture_prepare tools/spec_fixture_prepare/build.omg
-//   build/spec_fixture_prepare/omega-program --fixture <dir> --output <dir> --stem <stem> --define <macro> [--target <target>] [--cc <compiler>] [--controls] [--darwin-stat]
+//   build/spec_fixture_prepare/spec_fixture_prepare --fixture <dir> --output <dir> --stem <stem> --define <macro> [--target <target>] [--cc <compiler>] [--controls] [--darwin-stat]
 
 use main.omg as app;
 use {omega}/build/dependency.omg;

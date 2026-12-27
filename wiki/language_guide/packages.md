@@ -15,8 +15,9 @@ machine build(builder: @mutable BuildPlan) {
 }
 ```
 
-Use `BuildProduct::Application { name: "editor" }` for an executable, or
-`BuildProduct::Workspace` to group member directories:
+Use `BuildProduct::Application { name: "editor" }` to publish `editor.exe` on Windows,
+`editor` on Linux or macOS, or `editor.wasm` on Wasm targets.
+Use `BuildProduct::Workspace` to group member directories:
 
 ```omega
 use {omega}/build/workspace.omg;

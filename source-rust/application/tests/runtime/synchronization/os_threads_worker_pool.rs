@@ -159,9 +159,9 @@ fn worker_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
     ] {
         let out_dir = build_target(target);
         let exe_name = if target.starts_with("windows") {
-            "omega-program.exe"
+            "worker_pool_test.exe"
         } else {
-            "omega-program"
+            "worker_pool_test"
         };
         let exe_path = out_dir.join(exe_name);
         assert!(
@@ -425,9 +425,9 @@ fn strip_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
             String::from_utf8_lossy(&output.stderr)
         );
         let exe_name = if target.starts_with("windows") {
-            "omega-program.exe"
+            "strip_pool_test.exe"
         } else {
-            "omega-program"
+            "strip_pool_test"
         };
         let exe_path = out_dir.join(exe_name);
         assert!(
@@ -623,9 +623,9 @@ fn cpu_topology_pe_cores_and_qos_hint_build_across_hosted_targets_and_run_on_hos
             String::from_utf8_lossy(&output.stderr)
         );
         let exe_name = if target.starts_with("windows") {
-            "omega-program.exe"
+            "pe_topology_qos_test.exe"
         } else {
-            "omega-program"
+            "pe_topology_qos_test"
         };
         let exe_path = out_dir.join(exe_name);
         assert!(
@@ -744,7 +744,7 @@ fn resident_slice_dispatch_agrees_with_the_psi_matrix_vector_fixture() {
     }
     let execution = Command::new("timeout")
         .arg("15s")
-        .arg(destination.join("omega-program"))
+        .arg(destination.join("scoped_slice_dispatch"))
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -948,9 +948,9 @@ fn byte_slice_shards_builds_across_hosted_targets_and_runs_natively_on_host() {
             String::from_utf8_lossy(&output.stderr)
         );
         let exe_name = if target.starts_with("windows") {
-            "omega-program.exe"
+            "byte_slice_shards_test.exe"
         } else {
-            "omega-program"
+            "byte_slice_shards_test"
         };
         let exe_path = out_dir.join(exe_name);
         assert!(exe_path.is_file(), "missing exe for {target}");
@@ -1018,7 +1018,7 @@ fn linear_synchronization_primitives() {
         );
         assert_eq!(output.status.success(), compare, "{report}");
         if compare {
-            let status = Command::new(scratch.path().join("build/omega-program"))
+            let status = Command::new(scratch.path().join("build/linear_primitives"))
                 .stdin(Stdio::null())
                 .status()
                 .unwrap();

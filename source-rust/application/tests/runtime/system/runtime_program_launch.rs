@@ -503,9 +503,9 @@ fn runtime_launcher_round_trips_exact_arguments_to_a_native_omega_reader() {
     assert!(compiled.status.success(), "{}", show(&compiled));
 
     let image = images.join(if cfg!(windows) {
-        "omega-program.exe"
+        "indexed_arguments.exe"
     } else {
-        "omega-program"
+        "indexed_arguments"
     });
     let tools_dir = root.join("tools");
     fs::create_dir(&tools_dir).unwrap();

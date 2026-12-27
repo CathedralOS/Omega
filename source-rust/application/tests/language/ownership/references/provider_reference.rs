@@ -150,6 +150,7 @@ machine build(builder: @mutable BuildPlan) {{
 fn compiled_program(
     directory: &TemporaryDirectory,
     root: &std::path::Path,
+    product_name: &str,
 ) -> std::process::Output {
     let published = directory.path().join("compiled");
     compile(
@@ -158,7 +159,7 @@ fn compiled_program(
             .arg(&published)
             .arg("build.omg"),
     );
-    Command::new(published.join("omega-program"))
+    Command::new(published.join(product_name))
         .current_dir(root)
         .output()
         .unwrap()
@@ -198,7 +199,7 @@ fn execute_provider_fixture(fixture: Fixture) {
     // The run names the Build file: `omega run <file>` selects the Build in
     // the named file and ignores a neighboring `build.omg`
     // (wiki/spec/build/command_line.md, "Build-first entry selection").
-    let compiled = compiled_program(&directory, &root);
+    let compiled = compiled_program(&directory, &root, "provider_reference");
     assert!(compiled.status.success(), "{compiled:?}");
     assert!(
         compiled.stdout.is_empty() && compiled.stderr.is_empty(),
@@ -358,7 +359,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
         .replace("TARGET", target::TargetProfile::host().target_name())
         .replace("LIBRARY", library.to_str().unwrap());
     std::fs::write(root.join("build.omg"), &build).unwrap();
-    let observed = compiled_program(&directory, &root);
+    let observed = compiled_program(&directory, &root, "table_calls");
     assert!(observed.status.success(), "{observed:?}");
 
     // The checked table supplier and chosen dispatch field must also survive independent

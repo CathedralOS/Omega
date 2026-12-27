@@ -722,7 +722,7 @@ fn windows_extended_length_verbatim_and_forward_slash_paths_work_across_cli() {
     );
 
     // 5. Execute the natively built executable from inside the `\\?\` build-dir.
-    let built_exe = verbatim_out_dir.join("omega-program.exe");
+    let built_exe = verbatim_out_dir.join("utf8_paths_app.exe");
     let exe_out = Command::new(&built_exe)
         .current_dir(&app_dir)
         .stdin(Stdio::null())

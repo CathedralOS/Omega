@@ -448,9 +448,9 @@ fn hosted_aarch64_cpu_queries_link_the_target_os_probe() {
             String::from_utf8_lossy(&output.stderr)
         );
         let name = if target == "windows_arm64" {
-            "omega-program.exe"
+            "feature_policy.exe"
         } else {
-            "omega-program"
+            "feature_policy"
         };
         let image = std::fs::read(scratch.path().join("out").join(name)).unwrap();
         assert!(

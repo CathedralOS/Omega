@@ -34,17 +34,9 @@ pub fn companion_wit_file_name(wasm_file_name: &str) -> String {
     out
 }
 
-pub fn companion_wit_entry(artifact: &RetainedWasmArtifact) -> Option<(String, &[u8])> {
-    artifact.wit_text().map(|wit| {
-        (
-            companion_wit_file_name(artifact.file_name()),
-            wit.as_bytes(),
-        )
-    })
-}
-
 pub fn publish_wasm_with_companions(
     artifact: &RetainedWasmArtifact,
+    leaf: &str,
     components: &[Arc<NativeComponentProduct>],
     build_dir: &Path,
 ) -> Result<
@@ -61,8 +53,10 @@ pub fn publish_wasm_with_companions(
             build_dir.display()
         )
     })?;
-    let output_path = build_dir.join(artifact.file_name());
-    let wit_companion = companion_wit_entry(artifact);
+    let output_path = build_dir.join(leaf);
+    let wit_companion = artifact
+        .wit_text()
+        .map(|wit| (companion_wit_file_name(leaf), wit.as_bytes()));
     // Skip `publish_wasm_files` when there are no linked components or `.wit`
     // text so a standalone `.wasm` output does not emit an empty `omega-components.tsv`.
     let receipts = if components.is_empty() && wit_companion.is_none() {

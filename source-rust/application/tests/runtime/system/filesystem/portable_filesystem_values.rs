@@ -198,7 +198,7 @@ fn windows_symbolic_links_keep_explicit_kind_for_absent_targets() {
             "windows_x86_64"
         };
         let run = project::observe_command(
-            Command::new(root.join(target).join("omega-program.exe"))
+            Command::new(root.join(target).join("windows_link.exe"))
                 .current_dir(root)
                 .stdin(Stdio::null()),
         );

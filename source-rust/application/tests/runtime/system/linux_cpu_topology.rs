@@ -91,7 +91,7 @@ int __open_2(const char *path, int flags) {
         String::from_utf8_lossy(&compiled.stderr)
     );
     let query = || {
-        Command::new(dir.join("out/omega-program"))
+        Command::new(dir.join("out/topology"))
             .current_dir(dir)
             .env("LD_PRELOAD", &shim)
             .status()

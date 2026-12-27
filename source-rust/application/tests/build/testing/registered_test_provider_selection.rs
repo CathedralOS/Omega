@@ -35,7 +35,7 @@ fn a_group_override_applies_only_to_that_group() {
             && stderr.matches("native/Psi comparison agrees").count() == 2,
         "{stderr}"
     );
-    let application = Command::new(outputs.path().join("omega-program"))
+    let application = Command::new(outputs.path().join("test_provider_selection"))
         .stdin(Stdio::null())
         .status()
         .expect("the published application runs");
@@ -62,7 +62,7 @@ fn ungranted_host_bindings_are_refused_before_the_registered_tests_run() {
             && stderr.contains("HostFile"),
         "{stderr}"
     );
-    assert!(!outputs.path().join("omega-program").exists());
+    assert!(!outputs.path().join("registered_test_host_binding").exists());
 }
 
 #[test]
@@ -74,5 +74,5 @@ fn provider_selection_requires_the_group_issued_by_this_build() {
         stderr.contains("provider selection requires a TestGroup issued by this Build activation"),
         "{stderr}"
     );
-    assert!(!outputs.path().join("omega-program").exists());
+    assert!(!outputs.path().join("unissued_test_group_provider").exists());
 }

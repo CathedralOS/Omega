@@ -345,7 +345,7 @@ fn linux_native_console_process_pipes_env_cwd_terminate_and_negatives() {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(dir.join("out/omega-program"))
+    let ran = Command::new(dir.join("out/linux_cp_test"))
         .current_dir(dir)
         .output()
         .unwrap();
