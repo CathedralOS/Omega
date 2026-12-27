@@ -103,6 +103,31 @@ impl ClosedSynchronization {
             }
         };
 
+        let native_policy = SyncReviewPolicy {
+            caller,
+            interrupts: inventory.interrupts,
+            callbacks: CallbackReview::Inventory(inventory.callbacks),
+            checked_fences: true,
+            admission: Admission::Native,
+            providers: &native_providers,
+        };
+        let prep_policy = SyncReviewPolicy {
+            caller,
+            interrupts: inventory.interrupts,
+            callbacks: CallbackReview::Inventory(inventory.callbacks),
+            checked_fences: true,
+            admission: Admission::Preparation,
+            providers: &native_providers,
+        };
+        let pub_policy = SyncReviewPolicy {
+            caller,
+            interrupts: inventory.interrupts,
+            callbacks: CallbackReview::Inventory(false),
+            checked_fences: true,
+            admission: Admission::Publication,
+            providers: &pub_providers,
+        };
+
         let mut result = Self::default();
         let mut observe_global = |row: SynchronizationRow| {
             if row == SynchronizationRow::Other(0) {
@@ -112,54 +137,18 @@ impl ClosedSynchronization {
             let tag = row.tag();
             result.report.observe(tag);
             if result.native.is_none()
-                && !review_sync_row(
-                    module,
-                    caller,
-                    None,
-                    row,
-                    inventory.interrupts,
-                    CallbackReview::Inventory(inventory.callbacks),
-                    true,
-                    Admission::Native,
-                    &native_providers,
-                    get_portable,
-                    get_dormant,
-                )
+                && !review_sync_row(module, None, row, &native_policy, get_portable, get_dormant)
             {
                 result.native = Some((0, tag));
             }
             if same_root
                 && result.preparation.is_none()
-                && !review_sync_row(
-                    module,
-                    caller,
-                    None,
-                    row,
-                    inventory.interrupts,
-                    CallbackReview::Inventory(inventory.callbacks),
-                    true,
-                    Admission::Preparation,
-                    &native_providers,
-                    get_portable,
-                    get_dormant,
-                )
+                && !review_sync_row(module, None, row, &prep_policy, get_portable, get_dormant)
             {
                 result.preparation = Some((0, tag));
             }
             if result.publication.is_none()
-                && !review_sync_row(
-                    module,
-                    caller,
-                    None,
-                    row,
-                    inventory.interrupts,
-                    CallbackReview::Inventory(false),
-                    true,
-                    Admission::Publication,
-                    &pub_providers,
-                    get_portable,
-                    get_dormant,
-                )
+                && !review_sync_row(module, None, row, &pub_policy, get_portable, get_dormant)
             {
                 result.publication = Some((0, tag));
             }
@@ -211,14 +200,9 @@ impl ClosedSynchronization {
                             if native_reject.is_none()
                                 && !review_sync_row(
                                     module,
-                                    caller,
                                     Some(owner),
                                     row,
-                                    inventory.interrupts,
-                                    CallbackReview::Inventory(inventory.callbacks),
-                                    true,
-                                    Admission::Native,
-                                    &native_providers,
+                                    &native_policy,
                                     get_portable,
                                     get_dormant,
                                 )
@@ -229,14 +213,9 @@ impl ClosedSynchronization {
                                 && prep_reject.is_none()
                                 && !review_sync_row(
                                     module,
-                                    caller,
                                     Some(owner),
                                     row,
-                                    inventory.interrupts,
-                                    CallbackReview::Inventory(inventory.callbacks),
-                                    true,
-                                    Admission::Preparation,
-                                    &native_providers,
+                                    &prep_policy,
                                     get_portable,
                                     get_dormant,
                                 )
@@ -246,14 +225,9 @@ impl ClosedSynchronization {
                             if pub_reject.is_none()
                                 && !review_sync_row(
                                     module,
-                                    caller,
                                     Some(owner),
                                     row,
-                                    inventory.interrupts,
-                                    CallbackReview::Inventory(false),
-                                    true,
-                                    Admission::Publication,
-                                    &pub_providers,
+                                    &pub_policy,
                                     get_portable,
                                     get_dormant,
                                 )
@@ -304,20 +278,23 @@ impl ClosedSynchronization {
                 *prep_dormant
                     .get_or_init(|| transfers::dormant_portable_provider_calls(module, root))
             };
+            let separate_prep_policy = SyncReviewPolicy {
+                caller: prep_caller,
+                interrupts: inventory.interrupts,
+                callbacks: CallbackReview::Inventory(inventory.callbacks),
+                checked_fences: true,
+                admission: Admission::Preparation,
+                providers: &providers,
+            };
             result.preparation = first_rejection(module, root, false, |machine, row| {
                 if row == SynchronizationRow::Other(0) {
                     return None;
                 }
                 (!review_sync_row(
                     module,
-                    prep_caller,
                     machine,
                     row,
-                    inventory.interrupts,
-                    CallbackReview::Inventory(inventory.callbacks),
-                    true,
-                    Admission::Preparation,
-                    &providers,
+                    &separate_prep_policy,
                     get_prep_portable,
                     get_prep_dormant,
                 ))
@@ -592,20 +569,31 @@ impl BoundaryProviderIndex {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn review_sync_row(
-    module: &TerminalModule,
+struct SyncReviewPolicy<'a> {
     caller: bool,
-    machine: Option<&terminal_psi::TerminalMachine>,
-    row: SynchronizationRow,
     interrupts: bool,
     callbacks: CallbackReview,
     checked_fences: bool,
     admission: Admission,
-    providers: &BoundaryProviderIndex,
+    providers: &'a BoundaryProviderIndex,
+}
+
+fn review_sync_row(
+    module: &TerminalModule,
+    machine: Option<&terminal_psi::TerminalMachine>,
+    row: SynchronizationRow,
+    policy: &SyncReviewPolicy<'_>,
     portable: impl FnOnce() -> bool,
     dormant_crossings: impl FnOnce() -> bool,
 ) -> bool {
+    let SyncReviewPolicy {
+        caller,
+        interrupts,
+        ref callbacks,
+        checked_fences,
+        admission,
+        providers,
+    } = *policy;
     match row {
         SynchronizationRow::ProcessExit(id) => reviewed_boundary(module, id, false),
         SynchronizationRow::BoundaryCall(id) => {
