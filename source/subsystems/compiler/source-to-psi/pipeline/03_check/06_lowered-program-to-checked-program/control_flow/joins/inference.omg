@@ -1068,29 +1068,34 @@ public machine collect_dominating_rows_intrusive_csr(
 ) -> DominanceCollectResult
     ensures result.count <= out_rows.length
 {
-    transition block_count > 0u64 && block_count <= idom.length && (block_entry_head.length == 0u64 || block_count <= block_entry_head.length)
+    let outcome: DominanceCollectResult = match block_count > 0u64 && block_count <= idom.length
             && node_count <= block_entry_nodes.length && block_count < 18446744073709551615u64 && block_count + 1u64 <= block_row_offsets.length
             && block_count + 1u64 <= edge_target_row_offsets.length && (used_block as u64) < block_count {
         false -> DominanceCollectResult { ok: false, count: 0u64 },
         true ->
-            collect_dominating_chain_step(
-                used_block,
-                used_block,
-                used_position,
-                block_count,
-                block_count,
-                idom,
-                block_entry_head,
-                block_entry_nodes,
-                node_count,
-                block_row_offsets,
-                block_row_entries,
-                edge_target_row_offsets,
-                edge_target_row_entries,
-                out_rows,
-                0u64
-            )
-    }
+            match block_entry_head.length == 0u64 || block_count <= block_entry_head.length {
+                false -> DominanceCollectResult { ok: false, count: 0u64 },
+                true ->
+                    collect_dominating_chain_step(
+                        used_block,
+                        used_block,
+                        used_position,
+                        block_count,
+                        block_count,
+                        idom,
+                        block_entry_head,
+                        block_entry_nodes,
+                        node_count,
+                        block_row_offsets,
+                        block_row_entries,
+                        edge_target_row_offsets,
+                        edge_target_row_entries,
+                        out_rows,
+                        0u64
+                    )
+            }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
