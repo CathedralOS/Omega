@@ -488,8 +488,9 @@ fn uninvoked_declaration_paths_retain_both_static_telescopes_when_copied() {
             |reflect|::field(Buffer::<u32>::used);
         }
         "#;
-    let parsed = crate::tests::parse_source(source);
-    let mut copied = syntax_trees::SyntaxTrees::new(Default::default());
+    let parsed = crate::tests::parse_source_with_generation(source, 2);
+    let mut adopted = syntax_trees::SyntaxTrees::new(parsed.source_id);
+    adopted.adopt_page(parsed.clone());
     let operands = parsed
         .expressions
         .iter_expressions()
@@ -510,18 +511,17 @@ fn uninvoked_declaration_paths_retain_both_static_telescopes_when_copied() {
         "Buffer::<u32>::used",
     ]) {
         assert_eq!(parsed.display_expression_name(operand), expected);
-        let copy = copied.copy_expression_from(&parsed, operand);
-        assert_eq!(copied.display_expression_name(copy), expected);
+        assert_eq!(adopted.display_expression_name(operand), expected);
         let ExpressionNode::Name {
             members: _,
             application: path_application,
-        } = copied.expressions.expression(copy)
+        } = adopted.expressions.expression(operand)
         else {
-            panic!("a copied declaration remains a path, not an invocation")
+            panic!("an adopted declaration remains a path, not an invocation")
         };
         let application = path_application.as_ref().expect("outer application");
         assert_eq!(application.arguments.len(), 1);
-        let member = copied
+        let member = adopted
             .expressions
             .static_member(application.member)
             .expect("selected member belongs to the destination table");
@@ -1596,7 +1596,7 @@ fn proof_output_binding_separates_type_and_prop_lanes() {
             value
         }
     "#;
-    let parsed = crate::tests::parse_source(source);
+    let parsed = crate::tests::parse_source_with_generation(source, 2);
     let machine = parsed
         .root_items()
         .filter_map(Item::as_machine)
@@ -1628,18 +1628,18 @@ fn proof_output_binding_separates_type_and_prop_lanes() {
     assert_eq!(selectors[1].output_field.as_str(&parsed), "proof");
     assert_eq!(selectors[1].binding.as_str(&parsed), "local_proof");
 
-    let mut copied = syntax_trees::SyntaxTrees::new(Default::default());
+    let mut adopted = syntax_trees::SyntaxTrees::new(parsed.source_id);
+    adopted.adopt_page(parsed.clone());
     let statements = parsed.items.statements(state.statements);
-    copied.copy_statements_from(&parsed, statements);
-    let second = copied.copy_statements_from(&parsed, statements);
-    let StatementNode::ProofOutputBindingStatement(output) = copied.statements.statement(second[0])
+    let StatementNode::ProofOutputBindingStatement(output) =
+        adopted.statements.statement(statements[0])
     else {
-        panic!("expected a copied proof output binding");
+        panic!("expected an adopted proof output binding");
     };
-    assert_eq!(output.bindings.start().arena_index(), 3);
-    let selectors = copied.statements.proof_output_selectors(output.bindings);
-    assert_eq!(selectors[0].output_field.as_str(&copied), "value");
-    assert_eq!(selectors[1].binding.as_str(&copied), "local_proof");
+    let selectors = adopted.statements.proof_output_selectors(output.bindings);
+    assert_eq!(selectors.len(), 2);
+    assert_eq!(selectors[0].output_field.as_str(&adopted), "value");
+    assert_eq!(selectors[1].binding.as_str(&adopted), "local_proof");
 }
 
 #[test]

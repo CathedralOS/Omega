@@ -23,8 +23,7 @@
 // caller.
 
 // Handle and span types live in `handles.rs`, parent-child trees in
-// `hierarchy.rs`, root-ordered storage in `ordered_roots.rs`, and unit tests
-// in `tests.rs` (plus `tests/handle_spans.rs`).
+// `hierarchy.rs`, and unit tests in `tests.rs` (plus `tests/handle_spans.rs`).
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -110,14 +109,12 @@ impl fmt::Debug for RevisionStamp {
 
 mod handles;
 mod hierarchy;
-mod ordered_roots;
 #[cfg(test)]
 mod tests;
 
 pub use handles::{Handle, HandleSpan, SpanHandles};
 pub(crate) use handles::{refuse_unresolved, refuse_unresolved_span};
 pub use hierarchy::{HierarchyArena, HierarchyNode, HierarchyStorage};
-pub use ordered_roots::{OrderedRootArena, OrderedRootArenaIter};
 
 #[derive(Default, record_storage::Record)]
 pub struct ArenaSlotStorage {

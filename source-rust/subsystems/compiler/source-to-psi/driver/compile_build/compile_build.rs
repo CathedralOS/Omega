@@ -3016,7 +3016,8 @@ machine build(builder: @mutable Build) {
             let tokens = crate::test_support::frontend_fixture::Lexer::new(unit_source)
                 .tokenize()
                 .expect("lex prelude");
-            let mut unit_trees = syntax_trees::SyntaxTrees::new(source_id);
+            let mut unit_trees =
+                syntax_trees::SyntaxTrees::new_with_generation(source_id, (source_id.0 as u32) + 2);
             source_parser::parse_with_shared_source(
                 &mut unit_trees,
                 source_id,
@@ -3025,8 +3026,7 @@ machine build(builder: @mutable Build) {
             )
             .expect("parse prelude");
             let trees_mut = std::sync::Arc::make_mut(&mut base_syntax.trees);
-            trees_mut.begin_page((source_id.0 as u32) + 2);
-            trees_mut.extend_from(&unit_trees);
+            trees_mut.adopt_page(unit_trees);
             base_roots.push(source_id);
             loaded_paths.push(path_buf.clone());
             base_id_by_path.push((path_buf, source_id));
@@ -3078,7 +3078,8 @@ machine build(builder: @mutable Build) {
             let tokens = crate::test_support::frontend_fixture::Lexer::new(&file_text)
                 .tokenize()
                 .expect("lex core prelude dep");
-            let mut unit_trees = syntax_trees::SyntaxTrees::new(source_id);
+            let mut unit_trees =
+                syntax_trees::SyntaxTrees::new_with_generation(source_id, (source_id.0 as u32) + 2);
             source_parser::parse_with_shared_source(
                 &mut unit_trees,
                 source_id,
@@ -3112,8 +3113,7 @@ machine build(builder: @mutable Build) {
                 }
             }
             let trees_mut = std::sync::Arc::make_mut(&mut base_syntax.trees);
-            trees_mut.begin_page((source_id.0 as u32) + 2);
-            trees_mut.extend_from(&unit_trees);
+            trees_mut.adopt_page(unit_trees);
             base_roots.push(source_id);
             loaded_paths.push(file_path.clone());
             base_id_by_path.push((file_path, source_id));
@@ -3147,7 +3147,10 @@ machine build(builder: @mutable Build) {
             else {
                 continue;
             };
-            let mut build_trees = syntax_trees::SyntaxTrees::new(build_source_id);
+            let mut build_trees = syntax_trees::SyntaxTrees::new_with_generation(
+                build_source_id,
+                (build_source_id.0 as u32) + 2,
+            );
             if source_parser::parse_with_shared_source(
                 &mut build_trees,
                 build_source_id,
@@ -3212,8 +3215,7 @@ machine build(builder: @mutable Build) {
             }
             {
                 let trees_mut = std::sync::Arc::make_mut(&mut syntax.trees);
-                trees_mut.begin_page((build_source_id.0 as u32) + 2);
-                trees_mut.extend_from(&build_trees);
+                trees_mut.adopt_page(build_trees);
             }
             roots.insert(0, build_source_id);
             sample_loaded.push(build_path.clone());
@@ -3246,7 +3248,10 @@ machine build(builder: @mutable Build) {
                     else {
                         continue;
                     };
-                    let mut parsed_trees = syntax_trees::SyntaxTrees::new(source_id);
+                    let mut parsed_trees = syntax_trees::SyntaxTrees::new_with_generation(
+                        source_id,
+                        (source_id.0 as u32) + 2,
+                    );
                     if source_parser::parse_with_shared_source(
                         &mut parsed_trees,
                         source_id,
@@ -3280,8 +3285,7 @@ machine build(builder: @mutable Build) {
                         }
                     }
                     let trees_mut = std::sync::Arc::make_mut(&mut syntax.trees);
-                    trees_mut.begin_page((source_id.0 as u32) + 2);
-                    trees_mut.extend_from(&parsed_trees);
+                    trees_mut.adopt_page(parsed_trees);
                     roots.push(source_id);
                     sample_loaded.push(file_path.clone());
                     id_by_path.push((file_path, source_id));

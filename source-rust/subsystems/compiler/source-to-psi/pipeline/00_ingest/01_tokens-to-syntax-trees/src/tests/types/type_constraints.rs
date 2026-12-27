@@ -241,7 +241,7 @@ fn fixed_array_lengths_keep_non_decimal_and_out_of_range_integers_as_expressions
 }
 
 #[test]
-fn fixed_array_equation_operands_retain_type_structure_through_grouping_and_copy() {
+fn fixed_array_equation_operands_retain_type_structure_through_grouping_and_page_adoption() {
     for equation in [
         "Backing == [[Element; Count]; 2]",
         "(Backing == [[Element; Count]; 2])",
@@ -250,12 +250,12 @@ fn fixed_array_equation_operands_retain_type_structure_through_grouping_and_copy
         let source = format!(
             "data Buffer<Backing, Element, const Count: u64> requires {equation} {{ storage: Backing; }}"
         );
-        let parsed = crate::tests::parse_source(&source);
-        let item = parsed.root_items().next().expect("data item");
-        let mut copied = syntax_trees::SyntaxTrees::default();
-        let copied_item = copied.copy_item_from(&parsed, item);
-        for (trees, item) in [(&parsed, item), (&copied, &copied_item)] {
-            let syntax_trees::item::Item::Data(data) = item else {
+        let parsed = crate::tests::parse_source_with_generation(&source, 2);
+        let root_handle = parsed.root_item_handles()[0];
+        let mut adopted = syntax_trees::SyntaxTrees::new(parsed.source_id);
+        adopted.adopt_page(parsed.clone());
+        for trees in [&parsed, &adopted] {
+            let syntax_trees::item::Item::Data(data) = trees.root_item(root_handle) else {
                 panic!("expected data");
             };
             let [ProofFact::Expression(fact)] = trees.items.proof_facts(data.requires_facts) else {
@@ -320,7 +320,7 @@ fn proof_fact_array_values_remain_value_expressions() {
 }
 
 #[test]
-fn reference_operands_retain_access_and_element_type_role_through_copy() {
+fn reference_operands_retain_access_and_element_type_role_through_page_adoption() {
     for (access, expected) in [
         ("", language_core::ReferenceAccess::Shared),
         ("mutable ", language_core::ReferenceAccess::Mutable),
@@ -329,12 +329,12 @@ fn reference_operands_retain_access_and_element_type_role_through_copy() {
         let source = format!(
             "data Buffer<Backing, Element, const Count: u64> requires Backing == (@{access}[@Element; Count]) {{ storage: Backing; }}"
         );
-        let parsed = crate::tests::parse_source(&source);
-        let item = parsed.root_items().next().unwrap();
-        let mut copied = syntax_trees::SyntaxTrees::default();
-        let copied_item = copied.copy_item_from(&parsed, item);
-        for (trees, item) in [(&parsed, item), (&copied, &copied_item)] {
-            let syntax_trees::item::Item::Data(data) = item else {
+        let parsed = crate::tests::parse_source_with_generation(&source, 2);
+        let root_handle = parsed.root_item_handles()[0];
+        let mut adopted = syntax_trees::SyntaxTrees::new(parsed.source_id);
+        adopted.adopt_page(parsed.clone());
+        for trees in [&parsed, &adopted] {
+            let syntax_trees::item::Item::Data(data) = trees.root_item(root_handle) else {
                 panic!("data");
             };
             let [ProofFact::Expression(fact)] = trees.items.proof_facts(data.requires_facts) else {

@@ -13,8 +13,7 @@ checkpoints, page adoption and root publication stay beside those structures.
 | `SyntaxTreeTables.type_references` | [types/mod.rs](types/mod.rs): type syntax and constraints. [preparation.rs](types/preparation.rs) owns expanded occurrences, normalized constant operands and their declaration origins |
 | `SyntaxTreeTables.text` | [text/owner.rs](text/owner.rs): retained source pages; [identifiers.rs](text/identifiers.rs) defines names and paths that refer to them |
 | `ParsedSource`, `ParsedSources`, `ParsedUnit` | [files/parsed.rs](files/parsed.rs): source/root associations and standalone reusable parses |
-| Copying between forests | [copying/items.rs](copying/items.rs) and [bodies.rs](copying/bodies.rs): declaration/body copying, preserving shared handles and text ownership |
-| Copying between tables in one forest | [copying/statement_paths.rs](copying/statement_paths.rs): expression arguments and identifier paths retained by statements |
+| Nested data header renaming | [declarations/nested_header.rs](declarations/nested_header.rs): copy-on-change binder/lifetime renaming for hoisted nested `data` headers |
 | Logical equality and page identity | [storage/equality.rs](storage/equality.rs), [relocation.rs](storage/relocation.rs), [paged_tables.rs](storage/paged_tables.rs) |
 | Dense side-table indexing | [storage/side_table.rs](storage/side_table.rs): `SyntaxTableCounts`, `DenseHandleIndex`, `DenseSyntaxIndex`, `DenseSideTable`, and `DenseSentinelTable` for additive downstream passes |
 | Constant declarations | [constants.rs](declarations/constants.rs) keeps the parsed initializer. [constant_preparation.rs](declarations/constant_preparation.rs) records the materialized value and obligations for that occurrence when resolution needs them. |
@@ -29,8 +28,8 @@ remain distinct; these trees do not claim that names, types or proofs are valid.
 Generic handle/span arithmetic belongs to [foundation/arena](../../../../../foundation/arena/src/arena/arena.rs).
 Both individual and whole-span appends use its contiguous-span checks. Parser
 code accesses the public table fields directly; it has no private span builder
-or table-access wrapper layer. Tree copying belongs here and keeps the meaning
-of each source and destination table explicit.
+or table-access wrapper layer. Multi-file forests combine pages zero-copy via
+`adopt_page`, keeping `SyntaxTrees` frozen for downstream side-tables.
 
 The paged-table macro, equality and relocation remain here because they apply
 syntax-specific equality, source ownership and page-admission rules. Moving them

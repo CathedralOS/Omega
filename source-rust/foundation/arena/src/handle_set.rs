@@ -108,16 +108,6 @@ impl<T> HandleSet<T> {
         )
     }
 
-    pub(crate) fn allocation_bytes(capacity: usize) -> Option<usize> {
-        if capacity <= INLINE_LIMIT {
-            return Some(0);
-        }
-        let bucket_count = Self::bucket_count_for_capacity(capacity)?;
-        let item_bytes = capacity.checked_mul(std::mem::size_of::<Handle<T>>())?;
-        let bucket_bytes = bucket_count.checked_mul(std::mem::size_of::<u32>())?;
-        item_bytes.checked_add(bucket_bytes)
-    }
-
     pub fn with_capacity(capacity: usize) -> Self {
         if capacity <= INLINE_LIMIT {
             return Self::new();
@@ -796,7 +786,8 @@ mod tests {
         let encoded = record_storage::encode(&spilled, default_limits).unwrap();
 
         let item_only_bytes = 32 * std::mem::size_of::<Handle<Marker>>();
-        let exact_bytes = HandleSet::<Marker>::allocation_bytes(32).unwrap();
+        let bucket_count = HandleSet::<Marker>::bucket_count_for_capacity(32).unwrap();
+        let exact_bytes = item_only_bytes + bucket_count * std::mem::size_of::<u32>();
         assert!(exact_bytes > item_only_bytes);
 
         let too_tight = record_storage::RecordLimits {

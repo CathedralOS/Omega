@@ -361,14 +361,14 @@ fn opposite_boolean_subject_arms_retain_their_authored_patterns_and_shared_subje
             "machine value() -> u8 {{ transition probe {{ {first} -> 1u8, {} -> 2u8 }} }}",
             !first
         );
-        let parsed = crate::tests::parse_source(&source);
-        let mut copied = syntax_trees::SyntaxTrees::new_with_generation(parsed.source_id, 90);
-        copied.extend_from(&parsed);
-        assert_eq!(copied.root_item_count(), parsed.root_item_count());
-        let copied_statements = first_machine_statements(&copied);
-        assert_eq!(copied_statements.len(), 1);
+        let parsed = crate::tests::parse_source_with_generation(&source, 2);
+        let mut adopted = syntax_trees::SyntaxTrees::new(parsed.source_id);
+        adopted.adopt_page(parsed.clone());
+        assert_eq!(adopted.root_item_count(), parsed.root_item_count());
+        let adopted_statements = first_machine_statements(&adopted);
+        assert_eq!(adopted_statements.len(), 1);
         assert_eq!(
-            crate::tests::dispatch(&copied, copied_statements[0])
+            crate::tests::dispatch(&adopted, adopted_statements[0])
                 .arms
                 .len(),
             2
@@ -430,8 +430,8 @@ fn tuple_components_own_their_static_arguments_and_delimiters() {
 }
 
 #[test]
-fn copying_a_dispatch_keeps_local_and_terminal_subject_rows_separate() {
-    let parsed = crate::tests::parse_source(
+fn adopting_a_dispatch_keeps_local_and_terminal_subject_rows_separate() {
+    let parsed = crate::tests::parse_source_with_generation(
         "machine select() {
             let middle: bool8 = match ready() {
                 true -> { match nested() { _ -> true } },
@@ -442,88 +442,89 @@ fn copying_a_dispatch_keeps_local_and_terminal_subject_rows_separate() {
                 (d, e, f) -> {}
             }
         }",
+        2,
     );
-    let mut copied = syntax_trees::SyntaxTrees::new_with_generation(parsed.source_id, 90);
-    copied.extend_from(&parsed);
-    let &[initializer, dispatch] = first_machine_statements(&copied) else {
+    let mut adopted = syntax_trees::SyntaxTrees::new(parsed.source_id);
+    adopted.adopt_page(parsed);
+    let &[initializer, dispatch] = first_machine_statements(&adopted) else {
         panic!("local and transition")
     };
-    let outer = crate::tests::dispatch(&copied, dispatch);
-    let subjects = copied.statements.expression_handles(outer.subjects);
+    let outer = crate::tests::dispatch(&adopted, dispatch);
+    let subjects = adopted.statements.expression_handles(outer.subjects);
     assert_eq!(subjects.len(), 3);
     for (index, &subject) in subjects.iter().enumerate() {
         let capture = outer.arms[0].patterns[index].capture;
         assert_eq!(outer.arms[1].patterns[index].capture, capture);
-        assert_eq!(copied.expressions.match_subject(capture).subject, subject);
+        assert_eq!(adopted.expressions.match_subject(capture).subject, subject);
     }
     let TransitionGuardNode::When(guard) = outer.arms[0].guard else {
         panic!("outer guard")
     };
-    let ExpressionNode::SavedSubject(saved) = copied.expressions.expression(guard) else {
+    let ExpressionNode::SavedSubject(saved) = adopted.expressions.expression(guard) else {
         panic!("guard reads the middle subject")
     };
     assert_eq!(saved.capture, outer.arms[0].patterns[1].capture);
     let syntax_trees::statement::StatementNode::LocalData(local) =
-        copied.statements.statement(initializer)
+        adopted.statements.statement(initializer)
     else {
         panic!("expected match initializer")
     };
-    let value = copied.statements.local_data(*local).initial_value;
-    let ExpressionNode::Match(dispatch) = copied.expressions.expression(value) else {
+    let value = adopted.statements.local_data(*local).initial_value;
+    let ExpressionNode::Match(dispatch) = adopted.expressions.expression(value) else {
         panic!("outer match")
     };
-    let value = copied.expressions.match_arms(dispatch.arms)[0].value;
-    let ExpressionNode::Block(block) = copied.expressions.expression(value) else {
+    let value = adopted.expressions.match_arms(dispatch.arms)[0].value;
+    let ExpressionNode::Block(block) = adopted.expressions.expression(value) else {
         panic!("block with nested match")
     };
-    let ExpressionNode::Match(inner) = copied.expressions.expression(block.tail) else {
+    let ExpressionNode::Match(inner) = adopted.expressions.expression(block.tail) else {
         panic!("nested match")
     };
-    let &[nested] = copied.expressions.match_captures(*inner) else {
+    let &[nested] = adopted.expressions.match_captures(*inner) else {
         panic!("one nested subject")
     };
-    let subject = copied.expressions.match_subject(nested).subject;
+    let subject = adopted.expressions.match_subject(nested).subject;
     assert_eq!(
-        copied.expressions.call(subject).target.as_str(&copied),
+        adopted.expressions.call(subject).target.as_str(&adopted),
         "nested"
     );
 }
 
 #[test]
-fn copying_a_dispatch_preserves_wildcard_positions_and_structural_bindings() {
+fn adopting_a_dispatch_preserves_wildcard_positions_and_structural_bindings() {
     let source = "data Pair { v: u32; } machine inspect(first: Pair, second: bool8) -> u32 {
         transition (first, second) { (Pair { v }, _) if v > 0u32 -> {}, (_, false) -> 7u32 }
     }";
-    let parsed = crate::tests::parse_source(source);
-    let mut copied = syntax_trees::SyntaxTrees::new_with_generation(parsed.source_id, 90);
-    copied.extend_from(&parsed);
+    let parsed = crate::tests::parse_source_with_generation(source, 2);
+    let mut adopted = syntax_trees::SyntaxTrees::new(parsed.source_id);
+    adopted.adopt_page(parsed);
     let find = |item: &syntax_trees::item::Item| item.as_machine().cloned();
-    let machine = copied.root_items().find_map(find).unwrap();
-    let state = copied
+    let machine = adopted.root_items().find_map(find).unwrap();
+    let state = adopted
         .items
-        .state(copied.items.state_handles(machine.states)[0]);
-    let dispatch = crate::tests::dispatch(&copied, copied.items.statements(state.statements)[0]);
-    let subjects = copied.statements.expression_handles(dispatch.subjects);
+        .state(adopted.items.state_handles(machine.states)[0]);
+    let dispatch = crate::tests::dispatch(&adopted, adopted.items.statements(state.statements)[0]);
+    let subjects = adopted.statements.expression_handles(dispatch.subjects);
     let first = &dispatch.arms[0].patterns;
     let last = &dispatch.arms[1].patterns;
     use syntax_trees::expression::MatchPattern;
     assert!(matches!(first[0].pattern, MatchPattern::Destructure(_)));
     assert_eq!(
-        copied.expressions.match_subject(first[0].capture).subject,
+        adopted.expressions.match_subject(first[0].capture).subject,
         subjects[0]
     );
     let syntax_trees::statement::TransitionGuardNode::When(guard) = dispatch.arms[0].guard else {
         panic!("tuple guard")
     };
-    let ExpressionNode::Binary(comparison) = copied.expressions.expression(guard) else {
+    let ExpressionNode::Binary(comparison) = adopted.expressions.expression(guard) else {
         panic!("comparison")
     };
-    let ExpressionNode::Member(field_handle) = copied.expressions.expression(comparison.left)
+    let ExpressionNode::Member(field_handle) = adopted.expressions.expression(comparison.left)
     else {
         panic!("bound field")
     };
-    let field = copied.expressions.member(*field_handle);
-    let ExpressionNode::SavedSubject(saved) = copied.expressions.expression(field.receiver) else {
+    let field = adopted.expressions.member(*field_handle);
+    let ExpressionNode::SavedSubject(saved) = adopted.expressions.expression(field.receiver) else {
         panic!("captured subject")
     };
     assert_eq!(saved.capture, first[0].capture);
@@ -533,7 +534,7 @@ fn copying_a_dispatch_preserves_wildcard_positions_and_structural_bindings() {
         panic!("second column tests false")
     };
     assert!(matches!(
-        copied.expressions.expression(value),
+        adopted.expressions.expression(value),
         ExpressionNode::Boolean(false)
     ));
 }

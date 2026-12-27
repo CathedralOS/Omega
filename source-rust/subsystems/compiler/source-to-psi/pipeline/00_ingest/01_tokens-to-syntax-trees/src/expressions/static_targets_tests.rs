@@ -7,16 +7,16 @@ use syntax_trees::{SyntaxTrees, expression::ExpressionNode, statement::Statement
 #[test]
 fn explicit_call_lifetimes_precede_the_other_static_arguments() {
     let source = "machine entry<'view>(value: @'view u8) { consume::<'view, u8>(value); }";
-    let syntax = crate::tests::parse_source(source);
+    let syntax = crate::tests::parse_source_with_generation(source, 2);
     let (handle, _) = syntax
         .expressions
         .iter_expressions()
         .find(|(_, node)| matches!(node, ExpressionNode::Call(_)))
         .expect("the call occurrence");
-    let mut copied = SyntaxTrees::default();
-    let copy = copied.copy_expression_from(&syntax, handle);
-    for (tree, expression) in [(&syntax, handle), (&copied, copy)] {
-        let call = tree.expressions.call(expression);
+    let mut adopted = SyntaxTrees::new(syntax.source_id);
+    adopted.adopt_page(syntax.clone());
+    for tree in [&syntax, &adopted] {
+        let call = tree.expressions.call(handle);
         assert_eq!(call.lifetime_arguments.len(), 1);
         assert_eq!(call.lifetime_arguments[0].as_str(tree), "view");
         assert_eq!(call.machine_arguments.len(), 1);
@@ -99,7 +99,7 @@ fn nested_static_arguments_keep_each_list_contiguous() {
 }
 
 #[test]
-fn field_omission_is_one_final_standalone_marker_and_survives_copy() {
+fn field_omission_is_one_final_standalone_marker_and_survives_page_adoption() {
     for (literal, omission, fields) in [
         ("Item { left: 7u32, right: 0u32 }", false, 2),
         ("Item { left: 7u32, .. }", true, 1),
@@ -107,7 +107,7 @@ fn field_omission_is_one_final_standalone_marker_and_survives_copy() {
         ("Item::Ready { left: 7u32, .., }", true, 1),
     ] {
         let text = format!("const VALUE: Item = {literal};");
-        let syntax = crate::tests::parse_source(&text);
+        let syntax = crate::tests::parse_source_with_generation(&text, 2);
         let (handle, literal) = syntax
             .expressions
             .iter_expressions()
@@ -124,15 +124,15 @@ fn field_omission_is_one_final_standalone_marker_and_survives_copy() {
             syntax.expressions.struct_fields(literal.fields).len(),
             fields
         );
-        let mut copied = SyntaxTrees::default();
-        let copied_handle = copied.copy_expression_from(&syntax, handle);
-        let ExpressionNode::StructLiteral(copied_literal_handle) =
-            copied.expressions.expression(copied_handle)
+        let mut adopted = SyntaxTrees::new(syntax.source_id);
+        adopted.adopt_page(syntax);
+        let ExpressionNode::StructLiteral(adopted_literal_handle) =
+            adopted.expressions.expression(handle)
         else {
-            panic!("copied literal")
+            panic!("adopted literal")
         };
-        let copied_literal = copied.expressions.struct_literal(*copied_literal_handle);
-        assert_eq!(copied_literal.zero_omitted_fields, omission);
+        let adopted_literal = adopted.expressions.struct_literal(*adopted_literal_handle);
+        assert_eq!(adopted_literal.zero_omitted_fields, omission);
     }
     for literal in [
         "Item { .. other }",
@@ -147,7 +147,7 @@ fn field_omission_is_one_final_standalone_marker_and_survives_copy() {
 }
 
 #[test]
-fn call_roots_retain_distinct_target_occurrences_through_syntax_copy() {
+fn call_roots_retain_distinct_target_occurrences_through_page_adoption() {
     let text = "const FIRST: u64 = outer(inner()); const SECOND: u64 = library::read(); const THIRD: u64 = receiver.read();";
     check_call_extents(
         text,
@@ -168,10 +168,10 @@ fn call_roots_retain_distinct_target_occurrences_through_syntax_copy() {
 }
 
 fn check_call_extents(text: &str, expected: &[(&str, &str, &str)]) {
-    let syntax = crate::tests::parse_source(text);
-    let mut copied = SyntaxTrees::new(source_text::SourceId::default());
-    copied.extend_from(&syntax);
-    for program in [&syntax, &copied] {
+    let syntax = crate::tests::parse_source_with_generation(text, 2);
+    let mut adopted = SyntaxTrees::new(source_text::SourceId::default());
+    adopted.adopt_page(syntax.clone());
+    for program in [&syntax, &adopted] {
         let mut pending = program
             .root_items()
             .filter_map(crate::tests::as_const)
@@ -239,7 +239,7 @@ fn check_call_extents(text: &str, expected: &[(&str, &str, &str)]) {
 }
 
 #[test]
-fn static_and_value_call_targets_remain_distinct_after_syntax_copy() {
+fn static_and_value_call_targets_remain_distinct_after_page_adoption() {
     let text = r#"
         machine example() {
             library::emit();
@@ -248,10 +248,10 @@ fn static_and_value_call_targets_remain_distinct_after_syntax_copy() {
             let second: u64 = receiver.read();
         }
     "#;
-    let syntax = crate::tests::parse_source(text);
-    let mut copied = SyntaxTrees::new(source_text::SourceId::default());
-    copied.extend_from(&syntax);
-    for program in [&syntax, &copied] {
+    let syntax = crate::tests::parse_source_with_generation(text, 2);
+    let mut adopted = SyntaxTrees::new(source_text::SourceId::default());
+    adopted.adopt_page(syntax.clone());
+    for program in [&syntax, &adopted] {
         let mut statements = Vec::new();
         let mut expressions = Vec::new();
         for item in program.root_items() {
