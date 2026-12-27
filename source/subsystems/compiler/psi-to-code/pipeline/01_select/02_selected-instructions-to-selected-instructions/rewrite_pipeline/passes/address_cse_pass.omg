@@ -1,0 +1,1600 @@
+// Selected-instruction address CSE and AArch64 large-offset page splitting
+// pass (`selected_address_cse` integration for Stage 02 `rewrite_pipeline`).
+//
+// Runs strictly per function using dynamic page-backed scratch (`vm_pages`)
+// released on every exit path, with zero fixed private caps. Every ambiguity
+// (calls, byte-sequence operations, flags, traps, storage slots, high results,
+// non-local/terminator/argument uses, multi-def vregs, invalid literal spans,
+// invalid argument spans, or allocation failure) fails closed without mutating
+// the function.
+
+use {selected_address_cse}/register_facts.omg as regs;
+use {selected_address_cse}/large_offset_split.omg as los;
+use {selected_address_cse}/same_block_cse.omg as cse;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_machine_forms}/literals.omg;
+use instruction_uses.omg as operands;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/pages.omg as vm_pages;
+
+const MAX_U16_VREG_LIMIT: u64 = 65535u64;
+const MAX_U32_U64: u64 = 4294967295u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+
+data FuncMetrics [copy] {
+    valid: bool8;
+    has_candidate: bool8;
+    func_inst_count: u64;
+    max_block_insts: u64;
+    max_vreg: u64;
+    ref_count: u64;
+}
+
+data CoreBufs {
+    insts: |vm_pages|::PageBuffer<|regs|::InstRec>;
+    orig_indices: |vm_pages|::PageBuffer<u64>;
+    lit_facts: |vm_pages|::PageBuffer<|cse|::ImageAddrLiteralFact>;
+    refs: |vm_pages|::PageBuffer<|regs|::Reference>;
+}
+
+data CoreBufsOutcome {
+    case Failed;
+    case Ready(bufs: CoreBufs);
+}
+
+data VregBufs {
+    facts: |vm_pages|::PageBuffer<|regs|::RegisterFacts>;
+    vreg_meta: |vm_pages|::PageBuffer<|cse|::VregMeta>;
+    extra_defs: |vm_pages|::PageBuffer<u8>;
+    repl_map: |vm_pages|::PageBuffer<u64>;
+}
+
+data VregBufsOutcome {
+    case Failed;
+    case Ready(bufs: VregBufs);
+}
+
+data SplitBufs {
+    cands: |vm_pages|::PageBuffer<|los|::CandState>;
+    users: |vm_pages|::PageBuffer<|los|::SplitUser>;
+}
+
+data SplitBufsOutcome {
+    case Failed;
+    case Ready(bufs: SplitBufs);
+}
+
+data BlockCseBufs {
+    seen: |vm_pages|::PageBuffer<|cse|::SeenEntry>;
+    delete_flags: |vm_pages|::PageBuffer<bool8>;
+    prov_moves: |vm_pages|::PageBuffer<|cse|::ProvMove>;
+    interner: |vm_pages|::PageBuffer<|cse|::LiteralContentInternerEntry>;
+    preserved: |vm_pages|::PageBuffer<|cse|::PreservedImageOwner>;
+}
+
+data BlockCseBufsOutcome {
+    case Failed;
+    case Ready(bufs: BlockCseBufs);
+}
+
+machine sat_inc_u64(
+    value: u64
+) -> u64 {
+    transition value < MAX_U64 {
+        true -> value + 1u64,
+        false -> value
+    }
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine is_call_like_opcode(
+    opcode: u8
+) -> bool8 {
+    opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL || opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL
+        || opcode == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE
+}
+
+machine has_arg_span_opcode(
+    opcode: u8
+) -> bool8 {
+    opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL || opcode == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL
+}
+
+machine terminator_reads_condition(
+    kind: u8
+) -> bool8 {
+    kind == |selected_ir|::SEL_TERM_RETURN_VALUE || kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+        || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH
+}
+
+machine inst_is_pure_value_op(
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    !inst.writes_flags && !inst.reads_flags && inst.trapping_index == 0u16 && inst.high_result_vreg == 0u16 && inst.result_storage_bytes == 0u16
+        && inst.local_storage_bytes == 0u32
+}
+
+machine inst_is_load_or_store_kind(
+    kind: u8
+) -> bool8 {
+    kind == |regs|::INST_LOAD8 || kind == |regs|::INST_LOAD16 || kind == |regs|::INST_LOAD32 || kind == |regs|::INST_LOAD64 || kind == |regs|::INST_STORE
+}
+
+machine load_kind_for_width(
+    width: u8
+) -> u8 {
+    transition width {
+        1u8 -> |regs|::INST_LOAD8,
+        2u8 -> |regs|::INST_LOAD16,
+        4u8 -> |regs|::INST_LOAD32,
+        8u8 -> |regs|::INST_LOAD64,
+        _ -> |regs|::INST_OTHER
+    }
+}
+
+machine translate_arch_for_split(
+    arch: u8
+) -> u8 {
+    transition arch {
+        |selected_ir|::SEL_ARCH_AARCH64 -> |los|::ARCH_AARCH64,
+        _ -> |los|::ARCH_X86_64
+    }
+}
+
+machine release_core_bufs(
+    bufs: CoreBufs
+)
+    reaches |vm|::OsPageMemory
+{
+    |vm_pages|::release_plain::<|regs|::Reference>(move bufs.refs);
+    |vm_pages|::release_plain::<|cse|::ImageAddrLiteralFact>(move bufs.lit_facts);
+    |vm_pages|::release_plain::<u64>(move bufs.orig_indices);
+    |vm_pages|::release_plain::<|regs|::InstRec>(move bufs.insts);
+}
+
+machine allocate_core_bufs(
+    inst_cap: u64,
+    ref_cap: u64
+) -> CoreBufsOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: CoreBufsOutcome = match |vm_pages|::allocate_zeroed::<|regs|::InstRec>(inst_cap) {
+        |vm_pages|::ZeroedAllocation::Failed -> CoreBufsOutcome::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as insts_buf } -> {
+            match |vm_pages|::allocate_zeroed::<u64>(inst_cap) {
+                |vm_pages|::ZeroedAllocation::Failed -> {
+                    |vm_pages|::release_plain::<|regs|::InstRec>(move insts_buf);
+                    CoreBufsOutcome::Failed
+                },
+                |vm_pages|::ZeroedAllocation::Ready { storage as idx_buf } -> {
+                    match |vm_pages|::allocate_zeroed::<|cse|::ImageAddrLiteralFact>(inst_cap) {
+                        |vm_pages|::ZeroedAllocation::Failed -> {
+                            |vm_pages|::release_plain::<u64>(move idx_buf);
+                            |vm_pages|::release_plain::<|regs|::InstRec>(move insts_buf);
+                            CoreBufsOutcome::Failed
+                        },
+                        |vm_pages|::ZeroedAllocation::Ready { storage as lit_buf } -> {
+                            match |vm_pages|::allocate_zeroed::<|regs|::Reference>(ref_cap) {
+                                |vm_pages|::ZeroedAllocation::Failed -> {
+                                    |vm_pages|::release_plain::<|cse|::ImageAddrLiteralFact>(move lit_buf);
+                                    |vm_pages|::release_plain::<u64>(move idx_buf);
+                                    |vm_pages|::release_plain::<|regs|::InstRec>(move insts_buf);
+                                    CoreBufsOutcome::Failed
+                                },
+                                |vm_pages|::ZeroedAllocation::Ready { storage as ref_buf } ->
+                                    CoreBufsOutcome::Ready {
+                                        bufs: CoreBufs {
+                                            insts: move insts_buf,
+                                            orig_indices: move idx_buf,
+                                            lit_facts: move lit_buf,
+                                            refs: move ref_buf
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine release_vreg_bufs(
+    bufs: VregBufs
+)
+    reaches |vm|::OsPageMemory
+{
+    |vm_pages|::release_plain::<u64>(move bufs.repl_map);
+    |vm_pages|::release_plain::<u8>(move bufs.extra_defs);
+    |vm_pages|::release_plain::<|cse|::VregMeta>(move bufs.vreg_meta);
+    |vm_pages|::release_plain::<|regs|::RegisterFacts>(move bufs.facts);
+}
+
+machine allocate_vreg_bufs(
+    vreg_cap: u64
+) -> VregBufsOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: VregBufsOutcome = match |vm_pages|::allocate_zeroed::<|regs|::RegisterFacts>(vreg_cap) {
+        |vm_pages|::ZeroedAllocation::Failed -> VregBufsOutcome::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as facts_buf } -> {
+            match |vm_pages|::allocate_zeroed::<|cse|::VregMeta>(vreg_cap) {
+                |vm_pages|::ZeroedAllocation::Failed -> {
+                    |vm_pages|::release_plain::<|regs|::RegisterFacts>(move facts_buf);
+                    VregBufsOutcome::Failed
+                },
+                |vm_pages|::ZeroedAllocation::Ready { storage as meta_buf } -> {
+                    match |vm_pages|::allocate_zeroed::<u8>(vreg_cap) {
+                        |vm_pages|::ZeroedAllocation::Failed -> {
+                            |vm_pages|::release_plain::<|cse|::VregMeta>(move meta_buf);
+                            |vm_pages|::release_plain::<|regs|::RegisterFacts>(move facts_buf);
+                            VregBufsOutcome::Failed
+                        },
+                        |vm_pages|::ZeroedAllocation::Ready { storage as defs_buf } -> {
+                            match |vm_pages|::allocate_zeroed::<u64>(vreg_cap) {
+                                |vm_pages|::ZeroedAllocation::Failed -> {
+                                    |vm_pages|::release_plain::<u8>(move defs_buf);
+                                    |vm_pages|::release_plain::<|cse|::VregMeta>(move meta_buf);
+                                    |vm_pages|::release_plain::<|regs|::RegisterFacts>(move facts_buf);
+                                    VregBufsOutcome::Failed
+                                },
+                                |vm_pages|::ZeroedAllocation::Ready { storage as repl_buf } ->
+                                    VregBufsOutcome::Ready {
+                                        bufs: VregBufs {
+                                            facts: move facts_buf,
+                                            vreg_meta: move meta_buf,
+                                            extra_defs: move defs_buf,
+                                            repl_map: move repl_buf
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine release_split_bufs(
+    bufs: SplitBufs
+)
+    reaches |vm|::OsPageMemory
+{
+    |vm_pages|::release_plain::<|los|::SplitUser>(move bufs.users);
+    |vm_pages|::release_plain::<|los|::CandState>(move bufs.cands);
+}
+
+machine allocate_split_bufs(
+    vreg_cap: u64,
+    user_cap: u64
+) -> SplitBufsOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SplitBufsOutcome = match |vm_pages|::allocate_zeroed::<|los|::CandState>(vreg_cap) {
+        |vm_pages|::ZeroedAllocation::Failed -> SplitBufsOutcome::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as cands_buf } -> {
+            match |vm_pages|::allocate_zeroed::<|los|::SplitUser>(user_cap) {
+                |vm_pages|::ZeroedAllocation::Failed -> {
+                    |vm_pages|::release_plain::<|los|::CandState>(move cands_buf);
+                    SplitBufsOutcome::Failed
+                },
+                |vm_pages|::ZeroedAllocation::Ready { storage as users_buf } ->
+                    SplitBufsOutcome::Ready {
+                        bufs: SplitBufs { cands: move cands_buf, users: move users_buf }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine release_block_cse_bufs(
+    bufs: BlockCseBufs
+)
+    reaches |vm|::OsPageMemory
+{
+    |vm_pages|::release_plain::<|cse|::PreservedImageOwner>(move bufs.preserved);
+    |vm_pages|::release_plain::<|cse|::LiteralContentInternerEntry>(move bufs.interner);
+    |vm_pages|::release_plain::<|cse|::ProvMove>(move bufs.prov_moves);
+    |vm_pages|::release_plain::<bool8>(move bufs.delete_flags);
+    |vm_pages|::release_plain::<|cse|::SeenEntry>(move bufs.seen);
+}
+
+machine allocate_block_cse_bufs(
+    block_cap: u64
+) -> BlockCseBufsOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BlockCseBufsOutcome = match |vm_pages|::allocate_zeroed::<|cse|::SeenEntry>(block_cap) {
+        |vm_pages|::ZeroedAllocation::Failed -> BlockCseBufsOutcome::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as seen_buf } -> {
+            match |vm_pages|::allocate_zeroed::<bool8>(block_cap) {
+                |vm_pages|::ZeroedAllocation::Failed -> {
+                    |vm_pages|::release_plain::<|cse|::SeenEntry>(move seen_buf);
+                    BlockCseBufsOutcome::Failed
+                },
+                |vm_pages|::ZeroedAllocation::Ready { storage as del_buf } -> {
+                    match |vm_pages|::allocate_zeroed::<|cse|::ProvMove>(block_cap) {
+                        |vm_pages|::ZeroedAllocation::Failed -> {
+                            |vm_pages|::release_plain::<bool8>(move del_buf);
+                            |vm_pages|::release_plain::<|cse|::SeenEntry>(move seen_buf);
+                            BlockCseBufsOutcome::Failed
+                        },
+                        |vm_pages|::ZeroedAllocation::Ready { storage as prov_buf } -> {
+                            match |vm_pages|::allocate_zeroed::<|cse|::LiteralContentInternerEntry>(block_cap) {
+                                |vm_pages|::ZeroedAllocation::Failed -> {
+                                    |vm_pages|::release_plain::<|cse|::ProvMove>(move prov_buf);
+                                    |vm_pages|::release_plain::<bool8>(move del_buf);
+                                    |vm_pages|::release_plain::<|cse|::SeenEntry>(move seen_buf);
+                                    BlockCseBufsOutcome::Failed
+                                },
+                                |vm_pages|::ZeroedAllocation::Ready { storage as intern_buf } -> {
+                                    match |vm_pages|::allocate_zeroed::<|cse|::PreservedImageOwner>(block_cap) {
+                                        |vm_pages|::ZeroedAllocation::Failed -> {
+                                            |vm_pages|::release_plain::<|cse|::LiteralContentInternerEntry>(move intern_buf);
+                                            |vm_pages|::release_plain::<|cse|::ProvMove>(move prov_buf);
+                                            |vm_pages|::release_plain::<bool8>(move del_buf);
+                                            |vm_pages|::release_plain::<|cse|::SeenEntry>(move seen_buf);
+                                            BlockCseBufsOutcome::Failed
+                                        },
+                                        |vm_pages|::ZeroedAllocation::Ready { storage as pres_buf } ->
+                                            BlockCseBufsOutcome::Ready {
+                                                bufs: BlockCseBufs {
+                                                    seen: move seen_buf,
+                                                    delete_flags: move del_buf,
+                                                    prov_moves: move prov_buf,
+                                                    interner: move intern_buf,
+                                                    preserved: move pres_buf
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_call_args_metrics(
+    args: @[u64],
+    index: u64,
+    metrics: FuncMetrics
+) -> FuncMetrics
+    requires index <= args.length
+    terminates by args.length - index
+{
+    let outcome: FuncMetrics = match index < args.length {
+        false -> metrics,
+        true -> {
+            let vreg: u64 = args[index];
+            match vreg >= MAX_U16_VREG_LIMIT || metrics.ref_count == MAX_U64 {
+                true ->
+                    FuncMetrics {
+                        valid: false,
+                        has_candidate: metrics.has_candidate,
+                        func_inst_count: metrics.func_inst_count,
+                        max_block_insts: metrics.max_block_insts,
+                        max_vreg: metrics.max_vreg,
+                        ref_count: metrics.ref_count
+                    },
+                false ->
+                    scan_call_args_metrics(
+                        args,
+                        index + 1u64,
+                        FuncMetrics {
+                            valid: metrics.valid,
+                            has_candidate: metrics.has_candidate,
+                            func_inst_count: metrics.func_inst_count,
+                            max_block_insts: metrics.max_block_insts,
+                            max_vreg: max_u64(metrics.max_vreg, vreg),
+                            ref_count: metrics.ref_count + 1u64
+                        }
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_inst_metrics(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_arg_vregs: @[u64],
+    cursor: u64,
+    end: u64,
+    allow_addr: bool8,
+    allow_mat_i64: bool8,
+    metrics: FuncMetrics
+) -> FuncMetrics
+    requires cursor <= end && end <= si_instructions.length
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by end - cursor
+{
+    let outcome: FuncMetrics = match cursor < end {
+        false -> metrics,
+        true -> {
+            let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
+            let opc: u8 = inst.opcode;
+            let reads_l: bool8 = |operands|::opcode_reads_left_operand(opc);
+            let reads_r: bool8 = |operands|::opcode_reads_right_operand(opc);
+            let writes_d: bool8 = |operands|::writes_destination(opc);
+            let is_cand: bool8 = (allow_addr && (opc == |selected_ir|::SEL_OP_ADD_RI || opc == |selected_ir|::SEL_OP_LITERAL_ADDRESS)) || (allow_mat_i64
+                && opc == |selected_ir|::SEL_OP_MOV_IMM64);
+            mutable next_max: u64 = metrics.max_vreg;
+            match reads_l {
+                true -> {
+                    next_max = max_u64(next_max, inst.source_left_vreg as u64);
+                },
+                false -> {}
+            };
+            match reads_r {
+                true -> {
+                    next_max = max_u64(next_max, inst.source_right_vreg as u64);
+                },
+                false -> {}
+            };
+            match writes_d {
+                true -> {
+                    next_max = max_u64(next_max, inst.destination_vreg as u64);
+                },
+                false -> {}
+            };
+            match inst.high_result_vreg != 0u16 {
+                true -> {
+                    next_max = max_u64(next_max, inst.high_result_vreg as u64);
+                },
+                false -> {}
+            };
+            let base_metrics: FuncMetrics = FuncMetrics {
+                valid: metrics.valid,
+                has_candidate: metrics.has_candidate || is_cand,
+                func_inst_count: metrics.func_inst_count,
+                max_block_insts: metrics.max_block_insts,
+                max_vreg: next_max,
+                ref_count: metrics.ref_count
+            };
+            let check_args: bool8 = has_arg_span_opcode(opc) || (opc == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE && inst.arguments.count > 0u16);
+            match check_args {
+                false -> scan_inst_metrics(program, si_instructions, si_arg_vregs, cursor + 1u64, end, allow_addr, allow_mat_i64, base_metrics),
+                true -> {
+                    let span: |selected_ir|::CallArgumentSpan = inst.arguments;
+                    let arg_start: u64 = span.start as u64;
+                    let arg_count: u64 = span.count as u64;
+                    match |selected_ir|::contains_arguments(@program.arguments, si_arg_vregs, span) && arg_start <= si_arg_vregs.length && arg_count <= si_arg_vregs.length - arg_start {
+                        false ->
+                            FuncMetrics {
+                                valid: false,
+                                has_candidate: base_metrics.has_candidate,
+                                func_inst_count: base_metrics.func_inst_count,
+                                max_block_insts: base_metrics.max_block_insts,
+                                max_vreg: base_metrics.max_vreg,
+                                ref_count: base_metrics.ref_count
+                            },
+                        true -> {
+                            let arg_metrics: FuncMetrics = scan_call_args_metrics(@si_arg_vregs[arg_start..arg_start + arg_count], 0u64, base_metrics);
+                            match arg_metrics.valid {
+                                false -> arg_metrics,
+                                true -> scan_inst_metrics(program, si_instructions, si_arg_vregs, cursor + 1u64, end, allow_addr, allow_mat_i64, arg_metrics)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_func_blocks_metrics(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_arg_vregs: @[u64],
+    blk_cursor: u64,
+    blk_end: u64,
+    allow_addr: bool8,
+    allow_mat_i64: bool8,
+    metrics: FuncMetrics
+) -> FuncMetrics
+    requires blk_cursor <= blk_end && blk_end <= si_blocks.length && blk_end <= si_terminators.length
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by blk_end - blk_cursor
+{
+    let outcome: FuncMetrics = match blk_cursor < blk_end {
+        false -> metrics,
+        true -> {
+            let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[blk_cursor];
+            let start: u64 = blk.instructions_start;
+            let count: u64 = blk.instructions_len;
+            match start <= si_instructions.length && count <= si_instructions.length - start && count <= MAX_U64 - metrics.func_inst_count {
+                false ->
+                    FuncMetrics {
+                        valid: false,
+                        has_candidate: metrics.has_candidate,
+                        func_inst_count: metrics.func_inst_count,
+                        max_block_insts: metrics.max_block_insts,
+                        max_vreg: metrics.max_vreg,
+                        ref_count: metrics.ref_count
+                    },
+                true -> {
+                    let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[blk_cursor];
+                    let reads_cond: bool8 = terminator_reads_condition(term.terminator_kind);
+                    let has_hi: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && term.high_result_vreg != 0u64;
+                    mutable next_max: u64 = metrics.max_vreg;
+                    mutable next_refs: u64 = metrics.ref_count;
+                    let cond_ok: bool8 = match reads_cond {
+                        false -> true,
+                        true -> {
+                            next_max = max_u64(next_max, term.condition_vreg);
+                            match term.condition_vreg < MAX_U16_VREG_LIMIT && next_refs < MAX_U64 {
+                                false -> false,
+                                true -> {
+                                    next_refs = next_refs + 1u64;
+                                    true
+                                }
+                            }
+                        }
+                    };
+                    let hi_ok: bool8 = match has_hi {
+                        false -> true,
+                        true -> {
+                            next_max = max_u64(next_max, term.high_result_vreg);
+                            match term.high_result_vreg < MAX_U16_VREG_LIMIT && next_refs < MAX_U64 {
+                                false -> false,
+                                true -> {
+                                    next_refs = next_refs + 1u64;
+                                    true
+                                }
+                            }
+                        }
+                    };
+                    match cond_ok && hi_ok && next_max < MAX_U16_VREG_LIMIT {
+                        false ->
+                            FuncMetrics {
+                                valid: false,
+                                has_candidate: metrics.has_candidate,
+                                func_inst_count: metrics.func_inst_count,
+                                max_block_insts: metrics.max_block_insts,
+                                max_vreg: metrics.max_vreg,
+                                ref_count: metrics.ref_count
+                            },
+                        true -> {
+                            let with_blk: FuncMetrics = FuncMetrics {
+                                valid: metrics.valid,
+                                has_candidate: metrics.has_candidate,
+                                func_inst_count: metrics.func_inst_count + count,
+                                max_block_insts: max_u64(metrics.max_block_insts, count),
+                                max_vreg: next_max,
+                                ref_count: next_refs
+                            };
+                            let after_insts: FuncMetrics = scan_inst_metrics(
+                                program,
+                                si_instructions,
+                                si_arg_vregs,
+                                start,
+                                start + count,
+                                allow_addr,
+                                allow_mat_i64,
+                                with_blk
+                            );
+                            match after_insts.valid && after_insts.max_vreg < MAX_U16_VREG_LIMIT {
+                                false ->
+                                    FuncMetrics {
+                                        valid: false,
+                                        has_candidate: after_insts.has_candidate,
+                                        func_inst_count: after_insts.func_inst_count,
+                                        max_block_insts: after_insts.max_block_insts,
+                                        max_vreg: after_insts.max_vreg,
+                                        ref_count: after_insts.ref_count
+                                    },
+                                true ->
+                                    scan_func_blocks_metrics(
+                                        program,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_terminators,
+                                        si_arg_vregs,
+                                        blk_cursor + 1u64,
+                                        blk_end,
+                                        allow_addr,
+                                        allow_mat_i64,
+                                        after_insts
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_ref(
+    refs: @mutable [|regs|::Reference],
+    ref_cursor: u64,
+    vreg: u64,
+    role: |regs|::Role
+) -> u64 {
+    let outcome: u64 = match ref_cursor < refs.length {
+        true -> {
+            refs[ref_cursor] = |regs|::Reference { vreg: vreg, role: role };
+            ref_cursor + 1u64
+        },
+        false -> ref_cursor
+    };
+    outcome
+}
+
+machine emit_param_refs(
+    refs: @mutable [|regs|::Reference],
+    ref_cursor: u64,
+    param_index: u64,
+    param_count: u64
+) -> u64
+    requires param_index <= param_count
+    terminates by param_count - param_index
+{
+    let outcome: u64 = match param_index < param_count {
+        false -> ref_cursor,
+        true -> emit_param_refs(refs, emit_ref(refs, ref_cursor, param_index, |regs|::Role::Parameter), param_index + 1u64, param_count)
+    };
+    outcome
+}
+
+machine emit_arg_refs(
+    refs: @mutable [|regs|::Reference],
+    ref_cursor: u64,
+    args: @[u64],
+    arg_index: u64
+) -> u64
+    requires arg_index <= args.length
+    terminates by args.length - arg_index
+{
+    let outcome: u64 = match arg_index < args.length {
+        false -> ref_cursor,
+        true -> emit_arg_refs(refs, emit_ref(refs, ref_cursor, args[arg_index], |regs|::Role::Argument), args, arg_index + 1u64)
+    };
+    outcome
+}
+
+machine bump_extra_def(
+    extra_defs: @mutable [u8],
+    vreg: u64
+) {
+    match vreg < extra_defs.length {
+        true -> {
+            extra_defs[vreg] = extra_defs[vreg] +| 1u8;
+        },
+        false -> {}
+    };
+}
+
+machine record_vreg_meta(
+    vreg_meta: @mutable [|cse|::VregMeta],
+    vreg: u64,
+    reg_class: u8
+) {
+    match vreg < vreg_meta.length {
+        true -> {
+            vreg_meta[vreg] = |cse|::VregMeta { valid: true, reg_class: reg_class, scalar_type: reg_class };
+        },
+        false -> {}
+    };
+}
+
+machine encode_fallback_inst(
+    inst: @|selected_ir|::SelectedInstructionEntry,
+    blk_rel: u64,
+    is_call: bool8,
+    extra_defs: @mutable [u8]
+) -> |regs|::InstRec {
+    let opc: u8 = inst.opcode;
+    let reads_l: bool8 = |operands|::opcode_reads_left_operand(opc);
+    let reads_r: bool8 = |operands|::opcode_reads_right_operand(opc);
+    let writes_d: bool8 = |operands|::writes_destination(opc);
+    let src_l: u64 = inst.source_left_vreg as u64;
+    let src_r: u64 = inst.source_right_vreg as u64;
+    let dst: u64 = inst.destination_vreg as u64;
+    let mem_barrier: bool8 = is_call || opc == |selected_ir|::SEL_OP_COPY_BYTES || opc == |selected_ir|::SEL_OP_ZERO_BYTES || opc == |selected_ir|::SEL_OP_RESULT_POINTER
+        || opc == |selected_ir|::SEL_OP_FRAME_ADDRESS;
+    let kind: u8 = match is_call {
+        true -> |regs|::INST_CALL_LIKE,
+        false -> |regs|::INST_OTHER
+    };
+    let clobbers: bool8 = is_call || opc == |selected_ir|::SEL_OP_COPY_BYTES || opc == |selected_ir|::SEL_OP_ZERO_BYTES || inst.trapping_index != 0u16;
+    mutable rec: |regs|::InstRec = |regs|::InstRec {
+        kind: kind,
+        block_idx: blk_rel,
+        unprotected: false,
+        has_mem_access: mem_barrier,
+        may_clobber: clobbers,
+        op0_constrained: true,
+        op1_constrained: true,
+        ..
+    };
+    match {
+        reads_l && reads_r -> {
+            rec.op_count = 2u8;
+            rec.op0 = src_l;
+            rec.op0_access = |regs|::ACCESS_USE;
+            rec.op1 = src_r;
+            rec.op1_access = |regs|::ACCESS_USE;
+            match writes_d {
+                true -> bump_extra_def(extra_defs, dst),
+                false -> {}
+            };
+        },
+        reads_l && writes_d -> {
+            rec.op_count = 2u8;
+            rec.op0 = src_l;
+            rec.op0_access = |regs|::ACCESS_USE;
+            rec.op1 = dst;
+            rec.op1_access = |regs|::ACCESS_DEF;
+        },
+        reads_l -> {
+            rec.op_count = 1u8;
+            rec.op0 = src_l;
+            rec.op0_access = |regs|::ACCESS_USE;
+        },
+        reads_r && writes_d -> {
+            rec.op_count = 2u8;
+            rec.op0 = src_r;
+            rec.op0_access = |regs|::ACCESS_USE;
+            rec.op1 = dst;
+            rec.op1_access = |regs|::ACCESS_DEF;
+        },
+        reads_r -> {
+            rec.op_count = 1u8;
+            rec.op0 = src_r;
+            rec.op0_access = |regs|::ACCESS_USE;
+        },
+        writes_d -> {
+            rec.op_count = 1u8;
+            rec.op0 = dst;
+            rec.op0_access = |regs|::ACCESS_DEF;
+        },
+        !reads_l && !reads_r && !writes_d -> {}
+    };
+    rec
+}
+
+machine encode_one_inst(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    inst: @|selected_ir|::SelectedInstructionEntry,
+    blk_rel: u64,
+    local_idx: u64,
+    flat_idx: u64,
+    allow_addr: bool8,
+    allow_mat_i64: bool8,
+    vreg_meta: @mutable [|cse|::VregMeta],
+    lit_facts: @mutable [|cse|::ImageAddrLiteralFact],
+    extra_defs: @mutable [u8]
+) -> |regs|::InstRec {
+    let opc: u8 = inst.opcode;
+    let pure_ok: bool8 = inst_is_pure_value_op(inst);
+    let dst: u64 = inst.destination_vreg as u64;
+    let src_l: u64 = inst.source_left_vreg as u64;
+    let src_r: u64 = inst.source_right_vreg as u64;
+    let reg_class: u8 = inst.register_class;
+    match inst.high_result_vreg != 0u16 {
+        true -> bump_extra_def(extra_defs, inst.high_result_vreg as u64),
+        false -> {}
+    };
+    let outcome: |regs|::InstRec = match {
+        opc == |selected_ir|::SEL_OP_NOP -> |regs|::InstRec { block_idx: blk_rel, unprotected: true, .. },
+        allow_addr && opc == |selected_ir|::SEL_OP_ADD_RI && reg_class == |selected_ir|::SEL_REG_CLASS_GPR64 && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.immediate_value <= MAX_U32_U64 && pure_ok -> {
+            record_vreg_meta(vreg_meta, dst, reg_class);
+            |regs|::InstRec {
+                kind: |regs|::INST_ADDR_OFFSET,
+                byte_offset: inst.immediate_value as u32,
+                op_count: 2u8,
+                op0: src_l,
+                op0_access: |regs|::ACCESS_USE,
+                op1: dst,
+                op1_access: |regs|::ACCESS_DEF,
+                unprotected: true,
+                block_idx: blk_rel,
+                ..
+            }
+        },
+        allow_mat_i64 && opc == |selected_ir|::SEL_OP_MOV_IMM64 && (reg_class == |selected_ir|::SEL_REG_CLASS_GPR64 || reg_class == |selected_ir|::SEL_REG_CLASS_GPR32) && pure_ok -> {
+            record_vreg_meta(vreg_meta, dst, reg_class);
+            |regs|::InstRec {
+                kind: |regs|::INST_MAT_I64,
+                imm_val: inst.immediate_value,
+                op_count: 1u8,
+                op0: dst,
+                op0_access: |regs|::ACCESS_DEF,
+                unprotected: true,
+                block_idx: blk_rel,
+                ..
+            }
+        },
+        allow_addr && opc == |selected_ir|::SEL_OP_LITERAL_ADDRESS && reg_class == |selected_ir|::SEL_REG_CLASS_GPR64 && pure_ok && local_idx <= MAX_U32_U64 && |literals|::valid(@program.literals, inst.literal) -> {
+            record_vreg_meta(vreg_meta, dst, reg_class);
+            match flat_idx < lit_facts.length {
+                true -> {
+                    lit_facts[flat_idx] = |cse|::ImageAddrLiteralFact {
+                        has_published: true,
+                        owner_id: 0u32,
+                        operation_id: local_idx as u32,
+                        place_id: 0u32,
+                        bytes_start: inst.literal.start as u64,
+                        bytes_len: inst.literal.length as u64,
+                        alignment: 0u8,
+                        surviving_owner_op: 0u32
+                    };
+                },
+                false -> {}
+            };
+            |regs|::InstRec {
+                kind: |regs|::INST_IMAGE_ADDR,
+                op_count: 1u8,
+                op0: dst,
+                op0_access: |regs|::ACCESS_DEF,
+                unprotected: true,
+                block_idx: blk_rel,
+                ..
+            }
+        },
+        opc == |selected_ir|::SEL_OP_LOAD_MEM -> {
+            let load_kind: u8 = load_kind_for_width(inst.memory_width_bytes);
+            let mem_ok: bool8 = load_kind != |regs|::INST_OTHER && pure_ok && (reg_class == |selected_ir|::SEL_REG_CLASS_GPR64 || reg_class == |selected_ir|::SEL_REG_CLASS_GPR32);
+            |regs|::InstRec {
+                kind: load_kind,
+                byte_offset: inst.memory_offset,
+                byte_size: inst.memory_width_bytes,
+                op_count: 2u8,
+                op0: src_l,
+                op0_access: |regs|::ACCESS_USE,
+                op1: dst,
+                op1_access: |regs|::ACCESS_DEF,
+                unprotected: mem_ok,
+                has_mem_access: true,
+                op0_constrained: !mem_ok,
+                op1_constrained: !mem_ok,
+                block_idx: blk_rel,
+                ..
+            }
+        },
+        opc == |selected_ir|::SEL_OP_STORE_MEM -> {
+            let width: u8 = inst.memory_width_bytes;
+            let width_ok: bool8 = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
+            let mem_ok: bool8 = width_ok && pure_ok && (reg_class == |selected_ir|::SEL_REG_CLASS_GPR64 || reg_class == |selected_ir|::SEL_REG_CLASS_GPR32);
+            |regs|::InstRec {
+                kind: |regs|::INST_STORE,
+                byte_offset: inst.memory_offset,
+                byte_size: width,
+                op_count: 2u8,
+                op0: src_l,
+                op0_access: |regs|::ACCESS_USE,
+                op1: src_r,
+                op1_access: |regs|::ACCESS_USE,
+                unprotected: mem_ok,
+                has_mem_access: true,
+                op0_constrained: !mem_ok,
+                op1_constrained: !mem_ok,
+                block_idx: blk_rel,
+                ..
+            }
+        },
+        _ -> encode_fallback_inst(inst, blk_rel, is_call_like_opcode(opc), extra_defs)
+    };
+    outcome
+}
+
+data PopulateState [copy] {
+    flat_cursor: u64;
+    ref_cursor: u64;
+}
+
+machine populate_block_insts(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_arg_vregs: @[u64],
+    blk_start: u64,
+    blk_rel: u64,
+    local_idx: u64,
+    blk_len: u64,
+    allow_addr: bool8,
+    allow_mat_i64: bool8,
+    insts: @mutable [|regs|::InstRec],
+    orig_indices: @mutable [u64],
+    lit_facts: @mutable [|cse|::ImageAddrLiteralFact],
+    refs: @mutable [|regs|::Reference],
+    vreg_meta: @mutable [|cse|::VregMeta],
+    extra_defs: @mutable [u8],
+    st: PopulateState
+) -> PopulateState
+    requires local_idx <= blk_len && blk_start <= si_instructions.length && blk_len <= si_instructions.length - blk_start
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by blk_len - local_idx
+{
+    let outcome: PopulateState = match local_idx < blk_len {
+        false -> st,
+        true -> {
+            let orig_idx: u64 = blk_start + local_idx;
+            let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[orig_idx];
+            let rec: |regs|::InstRec = encode_one_inst(
+                program,
+                inst,
+                blk_rel,
+                local_idx,
+                st.flat_cursor,
+                allow_addr,
+                allow_mat_i64,
+                vreg_meta,
+                lit_facts,
+                extra_defs
+            );
+            match st.flat_cursor < insts.length && st.flat_cursor < orig_indices.length {
+                true -> {
+                    insts[st.flat_cursor] = rec;
+                    orig_indices[st.flat_cursor] = orig_idx;
+                },
+                false -> {}
+            };
+            mutable next_ref: u64 = st.ref_cursor;
+            let opc: u8 = inst.opcode;
+            let check_args: bool8 = has_arg_span_opcode(opc) || (opc == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE && inst.arguments.count > 0u16);
+            match check_args {
+                true -> {
+                    let span: |selected_ir|::CallArgumentSpan = inst.arguments;
+                    let arg_start: u64 = span.start as u64;
+                    let arg_count: u64 = span.count as u64;
+                    match |selected_ir|::contains_arguments(@program.arguments, si_arg_vregs, span) && arg_start <= si_arg_vregs.length && arg_count <= si_arg_vregs.length - arg_start {
+                        true -> {
+                            next_ref = emit_arg_refs(refs, next_ref, @si_arg_vregs[arg_start..arg_start + arg_count], 0u64);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            let next_flat: u64 = sat_inc_u64(st.flat_cursor);
+            populate_block_insts(
+                program,
+                si_instructions,
+                si_arg_vregs,
+                blk_start,
+                blk_rel,
+                local_idx + 1u64,
+                blk_len,
+                allow_addr,
+                allow_mat_i64,
+                insts,
+                orig_indices,
+                lit_facts,
+                refs,
+                vreg_meta,
+                extra_defs,
+                PopulateState { flat_cursor: next_flat, ref_cursor: next_ref }
+            )
+        }
+    };
+    outcome
+}
+
+machine populate_func_blocks(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_arg_vregs: @[u64],
+    blk_start_idx: u64,
+    blk_rel: u64,
+    blk_len: u64,
+    allow_addr: bool8,
+    allow_mat_i64: bool8,
+    insts: @mutable [|regs|::InstRec],
+    orig_indices: @mutable [u64],
+    lit_facts: @mutable [|cse|::ImageAddrLiteralFact],
+    refs: @mutable [|regs|::Reference],
+    vreg_meta: @mutable [|cse|::VregMeta],
+    extra_defs: @mutable [u8],
+    st: PopulateState
+) -> PopulateState
+    requires blk_rel <= blk_len
+        && blk_start_idx <= si_blocks.length
+        && blk_len <= si_blocks.length - blk_start_idx
+        && blk_start_idx <= si_terminators.length
+        && blk_len <= si_terminators.length - blk_start_idx
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by blk_len - blk_rel
+{
+    let outcome: PopulateState = match blk_rel < blk_len {
+        false -> st,
+        true -> {
+            let blk_idx: u64 = blk_start_idx + blk_rel;
+            let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[blk_idx];
+            let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[blk_idx];
+            mutable next_ref: u64 = st.ref_cursor;
+            match terminator_reads_condition(term.terminator_kind) {
+                true -> {
+                    next_ref = emit_ref(refs, next_ref, term.condition_vreg, |regs|::Role::Terminator);
+                },
+                false -> {}
+            };
+            match term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && term.high_result_vreg != 0u64 {
+                true -> {
+                    next_ref = emit_ref(refs, next_ref, term.high_result_vreg, |regs|::Role::Terminator);
+                },
+                false -> {}
+            };
+            let after_blk: PopulateState = match blk.instructions_start <= si_instructions.length && blk.instructions_len <= si_instructions.length - blk.instructions_start {
+                false -> PopulateState { flat_cursor: st.flat_cursor, ref_cursor: next_ref },
+                true ->
+                    populate_block_insts(
+                        program,
+                        si_instructions,
+                        si_arg_vregs,
+                        blk.instructions_start,
+                        blk_rel,
+                        0u64,
+                        blk.instructions_len,
+                        allow_addr,
+                        allow_mat_i64,
+                        insts,
+                        orig_indices,
+                        lit_facts,
+                        refs,
+                        vreg_meta,
+                        extra_defs,
+                        PopulateState { flat_cursor: st.flat_cursor, ref_cursor: next_ref }
+                    )
+            };
+            populate_func_blocks(
+                program,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_arg_vregs,
+                blk_start_idx,
+                blk_rel + 1u64,
+                blk_len,
+                allow_addr,
+                allow_mat_i64,
+                insts,
+                orig_indices,
+                lit_facts,
+                refs,
+                vreg_meta,
+                extra_defs,
+                after_blk
+            )
+        }
+    };
+    outcome
+}
+
+machine apply_extra_defs(
+    facts: @mutable [|regs|::RegisterFacts],
+    extra_defs: @[u8],
+    vreg: u64
+)
+    requires vreg <= facts.length && facts.length == extra_defs.length
+    terminates by facts.length - vreg
+{
+    match vreg < facts.length {
+        false -> {},
+        true -> {
+            let count: u8 = extra_defs[vreg];
+            match count > 0u8 {
+                true -> {
+                    facts[vreg].definitions = facts[vreg].definitions +| count;
+                    facts[vreg].external_use = true;
+                },
+                false -> {}
+            };
+            apply_extra_defs(facts, extra_defs, vreg + 1u64)
+        }
+    };
+}
+
+machine apply_split_changes(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    insts: @[|regs|::InstRec],
+    orig_indices: @[u64],
+    cursor: u64,
+    limit: u64
+)
+    requires cursor <= limit && limit <= insts.length && limit <= orig_indices.length
+    terminates by limit - cursor
+{
+    match cursor < limit {
+        false -> {},
+        true -> {
+            let orig_idx: u64 = orig_indices[cursor];
+            match orig_idx < si_instructions.length {
+                true -> {
+                    let rec: |regs|::InstRec = insts[cursor];
+                    match rec.kind == |regs|::INST_ADDR_OFFSET {
+                        true -> {
+                            let new_hi: u64 = rec.byte_offset as u64;
+                            match new_hi != si_instructions[orig_idx].immediate_value {
+                                true -> {
+                                    si_instructions[orig_idx].immediate_value = new_hi;
+                                    program.address_mode_folds = sat_inc_u64(program.address_mode_folds);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false ->
+                            match inst_is_load_or_store_kind(rec.kind) {
+                                true -> {
+                                    match rec.byte_offset != si_instructions[orig_idx].memory_offset {
+                                        true -> {
+                                            si_instructions[orig_idx].memory_offset = rec.byte_offset;
+                                            si_instructions[orig_idx].memory_offset_folded = true;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            }
+                    };
+                },
+                false -> {}
+            };
+            apply_split_changes(program, si_instructions, insts, orig_indices, cursor + 1u64, limit)
+        }
+    };
+}
+
+machine resolve_repl_u16(
+    repl_map: @[u64],
+    value: u16
+) -> u16 {
+    let idx: u64 = value as u64;
+    transition idx < repl_map.length && repl_map[idx] != |regs|::EMPTY_IDX && repl_map[idx] <= MAX_U16_VREG_LIMIT {
+        true -> repl_map[idx] as u16,
+        false -> value
+    }
+}
+
+machine apply_block_cse_changes(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    blk_start: u64,
+    local_idx: u64,
+    write_idx: u64,
+    blk_len: u64,
+    delete_flags: @[bool8],
+    repl_map: @[u64]
+) -> u64
+    requires write_idx <= local_idx
+        && local_idx <= blk_len
+        && blk_len <= delete_flags.length
+        && blk_start <= si_instructions.length
+        && blk_len <= si_instructions.length - blk_start
+    ensures result <= blk_len
+    terminates by blk_len - local_idx
+{
+    let outcome: u64 = match local_idx < blk_len {
+        false -> write_idx,
+        true -> {
+            let orig_idx: u64 = blk_start + local_idx;
+            match delete_flags[local_idx] {
+                true -> {
+                    program.redundant_copies_removed = sat_inc_u64(program.redundant_copies_removed);
+                    apply_block_cse_changes(program, si_instructions, blk_start, local_idx + 1u64, write_idx, blk_len, delete_flags, repl_map)
+                },
+                false -> {
+                    mutable entry: |selected_ir|::SelectedInstructionEntry = si_instructions[orig_idx];
+                    let opc: u8 = entry.opcode;
+                    match opc != |selected_ir|::SEL_OP_LITERAL_ADDRESS && |operands|::opcode_reads_left_operand(opc) {
+                        true -> {
+                            entry.source_left_vreg = resolve_repl_u16(repl_map, entry.source_left_vreg);
+                        },
+                        false -> {}
+                    };
+                    match |operands|::opcode_reads_right_operand(opc) {
+                        true -> {
+                            entry.source_right_vreg = resolve_repl_u16(repl_map, entry.source_right_vreg);
+                        },
+                        false -> {}
+                    };
+                    si_instructions[blk_start + write_idx] = entry;
+                    apply_block_cse_changes(program, si_instructions, blk_start, local_idx + 1u64, write_idx + 1u64, blk_len, delete_flags, repl_map)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine run_cse_on_blocks(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    blk_start_idx: u64,
+    blk_rel: u64,
+    blk_len: u64,
+    flat_offset: u64,
+    func_inst_count: u64,
+    insts: @mutable [|regs|::InstRec],
+    lit_facts: @[|cse|::ImageAddrLiteralFact],
+    facts: @[|regs|::RegisterFacts],
+    vreg_meta: @[|cse|::VregMeta],
+    repl_map: @mutable [u64],
+    seen: @mutable [|cse|::SeenEntry],
+    delete_flags: @mutable [bool8],
+    prov_moves: @mutable [|cse|::ProvMove],
+    interner: @mutable [|cse|::LiteralContentInternerEntry],
+    preserved: @mutable [|cse|::PreservedImageOwner]
+)
+    requires blk_rel <= blk_len && blk_start_idx <= si_blocks.length && blk_len <= si_blocks.length - blk_start_idx
+    requires flat_offset <= func_inst_count && func_inst_count <= insts.length && func_inst_count <= lit_facts.length
+    terminates by blk_len - blk_rel
+{
+    match blk_rel < blk_len {
+        false -> {},
+        true -> {
+            let blk_idx: u64 = blk_start_idx + blk_rel;
+            let inst_start: u64 = si_blocks[blk_idx].instructions_start;
+            let count: u64 = si_blocks[blk_idx].instructions_len;
+            match count <= func_inst_count - flat_offset && count >= 2u64 && inst_start <= si_instructions.length && count <= si_instructions.length - inst_start
+                    && count <= delete_flags.length {
+                true -> {
+                    let res: |cse|::CseWithLiteralsResult = |cse|::cse_same_block_with_literals(
+                        blk_rel,
+                        @mutable insts[flat_offset..flat_offset + count],
+                        count,
+                        facts,
+                        vreg_meta,
+                        @lit_facts[flat_offset..flat_offset + count],
+                        @program.literals.bytes[..],
+                        interner,
+                        false,
+                        seen,
+                        repl_map,
+                        delete_flags,
+                        prov_moves,
+                        preserved
+                    );
+                    match res.changed {
+                        true -> {
+                            let kept_count: u64 = apply_block_cse_changes(
+                                program,
+                                si_instructions,
+                                inst_start,
+                                0u64,
+                                0u64,
+                                count,
+                                @delete_flags[..],
+                                @repl_map[..]
+                            );
+                            si_blocks[blk_idx].instructions_len = kept_count;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            let next_offset: u64 = match count <= func_inst_count - flat_offset {
+                true -> flat_offset + count,
+                false -> func_inst_count
+            };
+            run_cse_on_blocks(
+                program,
+                si_blocks,
+                si_instructions,
+                blk_start_idx,
+                blk_rel + 1u64,
+                blk_len,
+                next_offset,
+                func_inst_count,
+                insts,
+                lit_facts,
+                facts,
+                vreg_meta,
+                repl_map,
+                seen,
+                delete_flags,
+                prov_moves,
+                interner,
+                preserved
+            )
+        }
+    };
+}
+
+machine run_address_cse_on_function_with_bufs(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_arg_vregs: @[u64],
+    blk_start_idx: u64,
+    blk_len: u64,
+    param_count: u64,
+    func_inst_count: u64,
+    allow_addr: bool8,
+    allow_mat_i64: bool8,
+    core: @mutable CoreBufs,
+    vregs: @mutable VregBufs,
+    split_bufs: @mutable SplitBufs,
+    cse_bufs: @mutable BlockCseBufs
+)
+    requires blk_start_idx <= si_blocks.length
+        && blk_len <= si_blocks.length - blk_start_idx
+        && blk_start_idx <= si_terminators.length
+        && blk_len <= si_terminators.length - blk_start_idx
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let insts: @mutable [|regs|::InstRec] = |vm_pages|::as_mut_slice::<|regs|::InstRec>(@mutable core.insts);
+    let orig_indices: @mutable [u64] = |vm_pages|::as_mut_slice::<u64>(@mutable core.orig_indices);
+    let lit_facts: @mutable [|cse|::ImageAddrLiteralFact] = |vm_pages|::as_mut_slice::<|cse|::ImageAddrLiteralFact>(@mutable core.lit_facts);
+    let refs: @mutable [|regs|::Reference] = |vm_pages|::as_mut_slice::<|regs|::Reference>(@mutable core.refs);
+    let facts: @mutable [|regs|::RegisterFacts] = |vm_pages|::as_mut_slice::<|regs|::RegisterFacts>(@mutable vregs.facts);
+    let vreg_meta: @mutable [|cse|::VregMeta] = |vm_pages|::as_mut_slice::<|cse|::VregMeta>(@mutable vregs.vreg_meta);
+    let extra_defs: @mutable [u8] = |vm_pages|::as_mut_slice::<u8>(@mutable vregs.extra_defs);
+    let repl_map: @mutable [u64] = |vm_pages|::as_mut_slice::<u64>(@mutable vregs.repl_map);
+    let cands: @mutable [|los|::CandState] = |vm_pages|::as_mut_slice::<|los|::CandState>(@mutable split_bufs.cands);
+    let users: @mutable [|los|::SplitUser] = |vm_pages|::as_mut_slice::<|los|::SplitUser>(@mutable split_bufs.users);
+    let seen: @mutable [|cse|::SeenEntry] = |vm_pages|::as_mut_slice::<|cse|::SeenEntry>(@mutable cse_bufs.seen);
+    let delete_flags: @mutable [bool8] = |vm_pages|::as_mut_slice::<bool8>(@mutable cse_bufs.delete_flags);
+    let prov_moves: @mutable [|cse|::ProvMove] = |vm_pages|::as_mut_slice::<|cse|::ProvMove>(@mutable cse_bufs.prov_moves);
+    let interner: @mutable [|cse|::LiteralContentInternerEntry] = |vm_pages|::as_mut_slice::<|cse|::LiteralContentInternerEntry>(@mutable cse_bufs.interner);
+    let preserved: @mutable [|cse|::PreservedImageOwner] = |vm_pages|::as_mut_slice::<|cse|::PreservedImageOwner>(@mutable cse_bufs.preserved);
+
+    match func_inst_count <= insts.length && func_inst_count <= orig_indices.length && func_inst_count <= lit_facts.length && facts.length == extra_defs.length {
+        false -> {},
+        true -> {
+            let param_refs: u64 = emit_param_refs(refs, 0u64, 0u64, param_count);
+            let populated: PopulateState = populate_func_blocks(
+                program,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_arg_vregs,
+                blk_start_idx,
+                0u64,
+                blk_len,
+                allow_addr,
+                allow_mat_i64,
+                insts,
+                orig_indices,
+                lit_facts,
+                refs,
+                vreg_meta,
+                extra_defs,
+                PopulateState { flat_cursor: 0u64, ref_cursor: param_refs }
+            );
+            match populated.flat_cursor == func_inst_count && populated.ref_cursor <= refs.length {
+                false -> {},
+                true -> {
+                    let facts_ok: bool8 = |regs|::collect(@insts[..func_inst_count], @refs[..populated.ref_cursor], facts);
+                    match facts_ok {
+                        false -> {},
+                        true -> {
+                            apply_extra_defs(facts, @extra_defs[..], 0u64);
+                            match allow_addr && program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                                true -> {
+                                    let split_changed: bool8 = |los|::split_aarch64_large_address_offsets(
+                                        translate_arch_for_split(program.target_arch),
+                                        @mutable insts[..func_inst_count],
+                                        func_inst_count,
+                                        @facts[..],
+                                        cands,
+                                        users
+                                    );
+                                    match split_changed {
+                                        true -> apply_split_changes(program, si_instructions, @insts[..], @orig_indices[..], 0u64, func_inst_count),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            run_cse_on_blocks(
+                                program,
+                                si_blocks,
+                                si_instructions,
+                                blk_start_idx,
+                                0u64,
+                                blk_len,
+                                0u64,
+                                func_inst_count,
+                                insts,
+                                @lit_facts[..],
+                                @facts[..],
+                                @vreg_meta[..],
+                                repl_map,
+                                seen,
+                                delete_flags,
+                                prov_moves,
+                                interner,
+                                preserved
+                            );
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
+machine run_address_cse_on_function(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    func: @|selected_ir|::SelectedFunctionEntry,
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_arg_vregs: @[u64],
+    allow_addr: bool8,
+    allow_mat_i64: bool8
+)
+    reaches |vm|::OsPageMemory
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let blk_start: u64 = func.blocks_start;
+    let blk_len: u64 = func.blocks_len;
+    let param_count: u64 = func.parameter_count;
+    match blk_start <= si_blocks.length && blk_len <= si_blocks.length - blk_start && param_count <= MAX_U16_VREG_LIMIT {
+        false -> {},
+        true -> {
+            let init_metrics: FuncMetrics = FuncMetrics {
+                valid: true,
+                has_candidate: false,
+                func_inst_count: 0u64,
+                max_block_insts: 0u64,
+                max_vreg: match param_count > 0u64 {
+                    true -> param_count - 1u64,
+                    false -> 0u64
+                },
+                ref_count: param_count
+            };
+            let metrics: FuncMetrics = scan_func_blocks_metrics(
+                program,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_arg_vregs,
+                blk_start,
+                blk_start + blk_len,
+                allow_addr,
+                allow_mat_i64,
+                init_metrics
+            );
+            match metrics.valid && metrics.has_candidate && metrics.func_inst_count >= 2u64 && metrics.max_block_insts >= 1u64 && metrics.max_vreg < MAX_U16_VREG_LIMIT
+                    && metrics.func_inst_count <= MAX_U64 / 2u64 {
+                false -> {},
+                true -> {
+                    let vreg_cap: u64 = metrics.max_vreg + 1u64;
+                    let ref_cap: u64 = match metrics.ref_count > 0u64 {
+                        true -> metrics.ref_count,
+                        false -> 1u64
+                    };
+                    let user_cap: u64 = metrics.func_inst_count * 2u64;
+                    match allocate_core_bufs(metrics.func_inst_count, ref_cap) {
+                        CoreBufsOutcome::Failed -> {},
+                        CoreBufsOutcome::Ready { bufs as raw_core } -> {
+                            mutable core: CoreBufs = move raw_core;
+                            match allocate_vreg_bufs(vreg_cap) {
+                                VregBufsOutcome::Failed -> release_core_bufs(move core),
+                                VregBufsOutcome::Ready { bufs as raw_vregs } -> {
+                                    mutable vregs: VregBufs = move raw_vregs;
+                                    match allocate_split_bufs(vreg_cap, user_cap) {
+                                        SplitBufsOutcome::Failed -> {
+                                            release_vreg_bufs(move vregs);
+                                            release_core_bufs(move core);
+                                        },
+                                        SplitBufsOutcome::Ready { bufs as raw_split } -> {
+                                            mutable split_bufs: SplitBufs = move raw_split;
+                                            match allocate_block_cse_bufs(metrics.max_block_insts) {
+                                                BlockCseBufsOutcome::Failed -> {
+                                                    release_split_bufs(move split_bufs);
+                                                    release_vreg_bufs(move vregs);
+                                                    release_core_bufs(move core);
+                                                },
+                                                BlockCseBufsOutcome::Ready { bufs as raw_cse } -> {
+                                                    mutable cse_bufs: BlockCseBufs = move raw_cse;
+                                                    run_address_cse_on_function_with_bufs(
+                                                        program,
+                                                        si_blocks,
+                                                        si_instructions,
+                                                        si_terminators,
+                                                        si_arg_vregs,
+                                                        blk_start,
+                                                        blk_len,
+                                                        param_count,
+                                                        metrics.func_inst_count,
+                                                        allow_addr,
+                                                        allow_mat_i64,
+                                                        @mutable core,
+                                                        @mutable vregs,
+                                                        @mutable split_bufs,
+                                                        @mutable cse_bufs
+                                                    );
+                                                    release_block_cse_bufs(move cse_bufs);
+                                                    release_split_bufs(move split_bufs);
+                                                    release_vreg_bufs(move vregs);
+                                                    release_core_bufs(move core);
+                                                }
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
+public machine run_address_cse_functions(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_arg_vregs: @[u64],
+    function_index: u64,
+    function_limit: u64,
+    allow_addr: bool8,
+    allow_mat_i64: bool8
+)
+    reaches |vm|::OsPageMemory
+    requires function_index <= function_limit && function_limit <= si_functions.length
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by function_limit - function_index
+{
+    match (allow_addr || allow_mat_i64) && (program.target_arch == |selected_ir|::SEL_ARCH_X86_64 || program.target_arch == |selected_ir|::SEL_ARCH_AARCH64)
+            && function_index < function_limit {
+        false -> {},
+        true -> {
+            run_address_cse_on_function(
+                program,
+                @si_functions[function_index],
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_arg_vregs,
+                allow_addr,
+                allow_mat_i64
+            );
+            run_address_cse_functions(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_arg_vregs,
+                function_index + 1u64,
+                function_limit,
+                allow_addr,
+                allow_mat_i64
+            )
+        }
+    };
+}

@@ -2,6 +2,7 @@ use {native_selected_instructions}/conditions.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_machine_forms}/arithmetic.omg;
+use {native_machine_forms}/literals.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use rewrite_pipeline.omg as stage02;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -8358,5 +8359,303 @@ public machine test_aarch64_fusion_guards_trap_width_and_shift(
         bufs.si_terminators[0u64] = fused_compare_branch(2u64, 2u64, 3u64);
         bufs.si_terminators[1u64] = return_register(3u64);
         bufs.si_terminators[2u64] = return_register(4u64);
+    }
+}
+
+public machine test_address_cse_aarch64_large_offset_split_and_cse(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let addr_only: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_ADDRESS_OFFSET_FOLD)
+    };
+    let no_opt: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: 0u128 };
+
+    // 1. Positive twin: AArch64 large offsets 0x9008 and 0x9010 split to shared page 0x9000 + {8, 16}, then duplicate ADD_RI is eliminated.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_large_offset_pair(bufs, 36872u64, 36880u64, 5u64);
+    let pos_status: u32 = rewrite_program(bufs, addr_only);
+    require_ok(pos_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_blocks[0u64].instructions_len == 4u64);
+    require_ok(bufs.si_instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.si_instructions[0u64].immediate_value == 36864u64);
+    require_ok(bufs.si_instructions[1u64].opcode == |selected_ir|::SEL_OP_LOAD_MEM && bufs.si_instructions[1u64].memory_offset == 8u32 && bufs.si_instructions[1u64].memory_offset_folded);
+    require_ok(bufs.si_instructions[2u64].opcode == |selected_ir|::SEL_OP_LOAD_MEM && bufs.si_instructions[2u64].source_left_vreg == 1u16 && bufs.si_instructions[2u64].memory_offset == 16u32
+        && bufs.si_instructions[2u64].memory_offset_folded);
+    require_ok(bufs.si_instructions[3u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+    require_ok(bufs.selected_program.address_mode_folds >= 2u64 && bufs.selected_program.redundant_copies_removed >= 1u64);
+
+    // 2. Negative twin: optimization rollback (mask = 0) leaves offsets and instruction count untouched.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_large_offset_pair(bufs, 36872u64, 36880u64, 5u64);
+    let off_status: u32 = rewrite_program(bufs, no_opt);
+    require_ok(off_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_blocks[0u64].instructions_len == 5u64);
+    require_ok(bufs.si_instructions[0u64].immediate_value == 36872u64 && bufs.si_instructions[1u64].memory_offset == 0u32);
+    require_ok(bufs.selected_program.address_mode_folds == 0u64 && bufs.selected_program.redundant_copies_removed == 0u64);
+
+    // 3. Negative twin: x86-64 skips AArch64 large-offset page splitting even when offset exceeds disp32.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_X86_64);
+    populate_large_offset_pair(bufs, 2147483656u64, 2147483664u64, 5u64);
+    let x86_status: u32 = rewrite_program(bufs, addr_only);
+    require_ok(x86_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_blocks[0u64].instructions_len == 5u64);
+    require_ok(bufs.si_instructions[0u64].immediate_value == 2147483656u64 && bufs.si_instructions[1u64].memory_offset == 0u32);
+
+    // 4. Negative twin: unaligned combined offset (0x9004 on 8-byte load) skips AArch64 page splitting.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_large_offset_pair(bufs, 36868u64, 36876u64, 5u64);
+    let unaligned_status: u32 = rewrite_program(bufs, addr_only);
+    require_ok(unaligned_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_instructions[0u64].immediate_value == 36868u64 && bufs.si_instructions[1u64].memory_offset == 0u32);
+
+    // 5. Negative twin: terminator reference marks vreg 1 external, disqualifying split on vreg 1 while vreg 3 still splits.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_large_offset_pair(bufs, 36872u64, 36880u64, 1u64);
+    let ext_status: u32 = rewrite_program(bufs, addr_only);
+    require_ok(ext_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_instructions[0u64].immediate_value == 36872u64 && bufs.si_instructions[1u64].memory_offset == 0u32);
+    require_ok(bufs.si_instructions[2u64].immediate_value == 36864u64 && bufs.si_instructions[3u64].memory_offset == 16u32);
+
+    machine populate_large_offset_pair(
+        bufs: @mutable RewriteTestBufs,
+        first_offset: u64,
+        second_offset: u64,
+        return_vreg: u64
+    ) {
+        bufs.selected_program.function_count = 1u64;
+        bufs.selected_program.block_count = 1u64;
+        bufs.selected_program.instruction_count = 5u64;
+        bufs.selected_program.vreg_count = 6u64;
+        bufs.si_functions[0u64] = single_block_function(1u64);
+        bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 5u64);
+        bufs.si_instructions[0u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 1u16, 0u16, first_offset);
+        bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: 2u16,
+            source_left_vreg: 1u16,
+            memory_offset: 0u32,
+            memory_width_bytes: 8u8,
+            ..
+        };
+        bufs.si_instructions[2u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 3u16, 0u16, second_offset);
+        bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: 4u16,
+            source_left_vreg: 3u16,
+            memory_offset: 0u32,
+            memory_width_bytes: 8u8,
+            ..
+        };
+        bufs.si_instructions[4u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 5u16, 2u16, 4u16);
+        bufs.si_terminators[0u64] = return_register(return_vreg);
+    }
+}
+
+public machine test_address_cse_same_block_guards(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let addr_only: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_ADDRESS_OFFSET_FOLD)
+    };
+    let imm_val: u64 = 4886718345u64;
+
+    // 1. Positive twin: same-block duplicate MOV_IMM64 eliminated under scalar_cleanup.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_mov_imm_pair(bufs, imm_val, false, false, false);
+    let pos_mov: u32 = rewrite_program(bufs, scalar_cleanup());
+    require_ok(pos_mov == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_blocks[0u64].instructions_len == 3u64);
+    require_ok(bufs.si_instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.si_instructions[0u64].destination_vreg == 1u16);
+    require_ok(bufs.si_instructions[1u64].opcode == |selected_ir|::SEL_OP_STORE_MEM && bufs.si_instructions[1u64].source_right_vreg == 1u16);
+    require_ok(bufs.si_instructions[2u64].opcode == |selected_ir|::SEL_OP_STORE_MEM && bufs.si_instructions[2u64].source_right_vreg == 1u16);
+    require_ok(bufs.selected_program.redundant_copies_removed >= 1u64);
+
+    // 2. Negative twin: OPT_SELECTED_ADDRESS_OFFSET_FOLD alone does not CSE MOV_IMM64.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_mov_imm_pair(bufs, imm_val, false, false, false);
+    let no_scalar: u32 = rewrite_program(bufs, addr_only);
+    require_ok(no_scalar == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_blocks[0u64].instructions_len == 4u64);
+    require_ok(bufs.si_instructions[3u64].source_right_vreg == 2u16);
+
+    // 3. Negative twin: flag-writing MOV_IMM64 is not eliminated.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_mov_imm_pair(bufs, imm_val, true, false, false);
+    let flag_status: u32 = rewrite_program(bufs, scalar_cleanup());
+    require_ok(flag_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_blocks[0u64].instructions_len == 4u64);
+    require_ok(bufs.si_instructions[3u64].source_right_vreg == 2u16);
+
+    // 4. Negative twin: CALL_DIRECT barrier clears seen table so MOV_IMM64 does not CSE across calls.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_mov_imm_pair(bufs, imm_val, false, true, false);
+    let call_status: u32 = rewrite_program(bufs, scalar_cleanup());
+    require_ok(call_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_blocks[0u64].instructions_len == 5u64);
+    require_ok(bufs.si_instructions[4u64].source_right_vreg == 2u16);
+
+    // 5. Negative twin: call-argument use disqualifies duplicate MOV_IMM64 from CSE.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    populate_mov_imm_pair(bufs, imm_val, false, false, true);
+    let arg_status: u32 = rewrite_program(bufs, scalar_cleanup());
+    require_ok(arg_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_blocks[0u64].instructions_len == 5u64);
+
+    // 6. Positive + negative twin: identical LITERAL_ADDRESS bytes CSE, distinct bytes remain distinct.
+    seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.literals.bytes[0u64] = 97u8;
+    bufs.selected_program.literals.bytes[1u64] = 98u8;
+    bufs.selected_program.literals.bytes[2u64] = 99u8;
+    bufs.selected_program.literals.bytes[3u64] = 100u8;
+    bufs.selected_program.literals.bytes[4u64] = 97u8;
+    bufs.selected_program.literals.bytes[5u64] = 98u8;
+    bufs.selected_program.literals.bytes[6u64] = 99u8;
+    bufs.selected_program.literals.bytes[7u64] = 100u8;
+    bufs.selected_program.literals.bytes[8u64] = 101u8;
+    bufs.selected_program.literals.bytes[9u64] = 102u8;
+    bufs.selected_program.literals.bytes[10u64] = 103u8;
+    bufs.selected_program.literals.bytes[11u64] = 104u8;
+    bufs.selected_program.literals.count = 12u64;
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 6u64;
+    bufs.selected_program.vreg_count = 4u64;
+    bufs.si_functions[0u64] = single_block_function(1u64);
+    bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 6u64);
+    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        literal: |literals|::Span { start: 0u16, length: 4u16 },
+        ..
+    };
+    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        literal: |literals|::Span { start: 4u16, length: 4u16 },
+        ..
+    };
+    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u16,
+        literal: |literals|::Span { start: 8u16, length: 4u16 },
+        ..
+    };
+    bufs.si_instructions[3u64] = store_gpr64(0u16, 0u32, 1u16);
+    bufs.si_instructions[4u64] = store_gpr64(0u16, 8u32, 2u16);
+    bufs.si_instructions[5u64] = store_gpr64(0u16, 16u32, 3u16);
+    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    let lit_status: u32 = rewrite_program(bufs, addr_only);
+    require_ok(lit_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.si_blocks[0u64].instructions_len == 5u64);
+    require_ok(bufs.si_instructions[2u64].source_right_vreg == 1u16);
+    require_ok(bufs.si_instructions[3u64].source_right_vreg == 1u16);
+    require_ok(bufs.si_instructions[4u64].source_right_vreg == 3u16);
+
+    machine store_gpr64(
+        base: u16,
+        offset: u32,
+        value: u16
+    ) -> |selected_ir|::SelectedInstructionEntry {
+        |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_STORE_MEM,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            source_left_vreg: base,
+            source_right_vreg: value,
+            memory_offset: offset,
+            memory_width_bytes: 8u8,
+            ..
+        }
+    }
+
+    machine populate_mov_imm_pair(
+        bufs: @mutable RewriteTestBufs,
+        value: u64,
+        second_writes_flags: bool8,
+        insert_call_barrier: bool8,
+        pass_second_as_arg: bool8
+    ) {
+        bufs.selected_program.function_count = 1u64;
+        bufs.selected_program.block_count = 1u64;
+        bufs.selected_program.vreg_count = 4u64;
+        bufs.si_functions[0u64] = single_block_function(1u64);
+        bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: 1u16,
+            immediate_value: value,
+            ..
+        };
+        bufs.si_instructions[1u64] = store_gpr64(0u16, 0u32, 1u16);
+        match {
+            insert_call_barrier -> {
+                bufs.selected_program.instruction_count = 5u64;
+                bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 5u64);
+                bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    destination_vreg: 3u16,
+                    call_target_id: 2u64,
+                    ..
+                };
+                bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    destination_vreg: 2u16,
+                    immediate_value: value,
+                    writes_flags: second_writes_flags,
+                    ..
+                };
+                bufs.si_instructions[4u64] = store_gpr64(0u16, 8u32, 2u16);
+            },
+            pass_second_as_arg -> {
+                bufs.selected_program.instruction_count = 5u64;
+                bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 5u64);
+                bufs.si_arg_vregs[0u64] = 2u64;
+                bufs.selected_program.arguments.count = 1u64;
+                bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    destination_vreg: 2u16,
+                    immediate_value: value,
+                    writes_flags: second_writes_flags,
+                    ..
+                };
+                bufs.si_instructions[3u64] = store_gpr64(0u16, 8u32, 2u16);
+                bufs.si_instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    destination_vreg: 3u16,
+                    call_target_id: 2u64,
+                    arguments: |selected_ir|::CallArgumentSpan { start: 0u16, count: 1u16 },
+                    ..
+                };
+            },
+            _ -> {
+                bufs.selected_program.instruction_count = 4u64;
+                bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 4u64);
+                bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    destination_vreg: 2u16,
+                    immediate_value: value,
+                    writes_flags: second_writes_flags,
+                    ..
+                };
+                bufs.si_instructions[3u64] = store_gpr64(0u16, 8u32, 2u16);
+            }
+        };
+        bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
     }
 }
