@@ -400,7 +400,7 @@ public machine test_boundary_signature_preserves_the_declared_alias_across_files
                 }
             };
 
-            let output: u32 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 0);
+            let output: u32 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[0].root_syms, 1);
             let write: u32 = |side|::first_child_symbol(@pair.symbols, output);
             let write_slot: u64 = (write as u64) -| 1;
             check(write > 0);
