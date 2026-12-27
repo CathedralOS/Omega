@@ -2428,29 +2428,25 @@ machine emit_updated_doc(
                     wrote_profiles,
                     wrote_history
                 );
-                transition next_pos <= obj_end {
-                    true ->
-                        blocks? walk_top(
-                            writer,
-                            cfg,
-                            cmp,
-                            rt,
-                            doc,
-                            next_pos,
-                            obj_end,
-                            apps_buf,
-                            apps,
-                            wst,
-                            first,
-                            wrote_rev,
-                            wrote_date,
-                            wrote_sha,
-                            wrote_rust_sha,
-                            wrote_profiles,
-                            wrote_history
-                        ),
-                    false -> {}
-                }
+                blocks? walk_top(
+                    writer,
+                    cfg,
+                    cmp,
+                    rt,
+                    doc,
+                    next_pos,
+                    obj_end,
+                    apps_buf,
+                    apps,
+                    wst,
+                    first,
+                    wrote_rev,
+                    wrote_date,
+                    wrote_sha,
+                    wrote_rust_sha,
+                    wrote_profiles,
+                    wrote_history
+                )
             },
             false -> {}
         }
