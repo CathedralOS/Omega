@@ -1303,20 +1303,8 @@ machine build_multi_block_dead_call_loan_program(
     |fixture_types|::seed(@mutable program.types);
     let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 85u32, 0u32, 0u32);
     let mut_box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
-    let shared_u64_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        |types|::TYPE_U64,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
-    let mut_u64_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        |types|::TYPE_U64,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let shared_u64_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |types|::TYPE_U64);
+    let mut_u64_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |types|::TYPE_U64);
     _ = |types|::set_sym_type_at(@mutable program.types, 85, test_type_u16(box_ty));
     |ir|::init_lowered_program(program);
     |ir|::set_record_at(program, 84u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
@@ -1505,20 +1493,8 @@ machine build_readonly_aggregate_temp_loan_program(
     |fixture_types|::seed(@mutable program.types);
     let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 85u32, 0u32, 0u32);
     let mut_box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
-    let shared_u64_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        |types|::TYPE_U64,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
-    let mut_u64_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        |types|::TYPE_U64,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let shared_u64_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |types|::TYPE_U64);
+    let mut_u64_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |types|::TYPE_U64);
     let wrap_field_ty: u32 = match mode == 1u8 {
         true -> mut_u64_ty,
         false -> shared_u64_ty
@@ -2986,13 +2962,7 @@ machine build_contains_args_field_diff_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u32_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U32, 0u32, 0u32);
-    let ref_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u32_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u32_ty);
     let table_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 130u32, 0u32, 0u32);
     let ref_table_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, table_ty, |types|::REF_ACCESS_SHARED, 0u32);
     let span_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 131u32, 0u32, 0u32);
@@ -3763,13 +3733,7 @@ machine build_temp_loan_plain_read_program(
     reaches |vm|::OsPageMemory {
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
-    let ref_u8_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        |types|::TYPE_U8,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_u8_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |types|::TYPE_U8);
     let elem_ty: u32 = match mode == 1u8 {
         true -> ref_u8_ty,
         false -> |types|::TYPE_U64

@@ -309,13 +309,7 @@ machine s06_wrap_40_run_find_case(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
-    let ref_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
     |lpir|::init_lowered_program(program);
     |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64,.. });
@@ -684,13 +678,7 @@ public machine test_bool_guard_call_forwarding_twins()
             |lowered_types|::FixedArrayLength::Literal { value: 8u64 }
         );
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
-        let ref_slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let ref_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
         |lpir|::init_lowered_program(program);
 
         let w_buf: u32 = |lpir|::append_local(program, 1u32, arr_ty, true, false);
@@ -915,13 +903,7 @@ machine s06_wrap_43_run_field_cast_case(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
-    let ref_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
     |lpir|::init_lowered_program(program);
     |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_I64,.. });
@@ -1085,21 +1067,9 @@ public machine test_entry_guard_ordered_field_sub_twins()
         reaches |vm|::OsPageMemory {
         |fixture_types|::seed(@mutable program.types);
         let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
-        let ref_rec_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            rec_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let ref_rec_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
         let raw_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            raw_slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, raw_slice_ty);
         |lpir|::init_lowered_program(program);
         |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
         _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64,.. });
@@ -1755,13 +1725,7 @@ public machine test_window_field_peer_sum_twins()
         |fixture_types|::seed(@mutable program.types);
         let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
         let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-        let ref_slice_ty: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |lowered_types|::TY_KIND_REFERENCE,
-            slice_ty,
-            |lowered_types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let ref_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
         |lpir|::init_lowered_program(program);
         |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
         _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64,.. });
@@ -1924,13 +1888,7 @@ machine s06_wrap_48_run_result_sub_bound_window_case(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let ref_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
     |lpir|::init_lowered_program(program);
     let bytes_loc: u32 = |lpir|::append_local(program, 1u32, ref_slice_ty, true, false);
     let idx_loc: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
@@ -2036,13 +1994,7 @@ machine s06_wrap_49_run_callee_sub_bound_add_case(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let ref_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
     |lpir|::init_lowered_program(program);
     let bytes_loc: u32 = |lpir|::append_local(program, 1u32, ref_slice_ty, true, false);
     let idx_loc: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
@@ -2330,21 +2282,9 @@ machine s06_wrap_51_run_bool_guard_field_slice_call_case(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U32, 0u32, 0u32);
-    let ref_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
-    let ref_rec_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_rec_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
     |lpir|::init_lowered_program(program);
     |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 11u32, type_id: slice_ty,.. });
@@ -2457,13 +2397,7 @@ machine s06_wrap_52_run_param_field_diff_sum_case(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
-    let ref_rec_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_rec_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
     |lpir|::init_lowered_program(program);
     |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 11u32, type_id: |lowered_types|::TYPE_U64,.. });
@@ -3324,13 +3258,7 @@ machine run_window_cast_u32_case(
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let ref_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
     let buf_loc: u32 = |lpir|::append_local(@mutable program, 1u32, ref_slice_ty, true, false);
     let pos_loc: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
     |lpir|::set_local_entry_range(@mutable program, (buf_loc -| 1u32) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: buf_max });
@@ -4137,13 +4065,7 @@ machine s06_wrap_63_run_entry_cond_order_mod_case(
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(program);
     let raw_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
-    let slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        raw_slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, raw_slice_ty);
     let idx_loc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
     let cnt_loc: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
     let flag_loc: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_BOOL, true, false);
@@ -5006,13 +4928,7 @@ machine s06_wrap_73_run_bool_guard_param_write_case(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 812u32, 0u32, 0u32);
-    let ref_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     |lpir|::init_lowered_program(program);
     |lpir|::set_record_at(program, 811u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. });
@@ -5067,13 +4983,7 @@ machine run_bool_guard_call_case(
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 813u32, 0u32, 0u32);
-    let ref_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     |lpir|::init_lowered_program(@mutable program);
     |lpir|::set_record_at(@mutable program, 812u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     _ = |lpir|::set_fields_at(@mutable program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. });
@@ -5154,13 +5064,7 @@ machine run_clear_param_field_const_case(
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 814u32, 0u32, 0u32);
-    let ref_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     |lpir|::init_lowered_program(@mutable program);
     |lpir|::set_record_at(@mutable program, 813u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     _ = |lpir|::set_fields_at(@mutable program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. });
@@ -5308,21 +5212,9 @@ machine s06_wrap_75_run_borrow_cast_loan_retire_case(
         |lowered_types|::TYPE_U8,
         |lowered_types|::FixedArrayLength::Literal { value: 4u64 }
     );
-    let sh_arr: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let sh_arr: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, arr_ty);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 815u32, 0u32, 0u32);
-    let mut_rec: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_rec: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     |lpir|::init_lowered_program(program);
     |lpir|::set_record_at(program, 814u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: arr_ty,.. });
@@ -5480,13 +5372,7 @@ machine s06_wrap_77_run_guard_ordered_pfb_cast_case(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 816u32, 0u32, 0u32);
-    let sh_rec: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let sh_rec: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
     |lpir|::init_lowered_program(program);
     |lpir|::set_record_at(program, 815u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. });
@@ -5625,28 +5511,10 @@ machine s06_wrap_78_run_disjoint_field_mut_borrow_case(
         |lowered_types|::TYPE_U8,
         |lowered_types|::FixedArrayLength::Literal { value: 8u64 }
     );
-    let mut_arr: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
-    let mut_u64: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        |lowered_types|::TYPE_U64,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_arr: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, arr_ty);
+    let mut_u64: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |lowered_types|::TYPE_U64);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 817u32, 0u32, 0u32);
-    let mut_rec: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_rec: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     |lpir|::init_lowered_program(program);
     |lpir|::set_record_at(program, 816u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: arr_ty,.. });
@@ -5723,13 +5591,7 @@ machine run_byval_mut_byte_field_domain_case(
         |lowered_types|::FixedArrayLength::Literal { value: 4u64 }
     );
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 818u32, 0u32, 0u32);
-    let mut_rec: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_rec: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     let field_sym: u32 = 1u32;
     let src_dom_sym: u32 = 2u32;
     let dst_dom_sym: u32 = 3u32;
@@ -5853,13 +5715,7 @@ machine s06_wrap_80_run_nested_disjoint_field_write_case(
     let item_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 819u32, 0u32, 0u32);
     let arr_ty: u32 = |fixture_types|::intern_array(@mutable program.types.pool, item_ty, |lowered_types|::FixedArrayLength::Literal { value: 4u64 });
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 820u32, 0u32, 0u32);
-    let mut_rec: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_rec: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 0, |lowered_types|::TYPE_U64);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 1, arr_ty);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 2, |lowered_types|::TYPE_U64);
@@ -5952,20 +5808,8 @@ machine s06_wrap_81_run_result_lifetime_index_read_case(
         |lowered_types|::TYPE_U64,
         |lowered_types|::FixedArrayLength::Literal { value: 4u64 }
     );
-    let shared_arr: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
-    let shared_u64: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        |lowered_types|::TYPE_U64,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_arr: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, arr_ty);
+    let shared_u64: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |lowered_types|::TYPE_U64);
     |lpir|::init_lowered_program(program);
     let p_slots: u32 = |lpir|::append_local(program, 1u32, shared_arr, true, false);
     let l_local: u32 = |lpir|::append_local(program, 2u32, arr_ty, false, false);
@@ -6022,13 +5866,7 @@ machine s06_wrap_82_run_field_nonzero_guard_div_case(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 821u32, 0u32, 0u32);
-    let mut_rec: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_rec: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 0, |lowered_types|::TYPE_U32);
     |lpir|::init_lowered_program(program);
     |lpir|::set_record_at(program, 820u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
@@ -6105,21 +5943,9 @@ machine s06_wrap_83_run_window_sum_sub_cancel_case(
         |lowered_types|::TYPE_U8,
         |lowered_types|::FixedArrayLength::Literal { value: 4096u64 }
     );
-    let mut_arr: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_arr: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, arr_ty);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let mut_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_ty);
     |lpir|::init_lowered_program(program);
     let p_buf: u32 = |lpir|::append_local(program, 1u32, mut_arr, true, true);
     let p_got: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
@@ -6181,13 +6007,7 @@ machine run_param_field_col_len_guard_case(
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_F64, 0u32, 0u32);
-    let shared_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 822u32, 0u32, 0u32);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 0, shared_slice);
     |lpir|::init_lowered_program(@mutable program);
@@ -6261,13 +6081,7 @@ machine s06_wrap_84_run_param_ordered_record_field_bound_case(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 823u32, 0u32, 0u32);
-    let mut_rec: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_rec: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 0, |lowered_types|::TYPE_U32);
     |lpir|::init_lowered_program(program);
     |lpir|::set_record_at(program, 822u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
@@ -6514,13 +6328,7 @@ machine s06_re_s3_run_cast_preserves_exact_range_case(
         |lowered_types|::TYPE_U8,
         |lowered_types|::FixedArrayLength::Literal { value: 53u64 }
     );
-    let arr53_ref: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr53_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let arr53_ref: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, arr53_ty);
     |lpir|::init_lowered_program(program);
     let arr_loc: u32 = |lpir|::append_local(program, 1u32, arr53_ref, true, false);
     let cur_loc: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_I32, true, false);
@@ -6969,13 +6777,7 @@ machine s06_re_s3_run_field_strict_upper_successor_case(
     |fixture_types|::seed(@mutable program.types);
     let rec_sym: u32 = 22u32;
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, rec_sym, 0u32, 0u32);
-    let rec_ref: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let rec_ref: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, |lowered_types|::TYPE_U64);
     |lpir|::init_lowered_program(program);
@@ -7284,13 +7086,7 @@ machine s06_re_s3_run_param_field_diff_guard_tighten_case(
     |fixture_types|::seed(@mutable program.types);
     let rec_sym: u32 = 23u32;
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, rec_sym, 0u32, 0u32);
-    let rec_ref: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let rec_ref: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, rec_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_I64);
     |lpir|::init_lowered_program(program);
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_I64,.. });
@@ -7412,13 +7208,7 @@ machine s06_re_s3_run_interproc_field_preserving_sub_case(
     |fixture_types|::seed(@mutable program.types);
     let rec_sym: u32 = 24u32;
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, rec_sym, 0u32, 0u32);
-    let rec_ref: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let rec_ref: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, |lowered_types|::TYPE_U64);
     |lpir|::init_lowered_program(program);
@@ -7520,13 +7310,7 @@ machine s06_re_s3_run_restored_mut_ref_affine_field_case(
     let ctrl_sym: u32 = 27u32;
     let mode_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, mode_sym, 0u32, 0u32);
     let ctrl_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, ctrl_sym, 0u32, 0u32);
-    let ctrl_ref: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        ctrl_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let ctrl_ref: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, ctrl_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, mode_ty);
     |lpir|::init_lowered_program(program);
     |lpir|::set_affine_record(program, (mode_sym -| 1u32) as u64, true);
@@ -7608,13 +7392,7 @@ machine s06_re_s3_run_two_phase_call_borrow_case(
         |lowered_types|::TYPE_U8,
         |lowered_types|::FixedArrayLength::Literal { value: 16u64 }
     );
-    let mut_arr: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_arr: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, arr_ty);
     |lpir|::init_lowered_program(program);
     let p_buf: u32 = |lpir|::append_local(program, 1u32, arr_ty, true, true);
     let b0: u32 = |lpir|::append_block(program);
@@ -8029,13 +7807,7 @@ machine run_policy_cast_index_bounds_case(
     };
     |fixture_types|::seed(@mutable program.types);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let ref_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_u8,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8);
     let u64_wrap: u32 = |fixture_types|::intern_type(
         @mutable program.types.pool,
         |lowered_types|::TY_KIND_POLICY_INTEGER,
@@ -8194,13 +7966,7 @@ machine run_mutual_rec_field_preserve_case(
     |fixture_types|::seed(@mutable program.types);
     let rec_sym: u32 = 91u32;
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, rec_sym, 0u32, 0u32);
-    let mut_rec_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        rec_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_rec_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, rec_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, |lowered_types|::TYPE_U64);
     |lpir|::init_lowered_program(@mutable program);
@@ -8418,13 +8184,7 @@ machine run_transitive_field_guard_window_case(
     };
     |fixture_types|::seed(@mutable program.types);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let ref_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_u8,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8);
 
     let range_sym: u32 = 94u32;
     let range_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, range_sym, 0u32, 0u32);
@@ -8432,13 +8192,7 @@ machine run_transitive_field_guard_window_case(
     let subj_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, subj_sym, 0u32, 0u32);
     let srcs_sym: u32 = 96u32;
     let srcs_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, srcs_sym, 0u32, 0u32);
-    let ref_srcs_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        srcs_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_srcs_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, srcs_ty);
 
     _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, |lowered_types|::TYPE_U64);
@@ -8553,20 +8307,8 @@ machine run_opaque_borrow_preserve_case_build(
     let outer_sym: u32 = 12u32;
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
     let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, outer_sym, 0u32, 0u32);
-    let ref_mut_inner: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        inner_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
-    let ref_mut_outer: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        outer_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let ref_mut_inner: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, inner_ty);
+    let ref_mut_outer: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, outer_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, (inner_sym -| 1u32) as u64, inner_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, (outer_sym -| 1u32) as u64, outer_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
@@ -8661,13 +8403,7 @@ machine run_field_write_ordered_branch_case_build(
     let buf_sym: u32 = 16u32;
     let run_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, run_sym, 0u32, 0u32);
     let buf_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, buf_sym, 0u32, 0u32);
-    let ref_mut_buf: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        buf_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let ref_mut_buf: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, buf_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, (run_sym -| 1u32) as u64, run_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, (buf_sym -| 1u32) as u64, buf_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
@@ -8897,26 +8633,14 @@ machine run_fixed_array_pfb_window_case_build(
     program.types.pool.length_count = 1u32;
     let arr16_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_ARRAY, |lowered_types|::TYPE_U64, 1u32, 0u32);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
-    let ref_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
     let range_sym: u32 = 19u32;
     let subj_sym: u32 = 20u32;
     let srcs_sym: u32 = 21u32;
     let range_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, range_sym, 0u32, 0u32);
     let subj_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, subj_sym, 0u32, 0u32);
     let srcs_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, srcs_sym, 0u32, 0u32);
-    let ref_srcs: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        srcs_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_srcs: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, srcs_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, (range_sym -| 1u32) as u64, range_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, (subj_sym -| 1u32) as u64, subj_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, (srcs_sym -| 1u32) as u64, srcs_ty);
@@ -8941,13 +8665,7 @@ machine run_fixed_array_pfb_window_case_build(
     let sv: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, ref_srcs, p_srcs, 0u32, 0u64);
     let first_v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, rv, 0u32, 0u64);
     let end_v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, rv, 1u32, 0u64);
-    let ref_arr16: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr16_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_arr16: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, arr16_ty);
     let arr_v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, arr16_ty, sv, 0u32, 0u64);
     let bor_arr: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_BORROW, ref_arr16, arr_v, |lowered_types|::REF_ACCESS_SHARED, 0u64);
     let win_v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_COLLECTION_WINDOW, ref_slice, bor_arr, first_v, end_v as u64);
@@ -9048,28 +8766,10 @@ machine run_mut_slice_ordered_window_case_build(
     let buf_sym: u32 = 25u32;
     let run_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, run_sym, 0u32, 0u32);
     let buf_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, buf_sym, 0u32, 0u32);
-    let ref_mut_run: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        run_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
-    let ref_mut_buf: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        buf_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let ref_mut_run: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, run_ty);
+    let ref_mut_buf: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, buf_ty);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
-    let ref_mut_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let ref_mut_slice: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, (run_sym -| 1u32) as u64, run_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, (buf_sym -| 1u32) as u64, buf_ty);
     _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. }); // run.count (0)
@@ -9720,13 +9420,7 @@ machine run_guard_field_bound_index_case_build(
         |lowered_types|::DataParameters { lifetimes: 1u32, arguments: 0u32 }
     );
     let ring_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, ring_sym, 0u32, 0u32);
-    let ref_ring: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        ring_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_ring: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, ring_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, (ring_sym -| 1u32) as u64, ring_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, arr8_ty);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, |lowered_types|::TYPE_U64);
@@ -9814,13 +9508,7 @@ machine run_branch_peer_result_index_case_build(
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let ref_slice: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_ty,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_ty);
     let p_src: u32 = |lpir|::append_local(program, 1u32, ref_slice, true, false);
     let p_sl: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
     let p_en: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_U64, true, false);
@@ -9914,20 +9602,8 @@ machine run_pass7b_byte_word_write_case_build(
     |fixture_types|::seed(@mutable program.types);
     _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
-    let mut_slice_u8: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_u8,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
-    let shared_slice_u8: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_u8,
-        |lowered_types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let mut_slice_u8: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u8);
+    let shared_slice_u8: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8);
     match mode < 2u32 {
         true -> {
             // (a) fn(dst: @mutable [u8], limit: u64, idx: u64, word: u64) requires limit <= dst.length
@@ -10206,13 +9882,7 @@ machine run_pass7b_div_nonzero_case_build(
         mode < 4u32 -> {
             let hdr_sym: u32 = 81u32;
             let hdr_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, hdr_sym, 0u32, 0u32);
-            let ref_hdr: u32 = |fixture_types|::intern_type(
-                @mutable program.types.pool,
-                |lowered_types|::TY_KIND_REFERENCE,
-                hdr_ty,
-                |lowered_types|::REF_ACCESS_SHARED,
-                0u32
-            );
+            let ref_hdr: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, hdr_ty);
             _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
             _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. });
             program.field_count = 1u64;
@@ -10312,21 +9982,9 @@ machine run_pass7b_disjoint_window_write_case_build(
         |lowered_types|::TYPE_U64,
         |lowered_types|::FixedArrayLength::Literal { value: 8u64 }
     );
-    let mut_arr8: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        arr8,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_arr8: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, arr8);
     let slice_u64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
-    let mut_slice_u64: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        slice_u64,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_u64: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u64);
     let p_buf: u32 = |lpir|::append_local(program, 1u32, mut_arr8, true, true);
     let b0: u32 = |lpir|::append_block(program);
     let vbuf1: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, mut_arr8, p_buf, 0u32, 0u64);
@@ -10391,13 +10049,7 @@ machine run_pass7b_mut_field_restore_case_build(
     let wrap_sym: u32 = 86u32;
     let buf_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, buf_sym, 0u32, 0u32);
     let wrap_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, wrap_sym, 0u32, 0u32);
-    let mut_wrap_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |lowered_types|::TY_KIND_REFERENCE,
-        wrap_ty,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_wrap_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, wrap_ty);
     |lpir|::set_affine_record(program, (buf_sym -| 1u32) as u64, true);
     |lpir|::set_affine_record(program, (wrap_sym -| 1u32) as u64, true);
     _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);

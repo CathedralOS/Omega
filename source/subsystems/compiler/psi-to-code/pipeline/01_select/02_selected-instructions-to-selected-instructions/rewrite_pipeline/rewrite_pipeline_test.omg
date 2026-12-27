@@ -192,6 +192,216 @@ machine shift_gpr64(
     }
 }
 
+machine single_block_function(
+    parameters: u64
+) -> |selected_ir|::SelectedFunctionEntry {
+    |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: parameters,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    }
+}
+
+machine wrapping_binary(
+    operation: u8,
+    destination: u16,
+    left: u16,
+    right: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination,
+        source_left_vreg: left,
+        source_right_vreg: right,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        ..
+    }
+}
+
+machine wrapping_immediate(
+    operation: u8,
+    destination: u16,
+    source: u16,
+    immediate: u64
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation,
+        destination_vreg: destination,
+        source_left_vreg: source,
+        immediate_value: immediate,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    }
+}
+
+machine binary_writing_flags(
+    operation: u8,
+    destination: u16,
+    left: u16,
+    right: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination,
+        source_left_vreg: left,
+        source_right_vreg: right,
+        writes_flags: true,
+        ..
+    }
+}
+
+machine compare_zero(
+    source: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: source,
+        writes_flags: true,
+        ..
+    }
+}
+
+machine compare_registers(
+    result_class: u8,
+    left: u16,
+    right: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        register_class: result_class,
+        source_left_vreg: left,
+        source_right_vreg: right,
+        writes_flags: true,
+        ..
+    }
+}
+
+machine materialize_boolean(
+    destination: u16,
+    condition: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination,
+        auxiliary_kind: condition,
+        reads_flags: true,
+        ..
+    }
+}
+
+machine conditional_select(
+    destination: u16,
+    left: u16,
+    right: u16,
+    condition: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CSEL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination,
+        source_left_vreg: left,
+        source_right_vreg: right,
+        auxiliary_kind: condition,
+        reads_flags: true,
+        ..
+    }
+}
+
+machine conditional_branch(
+    source: u64,
+    condition: u64,
+    taken: u64,
+    fallthrough: u64
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: source,
+        branch_condition_kind: condition,
+        taken_target_block: taken,
+        fallthrough_target_block: fallthrough,
+        ..
+    }
+}
+
+machine fused_compare_branch(
+    condition: u64,
+    taken: u64,
+    fallthrough: u64
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: condition,
+        taken_target_block: taken,
+        fallthrough_target_block: fallthrough,
+        ..
+    }
+}
+
+machine zero_extend_u32(
+    destination: u16,
+    source: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
+        destination_vreg: destination,
+        source_left_vreg: source,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    }
+}
+
+machine bit_instruction(
+    destination: u16,
+    source: u16,
+    width: u8,
+    operation: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination,
+        source_left_vreg: source,
+        shift_amount: width,
+        auxiliary_kind: operation,
+        ..
+    }
+}
+
+machine seed_empty_branch_arms(
+    buffers: @mutable RewriteTestBufs,
+    entry_length: u64
+) {
+    buffers.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 0u64,
+        instructions_start: 0u64,
+        instructions_len: entry_length,
+        branch_clone_plan: 0u8,
+        conditional_bool_source: 0u8
+    };
+    buffers.si_blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: entry_length,
+        instructions_len: 0u64,
+        branch_clone_plan: 0u8,
+        conditional_bool_source: 0u8
+    };
+    buffers.si_blocks[2u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 2u64,
+        instructions_start: entry_length,
+        instructions_len: 0u64,
+        branch_clone_plan: 0u8,
+        conditional_bool_source: 0u8
+    };
+}
+
 machine seed_selected_for_rewrite(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
@@ -400,14 +610,7 @@ public machine test_csel_preserves_right_operand_under_dce_and_skips_flag_depend
     bufs.selected_program.instruction_count = 3u64;
     bufs.si_blocks[0u64].instructions_len = 3u64;
     bufs.si_instructions[0u64] = move_immediate(1u16, 255u64);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[1u64] = compare_registers(|selected_ir|::SEL_REG_CLASS_FLAGS, 0u16, 1u16);
     bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CSEL,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -438,16 +641,7 @@ public machine test_csel_preserves_right_operand_under_dce_and_skips_flag_depend
         writes_flags: true,
         ..
     };
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        auxiliary_kind: 4u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[1u64] = conditional_select(2u16, 0u16, 1u16, 4u8);
     bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CMP_RI,
         register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
@@ -456,16 +650,7 @@ public machine test_csel_preserves_right_operand_under_dce_and_skips_flag_depend
         writes_flags: true,
         ..
     };
-    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        auxiliary_kind: 4u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[3u64] = conditional_select(3u16, 0u16, 1u16, 4u8);
     bufs.si_instructions[4u64] = binary_gpr64(|selected_ir|::SEL_OP_ADD_RR, 4u16, 2u16, 3u16);
     bufs.si_terminators[0u64].condition_vreg = 4u64;
     let status_cse: u32 = rewrite_program(bufs, all_opt_selections());
@@ -767,15 +952,7 @@ public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
     bufs.si_instructions[2u64] = move_immediate(3u16, 0u64);
     bufs.si_instructions[3u64] = move_immediate(4u16, 1u64);
     // inst[4]: v5 = v0 +% v4 (1) -> ADD_RI(v0, 1)
-    bufs.si_instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 5u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 4u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[4u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 5u16, 0u16, 4u16);
     // inst[5]: v6 = v5 & v2 (255) -> ZEXT_U8(v5)
     bufs.si_instructions[5u64] = binary_gpr64(|selected_ir|::SEL_OP_AND_RR, 6u16, 5u16, 2u16);
     // inst[6]: v7 = v6 +| v1 (10, SATURATING) -> must NOT fold to ADD_RI (keeps v1 live!)
@@ -793,33 +970,11 @@ public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
         ..
     };
     // inst[7]: CMP_RR(v7, v1 (10)) -> CMP_RI(v7, 10)
-    bufs.si_instructions[7u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
-        source_left_vreg: 7u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[7u64] = compare_registers(|selected_ir|::SEL_REG_CLASS_FLAGS, 7u16, 1u16);
     // inst[8]: CMP_RR(v7, v3 (0)) -> CMP_ZERO(v7)
-    bufs.si_instructions[8u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
-        source_left_vreg: 7u16,
-        source_right_vreg: 3u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[8u64] = compare_registers(|selected_ir|::SEL_REG_CLASS_FLAGS, 7u16, 3u16);
     // inst[9]: v8 = v7 -% v4 (1) -> SUB_RI(v7, 1)
-    bufs.si_instructions[9u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 8u16,
-        source_left_vreg: 7u16,
-        source_right_vreg: 4u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[9u64] = wrapping_binary(|selected_ir|::SEL_OP_SUB_RR, 8u16, 7u16, 4u16);
     bufs.si_terminators[0u64] = return_register(8u64);
 
     let status: u32 = rewrite_program(bufs, scalar_cleanup());
@@ -1052,14 +1207,7 @@ public machine test_jump_threading_signed_shr_fold_and_absorbing_identities(
         conditional_bool_source: 0u8
     };
     bufs.si_instructions[0u64] = move_immediate(9u16, 123u64);
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 0u64,
-        branch_condition_kind: 2u64,
-        taken_target_block: 1u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = conditional_branch(0u64, 2u64, 1u64, 2u64);
     bufs.si_terminators[1u64] = jump_to_block(3u64);
     bufs.si_terminators[2u64] = jump_to_block(3u64);
     bufs.si_terminators[3u64] = return_register(0u64);
@@ -1111,22 +1259,9 @@ public machine test_reaching_compares_require_agreement_on_every_path(
     };
     bufs.si_instructions[2] = cmp;
     bufs.si_instructions[3] = read;
-    bufs.si_terminators[0] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-        branch_condition_kind: 2,
-        taken_target_block: 40,
-        fallthrough_target_block: 20,
-        ..
-    };
+    bufs.si_terminators[0] = fused_compare_branch(2, 40, 20);
     bufs.si_terminators[1] = jump_to_block(30);
-    bufs.si_terminators[2] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 3,
-        branch_condition_kind: 2,
-        taken_target_block: 20,
-        fallthrough_target_block: 40,
-        ..
-    };
+    bufs.si_terminators[2] = conditional_branch(3, 2, 20, 40);
     bufs.si_terminators[3] = return_register(2);
     require_ok(rewrite_program(bufs, exact) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.instruction_count == 4 && bufs.selected_program.published_flag_units == 2);
@@ -1322,15 +1457,7 @@ public machine test_compare_liveness_across_long_diamond(
                     ..
                 };
                 si_terminators[local] = match local {
-                    76 ->
-                        |selected_ir|::SelectedTerminatorEntry {
-                            terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-                            condition_vreg: 3,
-                            branch_condition_kind: 2,
-                            taken_target_block: 87,
-                            fallthrough_target_block: 88,
-                            ..
-                        },
+                    76 -> conditional_branch(3, 2, 87, 88),
                     77 -> jump_to_block(89),
                     79 -> jump_to_block(86),
                     _ -> |selected_ir|::SelectedTerminatorEntry {
@@ -1385,21 +1512,8 @@ public machine test_compare_liveness_after_branch_folding(
         reads_flags: true,
         ..
     };
-    bufs.si_terminators[0] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-        branch_condition_kind: 3,
-        taken_target_block: 20,
-        fallthrough_target_block: 10,
-        ..
-    };
-    bufs.si_terminators[1] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 2,
-        branch_condition_kind: 2,
-        taken_target_block: 20,
-        fallthrough_target_block: 30,
-        ..
-    };
+    bufs.si_terminators[0] = fused_compare_branch(3, 20, 10);
+    bufs.si_terminators[1] = conditional_branch(2, 2, 20, 30);
     bufs.si_terminators[2] = return_register(3);
 
     let branch: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
@@ -1488,13 +1602,7 @@ machine seed_comparison_diamond(
         destination_vreg: 3u16,
         ..
     };
-    si_terminators[0] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-        branch_condition_kind: 3,
-        taken_target_block: 2,
-        fallthrough_target_block: 3,
-        ..
-    };
+    si_terminators[0] = fused_compare_branch(3, 2, 3);
     si_terminators[1] = jump_to_block(4);
     si_terminators[2] = si_terminators[1];
     si_terminators[3] = return_register(3);
@@ -1761,27 +1869,7 @@ public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     set_single_function(bufs, 0, 3u64);
     bufs.selected_program.instruction_count = 2u64;
-    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 0u64,
-        instructions_start: 0u64,
-        instructions_len: 2u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[1u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 1u64,
-        instructions_start: 2u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[2u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 2u64,
-        instructions_start: 2u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
+    seed_empty_branch_arms(bufs, 2u64);
     bufs.si_instructions[0u64] = move_immediate(1u16, 42u64);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CMP_RI,
@@ -1887,14 +1975,7 @@ public machine test_prunes_unreachable_blocks_and_threads_multifunc_block_ids(
     bufs.si_instructions[0u64] = immediate_gpr64(|selected_ir|::SEL_OP_ADD_RI, 1u16, 0u16, 99u64);
     bufs.si_instructions[1u64] = move_immediate(2u16, 0u64);
     bufs.si_instructions[2u64] = immediate_gpr64(|selected_ir|::SEL_OP_ADD_RI, 3u16, 1u16, 7u64);
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 2u64,
-        branch_condition_kind: 2u64,
-        taken_target_block: 1u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = conditional_branch(2u64, 2u64, 1u64, 2u64);
     bufs.si_terminators[1u64] = return_register(3u64);
     bufs.si_terminators[2u64] = return_register(0u64);
     let prune_status: u32 = rewrite_program(bufs, all_opt_selections());
@@ -2054,35 +2135,8 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     set_single_function(bufs, 0, 3u64);
     bufs.selected_program.instruction_count = 2u64;
-    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 0u64,
-        instructions_start: 0u64,
-        instructions_len: 2u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[1u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 1u64,
-        instructions_start: 2u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[2u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 2u64,
-        instructions_start: 2u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    seed_empty_branch_arms(bufs, 2u64);
+    bufs.si_instructions[0u64] = compare_registers(|selected_ir|::SEL_REG_CLASS_GPR64, 0u16, 1u16);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MAT_BOOL,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -2112,27 +2166,7 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_X86_64);
     set_single_function(bufs, 0, 3u64);
     bufs.selected_program.instruction_count = 2u64;
-    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 0u64,
-        instructions_start: 0u64,
-        instructions_len: 2u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[1u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 1u64,
-        instructions_start: 2u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[2u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 2u64,
-        instructions_start: 2u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
+    seed_empty_branch_arms(bufs, 2u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CMP_RI,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -2170,27 +2204,7 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     set_single_function(bufs, 0, 3u64);
     bufs.selected_program.instruction_count = 2u64;
-    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 0u64,
-        instructions_start: 0u64,
-        instructions_len: 2u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[1u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 1u64,
-        instructions_start: 2u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[2u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 2u64,
-        instructions_start: 2u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
+    seed_empty_branch_arms(bufs, 2u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CMP_RI,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -2347,14 +2361,7 @@ public machine test_store_to_load_forward_load_cse_call_invalidation_and_self_cm
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_len = 2u64;
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        source_right_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[0u64] = compare_registers(|selected_ir|::SEL_REG_CLASS_GPR64, 0u16, 0u16);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MAT_BOOL,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -2676,27 +2683,7 @@ public machine test_fuses_single_bit_and_branch_to_test_bit_branch(
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     set_single_function(bufs, 0, 3u64);
     bufs.selected_program.instruction_count = 1u64;
-    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 0u64,
-        instructions_start: 0u64,
-        instructions_len: 1u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[1u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 1u64,
-        instructions_start: 1u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[2u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 2u64,
-        instructions_start: 1u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
+    seed_empty_branch_arms(bufs, 1u64);
     bufs.si_instructions[0u64] = immediate_gpr64(|selected_ir|::SEL_OP_AND_RI, 2u16, 0u16, 8u64);
     bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
         terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
@@ -2726,27 +2713,7 @@ public machine test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri(
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     set_single_function(bufs, 0, 3u64);
     bufs.selected_program.instruction_count = 1u64;
-    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 0u64,
-        instructions_start: 0u64,
-        instructions_len: 1u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[1u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 1u64,
-        instructions_start: 1u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[2u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 2u64,
-        instructions_start: 1u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
+    seed_empty_branch_arms(bufs, 1u64);
     bufs.si_instructions[0u64] = immediate_gpr64(|selected_ir|::SEL_OP_AND_RI, 2u16, 0u16, 7u64);
     bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
         terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
@@ -2770,27 +2737,7 @@ public machine test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri(
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_X86_64);
     set_single_function(bufs, 0, 3u64);
     bufs.selected_program.instruction_count = 1u64;
-    bufs.si_blocks[0u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 0u64,
-        instructions_start: 0u64,
-        instructions_len: 1u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[1u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 1u64,
-        instructions_start: 1u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
-    bufs.si_blocks[2u64] = |selected_ir|::SelectedBlockEntry {
-        block_id: 2u64,
-        instructions_start: 1u64,
-        instructions_len: 0u64,
-        branch_clone_plan: 0u8,
-        conditional_bool_source: 0u8
-    };
+    seed_empty_branch_arms(bufs, 1u64);
     bufs.si_instructions[0u64] = binary_gpr64(|selected_ir|::SEL_OP_AND_RR, 2u16, 0u16, 1u16);
     bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
         terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
@@ -3055,15 +3002,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 1u64);
     bufs.si_blocks[1u64] = selected_block(2u64, 1u64, 0u64);
     bufs.si_blocks[2u64] = selected_block(3u64, 1u64, 0u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 0u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[0u64] = binary_writing_flags(|selected_ir|::SEL_OP_CMP_RR, 0u16, 0u16, 1u16);
     bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
         terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
         branch_condition_kind: 5u64, // I64_LT
@@ -3142,15 +3081,7 @@ public machine test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_no
         immediate_value: 18446744073709551600u64, // -16
         ..
     };
-    bufs.si_instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 0u16,
-        source_left_vreg: 4u16,
-        source_right_vreg: 5u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[5u64] = binary_writing_flags(|selected_ir|::SEL_OP_CMP_RR, 0u16, 4u16, 5u16);
     bufs.si_terminators[0u64] = return_register(4u64);
     let status_arm: u32 = rewrite_program(bufs, scalar_cleanup());
     require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -3171,15 +3102,7 @@ public machine test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_no
         ..
     };
     bufs.si_instructions[1u64] = binary_gpr64(|selected_ir|::SEL_OP_XOR_RR, 2u16, 0u16, 1u16);
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 0u16,
-        source_left_vreg: 2u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[2u64] = binary_writing_flags(|selected_ir|::SEL_OP_CMP_RR, 0u16, 2u16, 1u16);
     bufs.si_terminators[0u64] = return_register(2u64);
     let status_x64: u32 = rewrite_program(bufs, scalar_cleanup());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -3416,15 +3339,7 @@ public machine test_if_converts_constant_arm_return_diamonds_with_flag_safe_hois
     bufs.si_blocks[0u64] = selected_block(0u64, 0u64, 1u64);
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 1u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 2u64, 1u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 0u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[0u64] = binary_writing_flags(|selected_ir|::SEL_OP_CMP_RR, 0u16, 0u16, 1u16);
     bufs.si_instructions[1u64] = move_immediate(2u16, 100u64);
     bufs.si_instructions[2u64] = move_immediate(2u16, 0u64);
     bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
@@ -3453,15 +3368,7 @@ public machine test_if_converts_constant_arm_return_diamonds_with_flag_safe_hois
     bufs.si_blocks[0u64] = selected_block(0u64, 0u64, 1u64);
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 1u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 2u64, 1u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 0u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[0u64] = binary_writing_flags(|selected_ir|::SEL_OP_CMP_RR, 0u16, 0u16, 1u16);
     bufs.si_instructions[1u64] = move_immediate(2u16, 42u64);
     bufs.si_instructions[2u64] = move_immediate(2u16, 42u64);
     bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
@@ -3493,15 +3400,7 @@ public machine test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool(
     bufs.si_blocks[0u64].instructions_len = 4u64;
     bufs.si_instructions[0u64] = move_immediate(2u16, 0u64);
     bufs.si_instructions[1u64] = move_immediate(3u16, 1u64);
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 0u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[2u64] = binary_writing_flags(|selected_ir|::SEL_OP_CMP_RR, 0u16, 0u16, 1u16);
     bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CSEL,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -3526,15 +3425,7 @@ public machine test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool(
     bufs.si_blocks[0u64] = selected_block(0u64, 0u64, 1u64);
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 1u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 2u64, 1u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 0u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[0u64] = binary_writing_flags(|selected_ir|::SEL_OP_CMP_RR, 0u16, 0u16, 1u16);
     bufs.si_instructions[1u64] = move_immediate(2u16, 1u64);
     bufs.si_instructions[2u64] = move_immediate(2u16, 0u64);
     bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
@@ -3564,15 +3455,7 @@ public machine test_folds_mat_bool_boolean_not_and_fuses_inverted_branch(
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.instruction_count = 3u64;
     bufs.si_blocks[0u64].instructions_len = 3u64;
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 0u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[0u64] = binary_writing_flags(|selected_ir|::SEL_OP_CMP_RR, 0u16, 0u16, 1u16);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MAT_BOOL,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -3594,15 +3477,7 @@ public machine test_folds_mat_bool_boolean_not_and_fuses_inverted_branch(
     bufs.selected_program.instruction_count = 4u64;
     bufs.si_blocks[0u64].instructions_len = 4u64;
     bufs.si_instructions[0u64] = move_immediate(4u16, 1u64);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 0u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[1u64] = binary_writing_flags(|selected_ir|::SEL_OP_CMP_RR, 0u16, 0u16, 1u16);
     bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MAT_BOOL,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -3752,14 +3627,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 0u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 1u64, 0u64);
     bufs.si_instructions[0u64] = binary_gpr64(|selected_ir|::SEL_OP_SUB_RR, 2u16, 0u16, 1u16);
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 2u64,
-        branch_condition_kind: 3u64,
-        taken_target_block: 1u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = conditional_branch(2u64, 3u64, 1u64, 2u64);
     bufs.si_terminators[1u64] = return_register(0u64);
     bufs.si_terminators[2u64] = return_register(1u64);
     let status_sub: u32 = rewrite_program(bufs, all_opt_selections());
@@ -3777,14 +3645,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 0u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 1u64, 0u64);
     bufs.si_instructions[0u64] = immediate_gpr64(|selected_ir|::SEL_OP_ADD_RI, 2u16, 0u16, 5u64);
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 2u64,
-        branch_condition_kind: 3u64,
-        taken_target_block: 1u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = conditional_branch(2u64, 3u64, 1u64, 2u64);
     bufs.si_terminators[1u64] = return_register(0u64);
     bufs.si_terminators[2u64] = return_register(1u64);
     let status_add: u32 = rewrite_program(bufs, all_opt_selections());
@@ -3802,14 +3663,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 0u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 1u64, 0u64);
     bufs.si_instructions[0u64] = unary_gpr64(|selected_ir|::SEL_OP_NEG, 2u16, 0u16);
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 2u64,
-        branch_condition_kind: 2u64,
-        taken_target_block: 1u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = conditional_branch(2u64, 2u64, 1u64, 2u64);
     bufs.si_terminators[1u64] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
     bufs.si_terminators[2u64] = return_register(1u64);
     let status_neg: u32 = rewrite_program(bufs, all_opt_selections());
@@ -3825,14 +3679,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 0u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 1u64, 0u64);
     bufs.si_instructions[0u64] = binary_gpr64(|selected_ir|::SEL_OP_XOR_RR, 2u16, 0u16, 1u16);
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 2u64,
-        branch_condition_kind: 2u64,
-        taken_target_block: 1u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = conditional_branch(2u64, 2u64, 1u64, 2u64);
     bufs.si_terminators[1u64] = return_register(2u64);
     bufs.si_terminators[2u64] = return_register(1u64);
     let status_live: u32 = rewrite_program(bufs, all_opt_selections());
@@ -3982,34 +3829,10 @@ public machine test_fuses_aarch64_csneg_csinv_csinc_and_keeps_x64_plain(
     bufs.selected_program.instruction_count = 7u64;
     bufs.si_blocks[0u64].instructions_len = 7u64;
     bufs.si_instructions[0u64] = unary_gpr64(|selected_ir|::SEL_OP_NEG, 1u16, 0u16);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        auxiliary_kind: 7u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[1u64] = compare_zero(0u16);
+    bufs.si_instructions[2u64] = conditional_select(2u16, 0u16, 1u16, 7u8);
     bufs.si_instructions[3u64] = immediate_gpr64(|selected_ir|::SEL_OP_XOR_RI, 3u16, 0u16, 18446744073709551615u64);
-    bufs.si_instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u16,
-        source_left_vreg: 3u16,
-        source_right_vreg: 2u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[4u64] = conditional_select(4u16, 3u16, 2u16, 2u8);
     bufs.si_instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RI,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -4019,16 +3842,7 @@ public machine test_fuses_aarch64_csneg_csinv_csinc_and_keeps_x64_plain(
         auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
         ..
     };
-    bufs.si_instructions[6u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 6u16,
-        source_left_vreg: 2u16,
-        source_right_vreg: 5u16,
-        auxiliary_kind: 3u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[6u64] = conditional_select(6u16, 2u16, 5u16, 3u8);
     bufs.si_terminators[0u64] = return_register(6u64);
     let status_arm: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4049,23 +3863,8 @@ public machine test_fuses_aarch64_csneg_csinv_csinc_and_keeps_x64_plain(
     bufs.selected_program.instruction_count = 3u64;
     bufs.si_blocks[0u64].instructions_len = 3u64;
     bufs.si_instructions[0u64] = unary_gpr64(|selected_ir|::SEL_OP_NEG, 1u16, 0u16);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[1u64] = compare_zero(0u16);
+    bufs.si_instructions[2u64] = conditional_select(2u16, 0u16, 1u16, 2u8);
     bufs.si_terminators[0u64] = return_register(2u64);
     let status_x64: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4099,13 +3898,7 @@ machine seed_add_cmp_branch_case(
         writes_flags: true,
         ..
     };
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-        branch_condition_kind: branch_cond,
-        taken_target_block: 1u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = fused_compare_branch(branch_cond, 1u64, 2u64);
     bufs.si_blocks[1u64] = selected_block(1u64, 2u64, 0u64);
     bufs.si_terminators[1u64] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
     bufs.si_blocks[2u64] = selected_block(2u64, 2u64, 0u64);
@@ -4124,24 +3917,8 @@ public machine test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith(
     bufs.si_blocks[0u64].instructions_len = 4u64;
     bufs.si_instructions[0u64] = immediate_gpr64(|selected_ir|::SEL_OP_XOR_RI, 2u16, 0u16, 18446744073709551615u64);
     bufs.si_instructions[1u64] = immediate_gpr64(|selected_ir|::SEL_OP_XOR_RI, 3u16, 1u16, 18446744073709551615u64);
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 2u16,
-        source_right_vreg: 3u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        auxiliary_kind: 5u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[2u64] = compare_registers(|selected_ir|::SEL_REG_CLASS_GPR64, 2u16, 3u16);
+    bufs.si_instructions[3u64] = conditional_select(4u16, 0u16, 1u16, 5u8);
     bufs.si_terminators[0u64] = return_register(4u64);
     let status_not: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_not == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4177,24 +3954,8 @@ public machine test_folds_complement_add_sub_all_ones_and_sub_cancel_neg(
     bufs.selected_program.instruction_count = 3u64;
     bufs.si_blocks[0u64].instructions_len = 3u64;
     bufs.si_instructions[0u64] = move_immediate(1u16, 18446744073709551615u64);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 1u16,
-        source_right_vreg: 0u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 2u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[1u64] = wrapping_binary(|selected_ir|::SEL_OP_SUB_RR, 2u16, 1u16, 0u16);
+    bufs.si_instructions[2u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 3u16, 0u16, 2u16);
     bufs.si_terminators[0u64] = return_register(3u64);
     let status_comp: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_comp == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4204,24 +3965,8 @@ public machine test_folds_complement_add_sub_all_ones_and_sub_cancel_neg(
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_len = 2u64;
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        source_left_vreg: 2u16,
-        source_right_vreg: 0u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[0u64] = wrapping_binary(|selected_ir|::SEL_OP_SUB_RR, 2u16, 0u16, 1u16);
+    bufs.si_instructions[1u64] = wrapping_binary(|selected_ir|::SEL_OP_SUB_RR, 3u16, 2u16, 0u16);
     bufs.si_terminators[0u64] = return_register(3u64);
     let status_neg: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4246,43 +3991,10 @@ public machine test_fuses_aarch64_csel_xzr_zero_one_all_ones_and_dces_consts(
     bufs.si_instructions[0u64] = move_immediate(1u16, 0u64);
     bufs.si_instructions[1u64] = move_immediate(2u16, 1u64);
     bufs.si_instructions[2u64] = move_immediate(3u16, 18446744073709551615u64);
-    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        auxiliary_kind: 3u8,
-        reads_flags: true,
-        ..
-    };
-    bufs.si_instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 5u16,
-        source_left_vreg: 2u16,
-        source_right_vreg: 4u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
-    bufs.si_instructions[6u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 6u16,
-        source_left_vreg: 5u16,
-        source_right_vreg: 3u16,
-        auxiliary_kind: 7u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[3u64] = compare_zero(0u16);
+    bufs.si_instructions[4u64] = conditional_select(4u16, 0u16, 1u16, 3u8);
+    bufs.si_instructions[5u64] = conditional_select(5u16, 2u16, 4u16, 2u8);
+    bufs.si_instructions[6u64] = conditional_select(6u16, 5u16, 3u16, 7u8);
     bufs.si_terminators[0u64] = return_register(6u64);
     let status: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4309,20 +4021,8 @@ public machine test_if_converts_aarch64_zero_one_all_ones_return_diamonds_to_xzr
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_start = 0u64;
     bufs.si_blocks[0u64].instructions_len = 1u64;
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-        branch_condition_kind: 3u64,
-        taken_target_block: 1u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_instructions[0u64] = compare_zero(0u16);
+    bufs.si_terminators[0u64] = fused_compare_branch(3u64, 1u64, 2u64);
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 1u64);
     bufs.si_instructions[1u64] = move_immediate(2u16, 18446744073709551615u64);
     bufs.si_terminators[1u64] = return_register(2u64);
@@ -4352,35 +4052,11 @@ public machine test_fuses_aarch64_extended_reg_add_sub_and_keeps_x64_unfused(
     bufs.selected_program.instruction_count = 6u64;
     bufs.si_blocks[0u64].instructions_len = 6u64;
     bufs.si_instructions[0u64] = unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U8, 2u16, 1u16);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 2u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[1u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 3u16, 0u16, 2u16);
     bufs.si_instructions[2u64] = unary_gpr64(|selected_ir|::SEL_OP_SEXT_I32, 4u16, 1u16);
-    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 5u16,
-        source_left_vreg: 4u16,
-        source_right_vreg: 3u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[3u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 5u16, 4u16, 3u16);
     bufs.si_instructions[4u64] = unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U16, 6u16, 0u16);
-    bufs.si_instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 7u16,
-        source_left_vreg: 5u16,
-        source_right_vreg: 6u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[5u64] = wrapping_binary(|selected_ir|::SEL_OP_SUB_RR, 7u16, 5u16, 6u16);
     bufs.si_terminators[0u64] = return_register(7u64);
     let status_arm: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4397,15 +4073,7 @@ public machine test_fuses_aarch64_extended_reg_add_sub_and_keeps_x64_unfused(
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_len = 2u64;
     bufs.si_instructions[0u64] = unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U8, 2u16, 1u16);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 2u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[1u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 3u16, 0u16, 2u16);
     bufs.si_terminators[0u64] = return_register(3u64);
     let status_x64: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4426,37 +4094,13 @@ public machine test_fuses_aarch64_shifted_extended_add_sub(
     bufs.si_blocks[0u64].instructions_len = 9u64;
     bufs.si_instructions[0u64] = unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U32, 2u16, 1u16);
     bufs.si_instructions[1u64] = shift_gpr64(|selected_ir|::SEL_OP_SHL_RI, 3u16, 2u16, 3u8);
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 3u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[2u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 4u16, 0u16, 3u16);
     bufs.si_instructions[3u64] = unary_gpr64(|selected_ir|::SEL_OP_SEXT_I32, 5u16, 1u16);
     bufs.si_instructions[4u64] = shift_gpr64(|selected_ir|::SEL_OP_SHL_RI, 6u16, 5u16, 2u8);
-    bufs.si_instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 7u16,
-        source_left_vreg: 6u16,
-        source_right_vreg: 4u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[5u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 7u16, 6u16, 4u16);
     bufs.si_instructions[6u64] = unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U16, 8u16, 0u16);
     bufs.si_instructions[7u64] = shift_gpr64(|selected_ir|::SEL_OP_SHL_RI, 9u16, 8u16, 1u8);
-    bufs.si_instructions[8u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 10u16,
-        source_left_vreg: 7u16,
-        source_right_vreg: 9u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[8u64] = wrapping_binary(|selected_ir|::SEL_OP_SUB_RR, 10u16, 7u16, 9u16);
     bufs.si_terminators[0u64] = return_register(10u64);
     let status_arm: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4474,15 +4118,7 @@ public machine test_fuses_aarch64_shifted_extended_add_sub(
     bufs.si_blocks[0u64].instructions_len = 3u64;
     bufs.si_instructions[0u64] = unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U32, 2u16, 1u16);
     bufs.si_instructions[1u64] = shift_gpr64(|selected_ir|::SEL_OP_SHL_RI, 3u16, 2u16, 5u8);
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 3u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[2u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 4u16, 0u16, 3u16);
     bufs.si_terminators[0u64] = return_register(4u64);
     let status_gt4: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_gt4 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4502,22 +4138,8 @@ public machine test_fuses_aarch64_shifted_and_extended_cmp_rr(
     bufs.selected_program.instruction_count = 3u64;
     bufs.si_blocks[0u64].instructions_len = 3u64;
     bufs.si_instructions[0u64] = shift_gpr64(|selected_ir|::SEL_OP_SHR_S_RI, 2u16, 1u16, 4u8);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        source_right_vreg: 2u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[1u64] = compare_registers(|selected_ir|::SEL_REG_CLASS_GPR64, 0u16, 2u16);
+    bufs.si_instructions[2u64] = materialize_boolean(3u16, 2u8);
     bufs.si_terminators[0u64] = return_register(3u64);
     let status_asr: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_asr == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4531,22 +4153,8 @@ public machine test_fuses_aarch64_shifted_and_extended_cmp_rr(
     bufs.si_blocks[0u64].instructions_len = 4u64;
     bufs.si_instructions[0u64] = unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U32, 2u16, 1u16);
     bufs.si_instructions[1u64] = shift_gpr64(|selected_ir|::SEL_OP_SHL_RI, 3u16, 2u16, 2u8);
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        source_right_vreg: 3u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[2u64] = compare_registers(|selected_ir|::SEL_REG_CLASS_GPR64, 0u16, 3u16);
+    bufs.si_instructions[3u64] = materialize_boolean(4u16, 2u8);
     bufs.si_terminators[0u64] = return_register(4u64);
     let status_ext_shl: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_ext_shl == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4559,22 +4167,8 @@ public machine test_fuses_aarch64_shifted_and_extended_cmp_rr(
     bufs.selected_program.instruction_count = 3u64;
     bufs.si_blocks[0u64].instructions_len = 3u64;
     bufs.si_instructions[0u64] = shift_gpr64(|selected_ir|::SEL_OP_ROR_RI, 2u16, 1u16, 3u8);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        source_right_vreg: 2u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[1u64] = compare_registers(|selected_ir|::SEL_REG_CLASS_GPR64, 0u16, 2u16);
+    bufs.si_instructions[2u64] = materialize_boolean(3u16, 2u8);
     bufs.si_terminators[0u64] = return_register(3u64);
     let status_ror: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_ror == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4585,22 +4179,8 @@ public machine test_fuses_aarch64_shifted_and_extended_cmp_rr(
     bufs.selected_program.instruction_count = 3u64;
     bufs.si_blocks[0u64].instructions_len = 3u64;
     bufs.si_instructions[0u64] = shift_gpr64(|selected_ir|::SEL_OP_SHL_RI, 2u16, 1u16, 3u8);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        source_right_vreg: 2u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[1u64] = compare_registers(|selected_ir|::SEL_REG_CLASS_GPR64, 0u16, 2u16);
+    bufs.si_instructions[2u64] = materialize_boolean(3u16, 2u8);
     bufs.si_terminators[0u64] = return_register(3u64);
     let status_x64: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4621,13 +4201,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
     bufs.si_blocks[0u64] = selected_block(0u64, 0u64, 1u64);
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 0u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 1u64, 1u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[0u64] = compare_zero(0u16);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_NEG,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -4660,13 +4234,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
     bufs.si_blocks[0u64] = selected_block(0u64, 0u64, 1u64);
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 1u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 2u64, 0u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[0u64] = compare_zero(0u16);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RI,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -4698,13 +4266,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
     bufs.si_blocks[0u64] = selected_block(0u64, 0u64, 1u64);
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 1u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 2u64, 0u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[0u64] = compare_zero(0u16);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RI,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -4714,13 +4276,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
         auxiliary_kind: 255,
         ..
     };
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-        branch_condition_kind: 3u64,
-        taken_target_block: 1u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = fused_compare_branch(3u64, 1u64, 2u64);
     bufs.si_terminators[1u64] = return_register(2u64);
     bufs.si_terminators[2u64] = return_register(0u64);
     let status_sat: u32 = rewrite_program(bufs, all_opt_selections());
@@ -4734,13 +4290,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
     bufs.si_blocks[0u64] = selected_block(0u64, 0u64, 1u64);
     bufs.si_blocks[1u64] = selected_block(1u64, 1u64, 0u64);
     bufs.si_blocks[2u64] = selected_block(2u64, 1u64, 1u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[0u64] = compare_zero(0u16);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_NEG,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -4749,13 +4299,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
         auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
         ..
     };
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-        branch_condition_kind: 7u64,
-        taken_target_block: 1u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = fused_compare_branch(7u64, 1u64, 2u64);
     bufs.si_terminators[1u64] = return_register(0u64);
     bufs.si_terminators[2u64] = return_register(2u64);
     let status_x64_abs: u32 = rewrite_program(bufs, all_opt_selections());
@@ -4782,14 +4326,7 @@ public machine test_fuses_aarch64_shifted_tst_and_bics_in_stage02(
         writes_flags: true,
         ..
     };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[2u64] = materialize_boolean(3u16, 2u8);
     bufs.si_terminators[0u64] = return_register(3u64);
     let status_tst: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_tst == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4811,14 +4348,7 @@ public machine test_fuses_aarch64_shifted_tst_and_bics_in_stage02(
         writes_flags: true,
         ..
     };
-    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[3u64] = materialize_boolean(4u16, 2u8);
     bufs.si_terminators[0u64] = return_register(4u64);
     let status_bics: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_bics == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4839,14 +4369,7 @@ public machine test_fuses_aarch64_shifted_tst_and_bics_in_stage02(
         writes_flags: true,
         ..
     };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
+    bufs.si_instructions[2u64] = materialize_boolean(3u16, 2u8);
     bufs.si_terminators[0u64] = return_register(3u64);
     let status_x64: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -4996,15 +4519,7 @@ public machine test_preserves_flag_writing_ops_across_fold_and_strength_reductio
     bufs.si_instructions[0u64] = move_immediate(1u16, 3u64);
     bufs.si_instructions[1u64] = move_immediate(2u16, 5u64);
     bufs.si_instructions[2u64] = move_immediate(3u16, 8u64);
-    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u16,
-        source_left_vreg: 1u16,
-        source_right_vreg: 2u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[3u64] = binary_writing_flags(|selected_ir|::SEL_OP_ADD_RR, 4u16, 1u16, 2u16);
     bufs.si_instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_AND_RI,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -5014,24 +4529,8 @@ public machine test_preserves_flag_writing_ops_across_fold_and_strength_reductio
         writes_flags: true,
         ..
     };
-    bufs.si_instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 6u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 3u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[6u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHL_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 7u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[5u64] = binary_writing_flags(|selected_ir|::SEL_OP_MUL_RR, 6u16, 0u16, 3u16);
+    bufs.si_instructions[6u64] = binary_writing_flags(|selected_ir|::SEL_OP_SHL_RR, 7u16, 0u16, 1u16);
     bufs.si_terminators[0u64] = return_register(7u64);
     let status_flags: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_flags == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -5142,15 +4641,7 @@ public machine test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu(
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_len = 2u64;
     bufs.si_instructions[0u64] = shift_gpr64(|selected_ir|::SEL_OP_SHL_RI, 2u16, 1u16, 3u8);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 2u16,
-        writes_flags: true,
-        ..
-    };
+    bufs.si_instructions[1u64] = binary_writing_flags(|selected_ir|::SEL_OP_ADD_RR, 3u16, 0u16, 2u16);
     bufs.si_terminators[0u64] = return_register(3u64);
     let status_flag_sh: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(status_flag_sh == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -5239,15 +4730,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_len = 2u64;
     bufs.si_instructions[0u64] = move_immediate(1u16, 256u64);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 1u16,
-        shift_amount: 16u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
-        ..
-    };
+    bufs.si_instructions[1u64] = bit_instruction(2u16, 1u16, 16u8, |selected_ir|::SEL_BIT_OP_LEADING_ZEROS);
     bufs.si_terminators[0u64] = return_register(2u64);
     let st_clz: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(st_clz == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -5258,15 +4741,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_len = 2u64;
     bufs.si_instructions[0u64] = move_immediate(1u16, 0u64);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 1u16,
-        shift_amount: 64u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
-        ..
-    };
+    bufs.si_instructions[1u64] = bit_instruction(2u16, 1u16, 64u8, |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS);
     bufs.si_terminators[0u64] = return_register(2u64);
     let st_ctz: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(st_ctz == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -5277,15 +4752,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_len = 2u64;
     bufs.si_instructions[0u64] = move_immediate(1u16, 16909060u64);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 1u16,
-        shift_amount: 32u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
-        ..
-    };
+    bufs.si_instructions[1u64] = bit_instruction(2u16, 1u16, 32u8, |selected_ir|::SEL_BIT_OP_SWAP_BYTES);
     bufs.si_terminators[0u64] = return_register(2u64);
     let st_bswap: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(st_bswap == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -5296,15 +4763,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_len = 2u64;
     bufs.si_instructions[0u64] = move_immediate(1u16, 0x0f0f_55aau64);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 1u16,
-        shift_amount: 32u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_COUNT_ONES,
-        ..
-    };
+    bufs.si_instructions[1u64] = bit_instruction(2u16, 1u16, 32u8, |selected_ir|::SEL_BIT_OP_COUNT_ONES);
     bufs.si_terminators[0u64] = return_register(2u64);
     let st_popcnt: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(st_popcnt == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -5316,34 +4775,10 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
     bufs.selected_program.vreg_count = 6u64;
     bufs.selected_program.instruction_count = 4u64;
     bufs.si_blocks[0u64].instructions_len = 4u64;
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 0u16,
-        shift_amount: 64u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
-        ..
-    };
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u16,
-        source_left_vreg: 0u16,
-        shift_amount: 64u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
-        ..
-    };
+    bufs.si_instructions[0u64] = bit_instruction(2u16, 0u16, 64u8, |selected_ir|::SEL_BIT_OP_LEADING_ZEROS);
+    bufs.si_instructions[1u64] = bit_instruction(3u16, 0u16, 64u8, |selected_ir|::SEL_BIT_OP_LEADING_ZEROS);
     bufs.si_instructions[2u64] = unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U8, 4u16, 3u16);
-    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 5u16,
-        source_left_vreg: 0u16,
-        shift_amount: 32u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
-        ..
-    };
+    bufs.si_instructions[3u64] = bit_instruction(5u16, 0u16, 32u8, |selected_ir|::SEL_BIT_OP_SWAP_BYTES);
     bufs.si_terminators[0u64] = return_register(4u64);
     let st_opt: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(st_opt == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -5356,15 +4791,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_len = 2u64;
     bufs.si_instructions[0u64] = move_immediate(1u16, 256u64);
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 1u16,
-        shift_amount: 24u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
-        ..
-    };
+    bufs.si_instructions[1u64] = bit_instruction(2u16, 1u16, 24u8, |selected_ir|::SEL_BIT_OP_LEADING_ZEROS);
     bufs.si_terminators[0u64] = return_register(2u64);
     let st_bad: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(st_bad == |selected_ir|::REWRITE_OK && bufs.si_blocks[0u64].instructions_len == 2u64);
@@ -6558,24 +5985,11 @@ public machine test_commuted_lhs_constant_compare_folding(
         };
         match intervening_mat_bool {
             true -> {
-                si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-                    opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                    destination_vreg: 4u16,
-                    auxiliary_kind: 2u8,
-                    reads_flags: true,
-                    ..
-                };
+                si_instructions[2u64] = materialize_boolean(4u16, 2u8);
             },
             false -> {}
         };
-        si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-            terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-            branch_condition_kind: branch_cond,
-            taken_target_block: 1u64,
-            fallthrough_target_block: 2u64,
-            ..
-        };
+        si_terminators[0u64] = fused_compare_branch(branch_cond, 1u64, 2u64);
         // Block 1: either returns v4 (or reads incoming flags if succ_reads_flags) and returns.
         si_blocks[1u64].block_id = 1u64;
         si_blocks[1u64].instructions_start = b0_len;
@@ -6585,14 +5999,7 @@ public machine test_commuted_lhs_constant_compare_folding(
         };
         match succ_reads_flags {
             true -> {
-                si_instructions[b0_len] = |selected_ir|::SelectedInstructionEntry {
-                    opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                    destination_vreg: 5u16,
-                    auxiliary_kind: 2u8,
-                    reads_flags: true,
-                    ..
-                };
+                si_instructions[b0_len] = materialize_boolean(5u16, 2u8);
             },
             false -> {}
         };
@@ -6899,13 +6306,7 @@ public machine test_compare_removal_with_one_and_with_many_compares(
         0,
         1
     );
-    bufs.si_terminators[0] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-        branch_condition_kind: 2,
-        taken_target_block: 10,
-        fallthrough_target_block: 20,
-        ..
-    };
+    bufs.si_terminators[0] = fused_compare_branch(2, 10, 20);
     bufs.si_terminators[1] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
     require_ok(rewrite_program(bufs, exact) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.instruction_count == 1 && bufs.selected_program.published_flag_units == 1);
@@ -6981,30 +6382,9 @@ public machine test_fuses_aarch64_mat_bool_add_to_csinc_and_keeps_negative_twins
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.instruction_count = 3u64;
     bufs.si_blocks[0u64].instructions_len = 3u64;
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 1u16,
-        auxiliary_kind: 0u8,
-        reads_flags: true,
-        ..
-    };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[0u64] = compare_zero(0u16);
+    bufs.si_instructions[1u64] = materialize_boolean(1u16, 0u8);
+    bufs.si_instructions[2u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 2u16, 0u16, 1u16);
     bufs.si_terminators[0u64] = return_register(2u64);
     let s1: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(s1 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -7017,30 +6397,9 @@ public machine test_fuses_aarch64_mat_bool_add_to_csinc_and_keeps_negative_twins
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.instruction_count = 3u64;
     bufs.si_blocks[0u64].instructions_len = 3u64;
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 1u16,
-        auxiliary_kind: 2u8,
-        reads_flags: true,
-        ..
-    };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 1u16,
-        source_right_vreg: 0u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[0u64] = compare_zero(0u16);
+    bufs.si_instructions[1u64] = materialize_boolean(1u16, 2u8);
+    bufs.si_instructions[2u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 2u16, 1u16, 0u16);
     bufs.si_terminators[0u64] = return_register(2u64);
     let s2: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(s2 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -7053,30 +6412,9 @@ public machine test_fuses_aarch64_mat_bool_add_to_csinc_and_keeps_negative_twins
     seed_rewrite_program(bufs, |selected_ir|::SEL_ARCH_X86_64);
     bufs.selected_program.instruction_count = 3u64;
     bufs.si_blocks[0u64].instructions_len = 3u64;
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        source_left_vreg: 0u16,
-        writes_flags: true,
-        ..
-    };
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 1u16,
-        auxiliary_kind: 0u8,
-        reads_flags: true,
-        ..
-    };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u16,
-        source_left_vreg: 0u16,
-        source_right_vreg: 1u16,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        ..
-    };
+    bufs.si_instructions[0u64] = compare_zero(0u16);
+    bufs.si_instructions[1u64] = materialize_boolean(1u16, 0u8);
+    bufs.si_instructions[2u64] = wrapping_binary(|selected_ir|::SEL_OP_ADD_RR, 2u16, 0u16, 1u16);
     bufs.si_terminators[0u64] = return_register(2u64);
     let s3: u32 = rewrite_program(bufs, all_opt_selections());
     require_ok(s3 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -7237,24 +6575,9 @@ public machine test_dead_store_and_redundant_store_and_dead_overwrite(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 3u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 3u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(3u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
-        destination_vreg: 4u16,
-        source_left_vreg: 2u16,
-        immediate_value: 7u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[0u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 4u16, 2u16, 7u64);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_STORE_MEM,
         source_left_vreg: 1u16,
@@ -7284,14 +6607,7 @@ public machine test_dead_store_and_redundant_store_and_dead_overwrite(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 2u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 2u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_STORE_MEM,
@@ -7312,14 +6628,7 @@ public machine test_dead_store_and_redundant_store_and_dead_overwrite(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 3u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 3u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(3u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_STORE_MEM,
@@ -7357,33 +6666,10 @@ public machine test_dead_store_and_redundant_store_and_dead_overwrite(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 2u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 2u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
-        destination_vreg: 3u16,
-        source_left_vreg: 1u16,
-        immediate_value: 5u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
-        destination_vreg: 3u16,
-        source_left_vreg: 2u16,
-        immediate_value: 9u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[0u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 3u16, 1u16, 5u64);
+    bufs.si_instructions[1u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 3u16, 2u16, 9u64);
     bufs.si_terminators[0u64] = return_register(3u64);
     let s4: u32 = rewrite_program(bufs, scalar_cleanup());
     require_ok(s4 == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 1u64);
@@ -7392,24 +6678,8 @@ public machine test_dead_store_and_redundant_store_and_dead_overwrite(
     // 5. Negative twin: `--no-opt` (empty OptimizationSelections) leaves both defs untouched.
     bufs.selected_program.instruction_count = 2u64;
     bufs.si_blocks[0u64].instructions_len = 2u64;
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
-        destination_vreg: 3u16,
-        source_left_vreg: 1u16,
-        immediate_value: 5u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
-        destination_vreg: 3u16,
-        source_left_vreg: 2u16,
-        immediate_value: 9u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[0u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 3u16, 1u16, 5u64);
+    bufs.si_instructions[1u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 3u16, 2u16, 9u64);
     let s5: u32 = rewrite_program(bufs, |selections|::OptimizationSelections { mask: 0u128 });
     require_ok(s5 == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 2u64);
 }
@@ -7424,14 +6694,7 @@ public machine test_unsigned_div_rem_one_and_zero_rr_identities(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 5u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 1u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(1u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 5u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MOV_IMM64,
@@ -7491,14 +6754,7 @@ public machine test_non_commutative_shift_rr_cse_preserves_order(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 3u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_SHL_RR,
@@ -7570,15 +6826,7 @@ public machine test_leaf_inline_respects_rollback_flag(
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         ..
     };
-    bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
-        destination_vreg: 2u16,
-        source_left_vreg: 1u16,
-        immediate_value: 1u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[1u64] = wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 2u16, 1u16, 1u64);
     bufs.si_terminators[0u64] = return_register(2u64);
     bufs.si_terminators[1u64] = return_register(2u64);
     let slice: u32 = rewrite_program(bufs, scalar_cleanup());
@@ -7598,14 +6846,7 @@ public machine test_rotate_right_32_fusion_x64_and_a64_with_negative_twin(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 7u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 7u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_LOAD_MEM,
@@ -7647,13 +6888,7 @@ public machine test_rotate_right_32_fusion_x64_and_a64_with_negative_twin(
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         ..
     };
-    bufs.si_instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
-        destination_vreg: 7u16,
-        source_left_vreg: 6u16,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[5u64] = zero_extend_u32(7u16, 6u16);
     bufs.si_instructions[6u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_OR_RR,
         destination_vreg: 8u16,
@@ -7684,22 +6919,9 @@ public machine test_rotate_right_32_fusion_x64_and_a64_with_negative_twin(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 6u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 6u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
-        destination_vreg: 2u16,
-        source_left_vreg: 0u16,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[0u64] = zero_extend_u32(2u16, 0u16);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_SHL_RI,
         destination_vreg: 3u16,
@@ -7708,13 +6930,7 @@ public machine test_rotate_right_32_fusion_x64_and_a64_with_negative_twin(
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         ..
     };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
-        destination_vreg: 4u16,
-        source_left_vreg: 3u16,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[2u64] = zero_extend_u32(4u16, 3u16);
     bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_SHR_U_RI,
         destination_vreg: 5u16,
@@ -7760,14 +6976,7 @@ public machine test_rotate_right_32_fusion_x64_and_a64_with_negative_twin(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 4u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 1u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(1u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 4u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_SHR_U_RI,
@@ -7785,13 +6994,7 @@ public machine test_rotate_right_32_fusion_x64_and_a64_with_negative_twin(
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         ..
     };
-    bufs.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
-        destination_vreg: 4u16,
-        source_left_vreg: 3u16,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[2u64] = zero_extend_u32(4u16, 3u16);
     bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_OR_RR,
         destination_vreg: 5u16,
@@ -7834,13 +7037,7 @@ public machine test_param_fed_rot32_fusion_clean_bits_and_dead_shift_dce(
     bufs.selected_program.vreg_count = 7u64;
     bufs.selected_program.instruction_count = 6u64;
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 6u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
-        destination_vreg: 1u16,
-        source_left_vreg: 0u16,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[0u64] = zero_extend_u32(1u16, 0u16);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_SHR_U_RI,
         destination_vreg: 2u16,
@@ -7857,13 +7054,7 @@ public machine test_param_fed_rot32_fusion_clean_bits_and_dead_shift_dce(
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         ..
     };
-    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
-        destination_vreg: 4u16,
-        source_left_vreg: 3u16,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[3u64] = zero_extend_u32(4u16, 3u16);
     bufs.si_instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_OR_RR,
         destination_vreg: 5u16,
@@ -7872,13 +7063,7 @@ public machine test_param_fed_rot32_fusion_clean_bits_and_dead_shift_dce(
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         ..
     };
-    bufs.si_instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
-        destination_vreg: 6u16,
-        source_left_vreg: 5u16,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[5u64] = zero_extend_u32(6u16, 5u16);
     bufs.si_terminators[0u64] = return_register(6u64);
     let s1: u32 = rewrite_program(bufs, scalar_cleanup());
     require_ok(s1 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -7897,13 +7082,7 @@ public machine test_param_fed_rot32_fusion_clean_bits_and_dead_shift_dce(
     bufs.selected_program.vreg_count = 7u64;
     bufs.selected_program.instruction_count = 6u64;
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 6u64);
-    bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
-        destination_vreg: 1u16,
-        source_left_vreg: 0u16,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[0u64] = zero_extend_u32(1u16, 0u16);
     bufs.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_SHR_U_RI,
         destination_vreg: 2u16,
@@ -7920,13 +7099,7 @@ public machine test_param_fed_rot32_fusion_clean_bits_and_dead_shift_dce(
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         ..
     };
-    bufs.si_instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
-        destination_vreg: 4u16,
-        source_left_vreg: 3u16,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[3u64] = zero_extend_u32(4u16, 3u16);
     bufs.si_instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_OR_RR,
         destination_vreg: 5u16,
@@ -7935,13 +7108,7 @@ public machine test_param_fed_rot32_fusion_clean_bits_and_dead_shift_dce(
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         ..
     };
-    bufs.si_instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
-        destination_vreg: 6u16,
-        source_left_vreg: 5u16,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        ..
-    };
+    bufs.si_instructions[5u64] = zero_extend_u32(6u16, 5u16);
     bufs.si_terminators[0u64] = return_register(6u64);
     let s2: u32 = rewrite_program(bufs, scalar_cleanup());
     require_ok(s2 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -7979,18 +7146,7 @@ public machine test_imm_identity_copy_and_dce_twins(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     // Standalone ADD_RI(v0, 0, WRAPPING) -> COPY_I64(v0) -> forwarded & DCE'd to 0 instructions.
-    let s_add: u32 = run_single_inst_scalar_cleanup(
-        bufs,
-        |selected_ir|::SelectedInstructionEntry {
-            opcode: |selected_ir|::SEL_OP_ADD_RI,
-            destination_vreg: 1u16,
-            source_left_vreg: 0u16,
-            immediate_value: 0u64,
-            auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-            ..
-        }
-    );
+    let s_add: u32 = run_single_inst_scalar_cleanup(bufs, wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 1u16, 0u16, 0u64));
     require_ok(s_add == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted && bufs.selected_program.strength_reductions >= 1u64);
     require_ok(bufs.si_blocks[0u64].instructions_len == 0u64 && bufs.si_terminators[0u64].condition_vreg == 0u64);
 
@@ -8010,18 +7166,7 @@ public machine test_imm_identity_copy_and_dce_twins(
     require_ok(bufs.si_blocks[0u64].instructions_len == 0u64 && bufs.si_terminators[0u64].condition_vreg == 0u64);
 
     // Standalone wrapping MUL_RI(v0, 1) -> COPY_I64(v0) -> forwarded & DCE'd to 0 instructions.
-    let s_mul1: u32 = run_single_inst_scalar_cleanup(
-        bufs,
-        |selected_ir|::SelectedInstructionEntry {
-            opcode: |selected_ir|::SEL_OP_MUL_RI,
-            destination_vreg: 1u16,
-            source_left_vreg: 0u16,
-            immediate_value: 1u64,
-            auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-            ..
-        }
-    );
+    let s_mul1: u32 = run_single_inst_scalar_cleanup(bufs, wrapping_immediate(|selected_ir|::SEL_OP_MUL_RI, 1u16, 0u16, 1u64));
     require_ok(s_mul1 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted && bufs.selected_program.strength_reductions >= 1u64);
     require_ok(bufs.si_blocks[0u64].instructions_len == 0u64 && bufs.si_terminators[0u64].condition_vreg == 0u64);
 }
@@ -8052,18 +7197,7 @@ public machine test_imm_identity_const_materialization_twins(
     };
 
     // Standalone wrapping MUL_RI(v0, 0) -> MOV_IMM64(0).
-    let s_mul0: u32 = run_single_inst_scalar_cleanup(
-        bufs,
-        |selected_ir|::SelectedInstructionEntry {
-            opcode: |selected_ir|::SEL_OP_MUL_RI,
-            destination_vreg: 1u16,
-            source_left_vreg: 0u16,
-            immediate_value: 0u64,
-            auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-            ..
-        }
-    );
+    let s_mul0: u32 = run_single_inst_scalar_cleanup(bufs, wrapping_immediate(|selected_ir|::SEL_OP_MUL_RI, 1u16, 0u16, 0u64));
     require_ok(s_mul0 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted && bufs.selected_program.immediate_folds >= 1u64);
     let st_mul: u64 = bufs.si_blocks[0u64].instructions_start;
     match st_mul < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.si_blocks[0u64].instructions_len == 1u64 {
@@ -8120,18 +7254,7 @@ public machine test_imm_identity_negative_twins(
     };
 
     // Non-identity ADD_RI(v0, 1) stays ADD_RI.
-    let s_one: u32 = run_single_inst_scalar_cleanup(
-        bufs,
-        |selected_ir|::SelectedInstructionEntry {
-            opcode: |selected_ir|::SEL_OP_ADD_RI,
-            destination_vreg: 1u16,
-            source_left_vreg: 0u16,
-            immediate_value: 1u64,
-            auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
-            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-            ..
-        }
-    );
+    let s_one: u32 = run_single_inst_scalar_cleanup(bufs, wrapping_immediate(|selected_ir|::SEL_OP_ADD_RI, 1u16, 0u16, 1u64));
     require_ok(s_one == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted && bufs.selected_program.strength_reductions == 0u64 && bufs.selected_program.immediate_folds == 0u64);
     let st_one: u64 = bufs.si_blocks[0u64].instructions_start;
     match st_one < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.si_blocks[0u64].instructions_len == 1u64 {
@@ -8157,14 +7280,7 @@ public machine test_same_target_branch_fold_positive_and_negative(
     bufs.selected_program.immediate_folds = 0u64;
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 0u64);
     bufs.si_blocks[1u64] = selected_block(2u64, 0u64, 0u64);
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 0u64,
-        branch_condition_kind: 2u64,
-        taken_target_block: 2u64,
-        fallthrough_target_block: 2u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = conditional_branch(0u64, 2u64, 2u64, 2u64);
     bufs.si_terminators[1u64] = return_register(0u64);
     let s_pos: u32 = rewrite_program(bufs, branch_fold_only);
     require_ok(s_pos == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
@@ -8180,14 +7296,7 @@ public machine test_same_target_branch_fold_positive_and_negative(
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 0u64);
     bufs.si_blocks[1u64] = selected_block(2u64, 0u64, 0u64);
     bufs.si_blocks[2u64] = selected_block(3u64, 0u64, 0u64);
-    bufs.si_terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-        condition_vreg: 0u64,
-        branch_condition_kind: 2u64,
-        taken_target_block: 2u64,
-        fallthrough_target_block: 3u64,
-        ..
-    };
+    bufs.si_terminators[0u64] = conditional_branch(0u64, 2u64, 2u64, 3u64);
     bufs.si_terminators[1u64] = return_register(0u64);
     bufs.si_terminators[2u64] = return_register(1u64);
     let s_neg: u32 = rewrite_program(bufs, branch_fold_only);
@@ -8209,14 +7318,7 @@ public machine test_dead_store_preserves_store_across_trapping_and_div(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 3u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 3u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(3u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_STORE_MEM,
@@ -8253,14 +7355,7 @@ public machine test_dead_store_preserves_store_across_trapping_and_div(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 3u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 3u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(3u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_STORE_MEM,
@@ -8297,14 +7392,7 @@ public machine test_dead_store_preserves_store_across_trapping_and_div(
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 3u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 3u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(3u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_STORE_MEM,
@@ -8561,14 +7649,7 @@ public machine test_dead_compare_stops_at_implicit_flag_clobber_call_and_copy_by
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 3u64;
     bufs.selected_program.vreg_count = 4u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 3u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CMP_RI,
@@ -8605,14 +7686,7 @@ public machine test_dead_compare_stops_at_implicit_flag_clobber_call_and_copy_by
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 4u64;
     bufs.selected_program.vreg_count = 4u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 4u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CMP_RI,
@@ -8658,14 +7732,7 @@ public machine test_dead_compare_stops_at_implicit_flag_clobber_call_and_copy_by
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 4u64;
     bufs.selected_program.vreg_count = 4u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 4u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CMP_RI,
@@ -8717,14 +7784,7 @@ public machine test_dce_preserves_trapping_pure_opcode_and_drops_clean_twin(
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.vreg_count = 3u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 1u64);
     let trap_id: u16 = |selected_ir|::record_trapping(
         @mutable bufs.selected_program,
@@ -8760,14 +7820,7 @@ public machine test_dce_preserves_trapping_pure_opcode_and_drops_clean_twin(
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.vreg_count = 3u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 1u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
@@ -8794,14 +7847,7 @@ public machine test_cse_preserves_trapping_pure_opcode_and_reuses_clean_twin(
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 2u64;
     bufs.selected_program.vreg_count = 4u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 2u64);
     let trap_id: u16 = |selected_ir|::record_trapping(
         @mutable bufs.selected_program,
@@ -8846,14 +7892,7 @@ public machine test_cse_preserves_trapping_pure_opcode_and_reuses_clean_twin(
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 2u64;
     bufs.selected_program.vreg_count = 4u64;
-    bufs.si_functions[0u64] = |selected_ir|::SelectedFunctionEntry {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        parameter_count: 2u64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
+    bufs.si_functions[0u64] = single_block_function(2u64);
     bufs.si_blocks[0u64] = selected_block(1u64, 0u64, 2u64);
     bufs.si_instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,

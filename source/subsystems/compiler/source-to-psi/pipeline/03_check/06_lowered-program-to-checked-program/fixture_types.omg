@@ -120,6 +120,22 @@ public machine intern_type(
     }
 }
 
+public machine intern_shared_reference(
+    pool: @mutable |facts|::TypePool,
+    referent: u32
+) -> u32
+    reaches |vm|::OsPageMemory {
+    intern_type(pool, |facts|::TY_KIND_REFERENCE, referent, |facts|::REF_ACCESS_SHARED, 0u32)
+}
+
+public machine intern_mutable_reference(
+    pool: @mutable |facts|::TypePool,
+    referent: u32
+) -> u32
+    reaches |vm|::OsPageMemory {
+    intern_type(pool, |facts|::TY_KIND_REFERENCE, referent, |facts|::REF_ACCESS_MUTABLE, 0u32)
+}
+
 public machine intern_boolean(
     pool: @mutable |facts|::TypePool,
     width: u64

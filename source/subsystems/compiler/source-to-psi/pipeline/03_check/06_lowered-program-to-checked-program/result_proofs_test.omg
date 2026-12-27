@@ -37,6 +37,29 @@ machine s06_test_make_verdict(
     }
 }
 
+machine expect_admitted(
+    program: @|ir|::LoweredProgram
+)
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |checker|::check_lowered_program(program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    |checks|::verdict_release(move verdict);
+}
+
+machine expect_refused(
+    program: @|ir|::LoweredProgram,
+    expected_kind: u8
+)
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |checker|::check_lowered_program(program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == expected_kind);
+    |checks|::verdict_release(move verdict);
+}
+
 public trait ResultProofTests {
     machine run()
         reaches |vm|::OsPageMemory
@@ -1600,10 +1623,7 @@ public machine test_single_use_call_borrowed_return_retires_loan()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     _ = build_call_borrowed_return_program(@mutable program);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -1620,10 +1640,7 @@ public machine test_escaping_outer_return_keeps_call_borrowed_loan_active()
     mut_row_484.return_type = mut_inner;
     _ = |ir|::set_machines_at(@mutable program, (2) as u64, mut_row_484);
     |ir|::set_block_terminator(@mutable program, 3, |ir|::TERM_RETURN, 9, 0, 0, 0);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
     |ir|::lowered_program_release(move program);
 }
 
@@ -1634,10 +1651,7 @@ public machine test_reused_peeled_call_result_is_refused()
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     _ = build_call_borrowed_return_program(@mutable program);
     _ = |ir|::set_insts_at(@mutable program, 4, |ir|::LoweredInst { op: |ir|::OP_CALL, type_id: |types|::TYPE_UNIT, arg_a: 3, arg_b: 1, imm_u64: 1,.. });
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
     |ir|::lowered_program_release(move program);
 }
 
@@ -1762,10 +1776,7 @@ public machine test_correlated_disjunction_proves_index_bound()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_guard_program(@mutable program, false, false, 0u32);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -1776,10 +1787,7 @@ public machine test_correlated_disjunction_wrong_arm_is_refused()
     // Negative twin 1: taking the `flag == false` arm enters from B0 where idx is unchecked -> refused!
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_guard_program(@mutable program, true, false, 0u32);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -1790,10 +1798,7 @@ public machine test_correlated_disjunction_mutable_flag_fails_closed()
     // Negative twin 2: if flag is mutable, stable_local refuses to equate flag across blocks -> refused!
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_guard_program(@mutable program, false, true, 0u32);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -1876,10 +1881,7 @@ public machine test_correlated_immutable_field_flag_proves_index_bound()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_field_guard_program(@mutable program, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -1889,10 +1891,7 @@ public machine test_correlated_mutable_record_field_flag_fails_closed()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_field_guard_program(@mutable program, true);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2016,10 +2015,7 @@ public machine test_single_use_local_call_borrowed_return_retires_loan()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_local_call_borrowed_program(@mutable program, false, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2029,10 +2025,7 @@ public machine test_multi_load_local_call_borrowed_keeps_loan_active()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_local_call_borrowed_program(@mutable program, false, true);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2042,10 +2035,7 @@ public machine test_mutable_local_call_borrowed_fails_closed()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_local_call_borrowed_program(@mutable program, true, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2198,10 +2188,7 @@ public machine test_measured_collection_length_argument_discharges_inherited_req
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_measured_length_precondition_program(@mutable program, true, false, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2211,10 +2198,7 @@ public machine test_measured_collection_length_immutable_local_discharges_inheri
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_measured_length_precondition_program(@mutable program, true, false, true);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2224,10 +2208,7 @@ public machine test_measured_collection_length_argument_without_caller_requires_
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_measured_length_precondition_program(@mutable program, false, false, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2237,10 +2218,7 @@ public machine test_measured_collection_length_argument_strict_callee_refuses_we
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_measured_length_precondition_program(@mutable program, true, true, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2334,10 +2312,7 @@ public machine test_window_stop_from_immutable_length_local_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_window_length_local_program(@mutable program, true, false, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2347,10 +2322,7 @@ public machine test_window_stop_from_immutable_length_local_without_requires_ref
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_window_length_local_program(@mutable program, false, false, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2360,10 +2332,7 @@ public machine test_window_stop_from_mutable_length_local_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_window_length_local_program(@mutable program, true, true, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2373,10 +2342,7 @@ public machine test_window_stop_from_other_slice_length_local_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_window_length_local_program(@mutable program, true, false, true);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2531,10 +2497,7 @@ public machine test_no_wrap_lt_ensures_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_no_wrap_lemma_program(@mutable program, true, true);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2544,10 +2507,7 @@ public machine test_no_wrap_le_ensures_strict_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_no_wrap_lemma_program(@mutable program, true, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2557,10 +2517,7 @@ public machine test_no_wrap_missing_guard_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_no_wrap_lemma_program(@mutable program, false, true);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2570,10 +2527,7 @@ public machine test_no_wrap_call_establishes_exact_u64_add()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_no_wrap_caller_program(@mutable program, true);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2583,10 +2537,7 @@ public machine test_no_wrap_without_call_refuses_exact_u64_add()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_no_wrap_caller_program(@mutable program, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2871,10 +2822,7 @@ public machine test_embed_mul_pred_lemma_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_mul_pred_program(@mutable program, 1i64);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2884,10 +2832,7 @@ public machine test_embed_mul_pred_wrong_const_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_mul_pred_program(@mutable program, 2i64);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2897,10 +2842,7 @@ public machine test_embed_mul_twice_chain_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_mul_twice_chain_program(@mutable program, true);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2910,10 +2852,7 @@ public machine test_embed_mul_twice_missing_premise_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_mul_twice_chain_program(@mutable program, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2965,10 +2904,7 @@ public machine test_immutable_bool_local_comparison_proves_unsigned_subtraction(
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_named_bool_comparison_branch_program(@mutable program, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -2978,10 +2914,7 @@ public machine test_mutable_bool_local_comparison_refuses_unsigned_subtraction()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_named_bool_comparison_branch_program(@mutable program, true);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3075,10 +3008,7 @@ public machine test_nested_call_result_field_identity_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_call_result_field_identity_program(@mutable program, 0u32);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3088,10 +3018,7 @@ public machine test_nested_call_result_field_identity_unbounded_field_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_call_result_field_identity_program(@mutable program, 1u32);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3109,13 +3036,7 @@ machine build_branch_window_length_eq_program(
     //       { match count - split != edges.length { true -> 0, false -> callee(edges, @buf[split..count]) } }
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let ref_slice_u8_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_slice_u8_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
     |ir|::init_lowered_program(program);
 
     // Machine 0 (`callee`): (edges: @[u8], rows: @[u8]) -> u64 requires rows.length == edges.length
@@ -3238,10 +3159,7 @@ public machine test_branch_guarded_window_length_equality_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_window_length_eq_program(@mutable program, true, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3251,10 +3169,7 @@ public machine test_branch_guarded_window_length_equality_unguarded_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_window_length_eq_program(@mutable program, false, false);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3264,10 +3179,7 @@ public machine test_branch_guarded_window_length_equality_wrong_sense_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_window_length_eq_program(@mutable program, true, true);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3350,10 +3262,7 @@ public machine test_widened_u32_field_window_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_widened_field_window_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3363,10 +3272,7 @@ public machine test_widened_u32_field_window_missing_stop_guard_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_widened_field_window_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3376,10 +3282,7 @@ public machine test_widened_u32_field_window_wrong_field_guard_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_widened_field_window_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3462,10 +3365,7 @@ public machine test_field_difference_bound_window_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_difference_bound_window_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3475,10 +3375,7 @@ public machine test_field_difference_bound_window_unguarded_refuses_overflow()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_difference_bound_window_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3488,10 +3385,7 @@ public machine test_field_difference_bound_window_wrong_slice_refuses_oob()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_difference_bound_window_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3631,10 +3525,7 @@ public machine test_guarded_ensures_field_bound_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_ensures_field_bound_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3644,10 +3535,7 @@ public machine test_guarded_ensures_field_bound_unguarded_caller_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_ensures_field_bound_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3657,10 +3545,7 @@ public machine test_guarded_ensures_field_bound_wrong_sense_caller_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_ensures_field_bound_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3670,10 +3555,7 @@ public machine test_guarded_ensures_field_bound_bad_true_branch_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_ensures_field_bound_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3766,10 +3648,7 @@ public machine test_phi_arm_min_subtraction_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_phi_arm_min_sub_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3779,10 +3658,7 @@ public machine test_phi_arm_max_subtraction_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_phi_arm_min_sub_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3792,10 +3668,7 @@ public machine test_phi_arm_min_mutated_field_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_phi_arm_min_sub_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3952,10 +3825,7 @@ public machine test_strict_cursor_diff_index_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_cursor_diff_index_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3965,10 +3835,7 @@ public machine test_strict_cursor_diff_index_without_endpoint_exclusion_refuses(
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_cursor_diff_index_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -3978,10 +3845,7 @@ public machine test_strict_cursor_diff_index_without_minuend_clamp_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_cursor_diff_index_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4124,10 +3988,7 @@ public machine test_cast_sub_and_inline_window_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cast_sub_and_inline_window_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4137,10 +3998,7 @@ public machine test_cast_sub_wrong_field_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cast_sub_and_inline_window_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4150,10 +4008,7 @@ public machine test_inline_window_mismatched_shift_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cast_sub_and_inline_window_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4163,10 +4018,7 @@ public machine test_inline_window_only_loose_diff_bound_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cast_sub_and_inline_window_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4312,10 +4164,7 @@ public machine test_peer_identity_call_forwarding_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_peer_identity_forwarding_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4325,10 +4174,7 @@ public machine test_peer_identity_call_forwarding_missing_guard_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_peer_identity_forwarding_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4338,10 +4184,7 @@ public machine test_peer_identity_call_forwarding_missing_peer_identity_refuses(
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_peer_identity_forwarding_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4351,10 +4194,7 @@ public machine test_peer_identity_call_forwarding_strict_goal_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_peer_identity_forwarding_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4609,10 +4449,7 @@ public machine test_chained_identity_and_joined_peer_precond_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_chained_identity_and_joined_peer_precond_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4622,10 +4459,7 @@ public machine test_joined_peer_precond_unproved_arm_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_chained_identity_and_joined_peer_precond_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4635,10 +4469,7 @@ public machine test_chained_identity_mutable_local_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_chained_identity_and_joined_peer_precond_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -4648,10 +4479,7 @@ public machine test_chained_identity_missing_callee_identity_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_chained_identity_and_joined_peer_precond_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5007,10 +4835,7 @@ public machine test_dominated_sum_and_guard_order_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_dominated_sum_and_guard_order_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5020,10 +4845,7 @@ public machine test_dominated_sum_earlier_max_guard_slot_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_dominated_sum_and_guard_order_program(@mutable program, 4u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5033,10 +4855,7 @@ public machine test_dominated_sum_without_sub_branch_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_dominated_sum_and_guard_order_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5046,10 +4865,7 @@ public machine test_guard_order_without_length_guard_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_dominated_sum_and_guard_order_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5059,10 +4875,7 @@ public machine test_scalar_param_identity_forwarding_unproved_callee_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_dominated_sum_and_guard_order_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5158,10 +4971,7 @@ public machine test_result_upper_param_field_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_result_upper_param_field_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5171,10 +4981,7 @@ public machine test_result_upper_param_field_wrong_field_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_result_upper_param_field_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5184,10 +4991,7 @@ public machine test_result_upper_param_field_sat_add_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_result_upper_param_field_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5197,10 +5001,7 @@ public machine test_result_upper_param_field_strict_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_result_upper_param_field_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5357,10 +5158,7 @@ public machine test_intervening_join_bool_phi_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_intervening_join_bool_phi_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5543,10 +5341,7 @@ public machine test_call_result_field_fixed_field_upper_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_call_result_field_fixed_field_upper_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5556,10 +5351,7 @@ public machine test_call_result_field_fixed_field_wrong_field_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_call_result_field_fixed_field_upper_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5569,10 +5361,7 @@ public machine test_call_result_field_fixed_field_mutable_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_call_result_field_fixed_field_upper_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5700,10 +5489,7 @@ public machine test_correlated_phi_window_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_phi_window_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5713,10 +5499,7 @@ public machine test_correlated_phi_window_wrong_arm_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_phi_window_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5726,10 +5509,7 @@ public machine test_correlated_phi_window_mutable_phi_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_phi_window_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5949,10 +5729,7 @@ public machine test_nested_bool_phi_join_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_bool_phi_join_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5962,10 +5739,7 @@ public machine test_nested_bool_phi_join_unbounded_arm_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_bool_phi_join_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -5975,10 +5749,7 @@ public machine test_nested_bool_phi_join_false_arm_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_bool_phi_join_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6109,10 +5880,7 @@ public machine test_nested_immutable_record_projection_bounds_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_immutable_record_projection_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6122,10 +5890,7 @@ public machine test_nested_immutable_record_projection_wrong_field_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_immutable_record_projection_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6135,10 +5900,7 @@ public machine test_nested_immutable_record_projection_mutable_outer_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_immutable_record_projection_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6255,10 +6017,7 @@ public machine test_cross_record_branch_field_order_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cross_record_branch_field_order_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6268,10 +6027,7 @@ public machine test_cross_record_branch_field_order_wrong_arm_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cross_record_branch_field_order_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6281,10 +6037,7 @@ public machine test_cross_record_branch_field_order_wrong_field_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cross_record_branch_field_order_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6408,10 +6161,7 @@ public machine test_field_diff_strict_index_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_diff_strict_index_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6434,10 +6184,7 @@ public machine test_field_diff_strict_index_wrong_slice_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_diff_strict_index_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6454,13 +6201,7 @@ machine build_argument_order_equality_edge_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u64_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u64_ty);
     let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 74u32, 0u32, 0u32);
     |ir|::init_lowered_program(program);
     |ir|::set_record_at(program, 73u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
@@ -6549,10 +6290,7 @@ public machine test_argument_order_equality_edge_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_argument_order_equality_edge_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6562,10 +6300,7 @@ public machine test_argument_order_equality_edge_strict_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_argument_order_equality_edge_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6575,10 +6310,7 @@ public machine test_argument_order_equality_edge_false_arm_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_argument_order_equality_edge_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6595,13 +6327,7 @@ machine build_case_payload_index_bound_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u64_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u64_ty);
     let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 75u32, 0u32, 0u32);
     _ = |types|::set_variant_owner(@mutable program.types, 75u64, 75u32);
     _ = |types|::set_sym_type_at(@mutable program.types, 75, test_type_u16(sum_ty));
@@ -6680,10 +6406,7 @@ public machine test_case_payload_index_bound_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_case_payload_index_bound_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6693,10 +6416,7 @@ public machine test_case_payload_index_bound_le_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_case_payload_index_bound_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6706,10 +6426,7 @@ public machine test_case_payload_index_bound_wrong_slice_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_case_payload_index_bound_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6726,13 +6443,7 @@ machine build_branch_bounded_const_index_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u8_ty);
     let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 77u32, 0u32, 0u32);
     _ = |types|::set_variant_owner(@mutable program.types, 77u64, 77u32);
     _ = |types|::set_sym_type_at(@mutable program.types, 77, test_type_u16(sum_ty));
@@ -6818,10 +6529,7 @@ public machine test_branch_bounded_const_index_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_bounded_const_index_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6831,10 +6539,7 @@ public machine test_branch_bounded_const_index_off_by_one_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_bounded_const_index_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6844,10 +6549,7 @@ public machine test_branch_bounded_const_index_wrong_slice_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_bounded_const_index_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6857,10 +6559,7 @@ public machine test_branch_bounded_const_index_wrong_polarity_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_bounded_const_index_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6975,10 +6674,7 @@ public machine test_affine_entry_window_sub_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_affine_entry_window_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -6988,10 +6684,7 @@ public machine test_affine_entry_window_strict_add_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_affine_entry_window_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7001,10 +6694,7 @@ public machine test_affine_entry_window_nonstrict_add_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_affine_entry_window_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7014,10 +6704,7 @@ public machine test_affine_entry_window_wrong_slice_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_affine_entry_window_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7037,13 +6724,7 @@ machine build_guarded_join_diff_window_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u8_ty);
     let win_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 79u32, 0u32, 0u32);
     _ = |types|::set_sym_type_at(@mutable program.types, 79, test_type_u16(win_ty));
     |ir|::init_lowered_program(program);
@@ -7145,10 +6826,7 @@ public machine test_guarded_join_diff_window_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_join_diff_window_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7158,10 +6836,7 @@ public machine test_guarded_join_diff_window_missing_guard_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_join_diff_window_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7171,10 +6846,7 @@ public machine test_guarded_join_diff_window_wrong_slice_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_join_diff_window_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7325,10 +6997,7 @@ public machine test_diff_bound_field_order_call_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_diff_bound_field_order_call_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7338,10 +7007,7 @@ public machine test_diff_bound_field_order_call_wrong_field_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_diff_bound_field_order_call_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7351,10 +7017,7 @@ public machine test_diff_bound_field_order_call_wrong_record_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_diff_bound_field_order_call_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7370,13 +7033,7 @@ machine build_boundary_call_diff_field_order_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u8_ty);
     let win_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 83u32, 0u32, 0u32);
     let mut_win_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, win_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
     _ = |types|::set_sym_type_at(@mutable program.types, 83, test_type_u16(win_ty));
@@ -7558,10 +7215,7 @@ public machine test_boundary_call_diff_field_order_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_boundary_call_diff_field_order_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7571,10 +7225,7 @@ public machine test_boundary_call_diff_field_order_mutated_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_boundary_call_diff_field_order_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7592,20 +7243,8 @@ machine build_deferred_single_use_local_loan_program(
     |fixture_types|::seed(@mutable program.types);
     let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 85u32, 0u32, 0u32);
     let mut_box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
-    let shared_u64_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        |types|::TYPE_U64,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
-    let mut_u64_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        |types|::TYPE_U64,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let shared_u64_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |types|::TYPE_U64);
+    let mut_u64_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |types|::TYPE_U64);
     _ = |types|::set_sym_type_at(@mutable program.types, 85, test_type_u16(box_ty));
     |ir|::init_lowered_program(program);
     |ir|::set_record_at(program, 84u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
@@ -7699,10 +7338,7 @@ public machine test_deferred_single_use_local_loan_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_deferred_single_use_local_loan_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7712,10 +7348,7 @@ public machine test_deferred_single_use_local_loan_reused_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_deferred_single_use_local_loan_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7725,10 +7358,7 @@ public machine test_deferred_single_use_local_loan_escaping_return_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_deferred_single_use_local_loan_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7746,13 +7376,7 @@ machine build_compound_or_transitive_window_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
     |ir|::init_lowered_program(program);
 
     let p_pool: u32 = |ir|::append_local(program, 1060u32, shared_slice_ty, true, false);
@@ -7837,10 +7461,7 @@ public machine test_compound_or_transitive_window_bound_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_compound_or_transitive_window_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7850,10 +7471,7 @@ public machine test_compound_or_transitive_window_bound_broken_chain_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_compound_or_transitive_window_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7863,10 +7481,7 @@ public machine test_compound_or_transitive_window_bound_wrong_polarity_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_compound_or_transitive_window_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -7884,13 +7499,7 @@ machine build_linear_relation_rhs_order_call_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
     |ir|::init_lowered_program(program);
 
     // Machine 0 (caller): (raw: @[u8], start: u64, pos: u64, len: u64) -> u64
@@ -8011,10 +7620,7 @@ public machine test_linear_relation_rhs_order_call_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_linear_relation_rhs_order_call_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8024,10 +7630,7 @@ public machine test_linear_relation_rhs_order_call_equality_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_linear_relation_rhs_order_call_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8037,10 +7640,7 @@ public machine test_linear_relation_rhs_order_call_nonzero_const_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_linear_relation_rhs_order_call_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8050,10 +7650,7 @@ public machine test_linear_relation_rhs_order_call_missing_upper_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_linear_relation_rhs_order_call_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8073,13 +7670,7 @@ machine build_flipped_linear_equality_call_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
     |ir|::init_lowered_program(program);
 
     // Machine 0 (caller): (raw: @[u8], position: u64, length: u64) -> u64
@@ -8206,10 +7797,7 @@ public machine test_flipped_linear_equality_call_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_flipped_linear_equality_call_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8219,10 +7807,7 @@ public machine test_flipped_linear_equality_call_overshoot_const_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_flipped_linear_equality_call_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8232,10 +7817,7 @@ public machine test_flipped_linear_equality_call_inequality_guard_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_flipped_linear_equality_call_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8245,10 +7827,7 @@ public machine test_flipped_linear_equality_call_callee_equality_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_flipped_linear_equality_call_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8258,10 +7837,7 @@ public machine test_flipped_linear_equality_call_missing_upper_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_flipped_linear_equality_call_program(@mutable program, 4u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8279,13 +7855,7 @@ machine build_indirect_linear_slice_index_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
     |ir|::init_lowered_program(program);
 
     // Machine 0: (raw: @[u8], name: @[u8], start: u64, position: u64, entry_length: u64) -> u8
@@ -8382,10 +7952,7 @@ public machine test_indirect_linear_slice_index_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_indirect_linear_slice_index_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8395,10 +7962,7 @@ public machine test_indirect_linear_slice_index_nonstrict_cursor_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_indirect_linear_slice_index_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8408,10 +7972,7 @@ public machine test_indirect_linear_slice_index_missing_slice_upper_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_indirect_linear_slice_index_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8421,10 +7982,7 @@ public machine test_indirect_linear_slice_index_nonzero_const_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_indirect_linear_slice_index_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8443,13 +8001,7 @@ machine build_guarded_then_in_guards_call_program(
     reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
     |ir|::init_lowered_program(program);
 
     // Machine 0 (caller): (raw: @[u8], name: @[u8], start: u64, position: u64, entry_length: u64) -> u64
@@ -8569,10 +8121,7 @@ public machine test_guarded_then_in_guards_call_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_then_in_guards_call_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8582,10 +8131,7 @@ public machine test_guarded_then_in_guards_call_missing_upper_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_then_in_guards_call_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8595,10 +8141,7 @@ public machine test_guarded_then_in_guards_call_equality_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_then_in_guards_call_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8608,10 +8151,7 @@ public machine test_guarded_then_in_guards_call_nonstrict_strict_goal_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_then_in_guards_call_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8631,13 +8171,7 @@ machine build_strict_length_bound_program(
     let state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 62u32, 0u32, 0u32);
     let mut_state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, state_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
     let slice_i32_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_I32, 0u32, 0u32);
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_i32_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_i32_ty);
     |ir|::init_lowered_program(program);
     |ir|::set_record_at(program, 61u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     _ = |types|::set_sym_type_at(@mutable program.types, 180, test_type_u16(|types|::TYPE_U64));
@@ -8734,10 +8268,7 @@ public machine test_strict_length_bound_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_length_bound_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8747,10 +8278,7 @@ public machine test_strict_length_bound_nonstrict_caller_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_length_bound_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8760,10 +8288,7 @@ public machine test_strict_length_bound_weak_callee_index_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_length_bound_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8773,10 +8298,7 @@ public machine test_strict_length_bound_mutated_field_index_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_length_bound_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8799,13 +8321,7 @@ machine build_shifted_length_bound_program(
     let state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 63u32, 0u32, 0u32);
     let mut_state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, state_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
     let slice_i32_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_I32, 0u32, 0u32);
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_i32_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_i32_ty);
     |ir|::init_lowered_program(program);
     |ir|::set_record_at(program, 62u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     _ = |types|::set_sym_type_at(@mutable program.types, 182, test_type_u16(|types|::TYPE_U64));
@@ -8925,10 +8441,7 @@ public machine test_shifted_length_bound_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 0u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8938,10 +8451,7 @@ public machine test_shifted_length_bound_nonstrict_caller_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 1u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8951,10 +8461,7 @@ public machine test_shifted_length_bound_delta_two_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 2u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8964,10 +8471,7 @@ public machine test_shifted_length_bound_strict_callee_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 3u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8977,10 +8481,7 @@ public machine test_shifted_length_bound_mut_ref_param_admits()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 4u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict));
-    |checks|::verdict_release(move verdict);
+    expect_admitted(@program);
     |ir|::lowered_program_release(move program);
 }
 
@@ -8990,10 +8491,7 @@ public machine test_shifted_length_bound_mut_ref_param_written_refuses()
     reaches |vm|::OsPageMemory {
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 5u8);
-    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    |checks|::verdict_release(move verdict);
+    expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |ir|::lowered_program_release(move program);
 }
 
@@ -9346,13 +8844,7 @@ machine build_branch_collection_length_sum_program(
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
 
     // Machine 1: callee(off: u64, count: u64) requires count + off <= 64
     let callee_off: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
@@ -9463,13 +8955,7 @@ machine build_result_upper_sentinel_program(
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
     let sentinel: u64 = 18446744073709551615u64;
     let ret_sentinel: u64 = match mode == 1u8 {
         true -> 18446744073709551614u64,
@@ -9845,13 +9331,7 @@ machine build_nested_case_index_window_program(
     let ref_sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, sum_ty, |types|::REF_ACCESS_SHARED, 0u32);
     let entry_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 20u32, 0u32, 0u32);
     let slice_entry_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, entry_ty, 0u32, 0u32);
-    let ref_entries_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_entry_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let ref_entries_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_entry_ty);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let ref_bytes_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8_ty, |types|::REF_ACCESS_SHARED, 0u32);
 
@@ -10178,13 +9658,7 @@ machine build_immutable_projected_field_across_call_program(
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
     let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 41u32, 0u32, 0u32);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u8_ty);
 
     _ = |types|::set_sym_type_at(@mutable program.types, 39, test_type_u16(inner_ty));
     _ = |types|::set_sym_type_at(@mutable program.types, 40, test_type_u16(outer_ty));
@@ -10334,21 +9808,9 @@ machine build_slice_elem_mutation_preserves_length_program(
     |fixture_types|::seed(@mutable program.types);
     let elem_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
     let slice_elem_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, elem_ty, 0u32, 0u32);
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_elem_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_elem_ty);
     let mut_elem_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, elem_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
-    let mut_ref_mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        mut_slice_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_ref_mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, mut_slice_ty);
     let slabs_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 41u32, 0u32, 0u32);
     let mut_slabs_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slabs_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
 
@@ -10629,39 +10091,15 @@ machine build_shared_ref_aggregate_temp_borrow_program(
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let checked_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
-    let mut_checked_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        checked_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_checked_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, checked_ty);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u8_ty);
     _ = |types|::set_pool_length_at(@mutable program.types.pool, 0, |types|::FixedArrayLength::Literal { value: 32u64 });
     program.types.pool.length_count = 1u32;
     let arr_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_ARRAY, |types|::TYPE_U8, 1u32, 0u32);
     let product_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 41u32, 0u32, 0u32);
-    let mut_product_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        product_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let mut_product_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, product_ty);
     let origin_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 42u32, 0u32, 0u32);
 
     let origin_field_ty: u32 = match mode == 1u8 {
@@ -10814,13 +10252,7 @@ machine build_disjoint_nested_field_write_under_loan_program(
     program.types.pool.length_count = 1u32;
     let arr_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_ARRAY, |types|::TYPE_U64, 1u32, 0u32);
     let slice_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u64_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u64_ty);
     let snap_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
     let ws_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 41u32, 0u32, 0u32);
     let mut_ws_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, ws_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -10921,28 +10353,10 @@ machine build_inline_shared_ref_agg_call_peel_program(
     program.types.pool.length_count = 1u32;
     let arr_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_ARRAY, |types|::TYPE_U64, 1u32, 0u32);
     let slice_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u64_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u64_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u64_ty);
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u64_ty);
     let report_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
-    let shared_report_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        report_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_report_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, report_ty);
     let mut_report_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, report_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
     let child_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 41u32, 0u32, 0u32);
     let shared_child_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, child_ty, |types|::REF_ACCESS_SHARED, 0u32);
@@ -11117,13 +10531,7 @@ machine build_sub_from_length_window_stop_program(
     //   mode 3 (negative): exact sub from DIFFERENT slice `@manifest[..logical.length - k]` -> refused INDEX_OUT_OF_BOUNDS
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u8_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
     |ir|::init_lowered_program(program);
 
     let p_manifest: u32 = |ir|::append_local(program, 70u32, shared_slice_ty, true, false);
@@ -11236,20 +10644,8 @@ machine build_transitive_param_order_window_program(
     //   mode 2 (negative): reversed edge (scratch <= count && scratch <= identities.length) -> refused INDEX_OUT_OF_BOUNDS
     |fixture_types|::seed(@mutable program.types);
     let slice_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
-    let mut_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u64_ty,
-        |types|::REF_ACCESS_MUTABLE,
-        0u32
-    );
-    let shared_slice_ty: u32 = |fixture_types|::intern_type(
-        @mutable program.types.pool,
-        |types|::TY_KIND_REFERENCE,
-        slice_u64_ty,
-        |types|::REF_ACCESS_SHARED,
-        0u32
-    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u64_ty);
+    let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u64_ty);
     |ir|::init_lowered_program(program);
 
     let p_ids: u32 = |ir|::append_local(program, 80u32, mut_slice_ty, true, false);
@@ -12497,13 +11893,7 @@ public machine check_stage06_dynamic_block_and_worklist_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap {
         mutable program: |ir|::LoweredProgram = s06_test_make_program();
-        let ref_u8: u32 = |fixture_types|::intern_type(
-            @mutable program.types.pool,
-            |types|::TY_KIND_REFERENCE,
-            |types|::TYPE_U8,
-            |types|::REF_ACCESS_SHARED,
-            0u32
-        );
+        let ref_u8: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |types|::TYPE_U8);
         |ir|::init_lowered_program(@mutable program);
         let p0: u32 = |ir|::append_local(@mutable program, 1u32, ref_u8, true, false);
         let p1: u32 = |ir|::append_local(@mutable program, 2u32, ref_u8, true, false);
