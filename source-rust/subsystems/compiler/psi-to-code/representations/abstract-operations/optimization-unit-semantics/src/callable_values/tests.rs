@@ -58,7 +58,7 @@ fn function(
             parameters: Vec::new(),
             operations,
         }],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     }
 }

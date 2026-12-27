@@ -439,8 +439,8 @@ pub(crate) fn seal_execution_plan_taking(
         borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
         publication: target.publication.clone(),
         proved_value_ranges: std::mem::take(&mut target.proved_value_ranges),
-        place_facts: std::mem::take(&mut target.place_facts),
-        inlined_origins: std::mem::take(&mut target.inlined_origins),
+        place_facts: std::sync::Arc::clone(&target.place_facts),
+        inlined_origins: std::sync::Arc::clone(&target.inlined_origins),
     };
     legalized_operations::PreparedExecutionPlan::seal(plan, legalization_validator_identity())
         .map_err(|reason| LegalizationError::CallableValueProvenance { reason })
@@ -474,8 +474,8 @@ pub(crate) fn seal_execution_plan(
         borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
         publication: target.publication.clone(),
         proved_value_ranges: target.proved_value_ranges.clone(),
-        place_facts: target.place_facts.clone(),
-        inlined_origins: target.inlined_origins.clone(),
+        place_facts: std::sync::Arc::clone(&target.place_facts),
+        inlined_origins: std::sync::Arc::clone(&target.inlined_origins),
     };
     legalized_operations::PreparedExecutionPlan::seal(plan, legalization_validator_identity())
         .map_err(|reason| LegalizationError::CallableValueProvenance { reason })

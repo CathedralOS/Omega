@@ -1321,8 +1321,8 @@ mod tests {
             borrowed_storage_layouts: Default::default(),
             publication: Default::default(),
             proved_value_ranges: Default::default(),
-            place_facts: Vec::new(),
-            inlined_origins: Vec::new(),
+            place_facts: Default::default(),
+            inlined_origins: Default::default(),
         };
         let geometry =
             crate::preparation::native_geometry::NativeGeometry::new(&[], target.target).unwrap();
@@ -1444,8 +1444,8 @@ mod tests {
             borrowed_storage_layouts: Default::default(),
             publication: Default::default(),
             proved_value_ranges: Default::default(),
-            place_facts: Vec::new(),
-            inlined_origins: Vec::new(),
+            place_facts: Default::default(),
+            inlined_origins: Default::default(),
         };
         let geometry =
             crate::preparation::native_geometry::NativeGeometry::new(&[], target.target).unwrap();

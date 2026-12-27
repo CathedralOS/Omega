@@ -322,7 +322,7 @@ mod incoming_calls {
                                 ],
                             ),
                         ],
-                        place_facts: Vec::new(),
+                        place_facts: Default::default(),
                         inlined_origins: Default::default(),
                     }],
                 }

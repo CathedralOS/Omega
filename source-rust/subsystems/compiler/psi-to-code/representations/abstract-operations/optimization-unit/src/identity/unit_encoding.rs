@@ -482,17 +482,17 @@ fn encode_function(bytes: &mut CanonicalBytes, function: &abstract_operations::A
         }
         bytes.boolean(fact.escapes_address);
     });
-    bytes.slice(&inlined_origins.operations, |bytes, row| {
+    bytes.slice(inlined_origins.operations(), |bytes, row| {
         bytes.id(row.operation);
         bytes.id(row.origin_machine);
         bytes.id(row.origin_operation);
     });
-    bytes.slice(&inlined_origins.edges, |bytes, row| {
+    bytes.slice(inlined_origins.edges(), |bytes, row| {
         bytes.id(row.edge);
         bytes.id(row.origin_machine);
         bytes.id(row.origin_edge);
     });
-    bytes.slice(&inlined_origins.blocks, |bytes, row| {
+    bytes.slice(inlined_origins.blocks(), |bytes, row| {
         bytes.id(row.block);
         bytes.id(row.origin_machine);
         bytes.id(row.origin_block);

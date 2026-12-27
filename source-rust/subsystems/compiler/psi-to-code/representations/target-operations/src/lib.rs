@@ -32,11 +32,18 @@ pub struct TargetOperationPlan {
     pub borrowed_storage_layouts: runtime_abi::NativeBorrowedStorageLayouts, // Native storage geometry of borrowed boundary inputs and owned roots reached by foreign calls.
     pub publication: target_vocabulary::NativePublicationFacts,
     pub proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
-    pub place_facts: Vec<(MachineId, Vec<operation_operands::place_facts::PlaceFact>)>,
-    pub inlined_origins: Vec<(
-        MachineId,
-        operation_operands::place_facts::InlinedProvenanceOrigins,
-    )>,
+    pub place_facts: std::sync::Arc<
+        [(
+            MachineId,
+            std::sync::Arc<[operation_operands::place_facts::PlaceFact]>,
+        )],
+    >,
+    pub inlined_origins: std::sync::Arc<
+        [(
+            MachineId,
+            operation_operands::place_facts::InlinedProvenanceOrigins,
+        )],
+    >,
 }
 
 impl TargetOperationPlan {

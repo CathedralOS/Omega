@@ -2972,7 +2972,7 @@ fn attribute_inlined_obligations(
         return;
     }
     if let (Some(origins), Some(operation_id)) = (inlined_origins, current_operation_id)
-        && !origins.obligations.is_empty()
+        && !origins.obligations().is_empty()
     {
         let trailing = provenance.obligations.split_off(start_index);
         for obligation in trailing {
@@ -3036,8 +3036,8 @@ mod provenance_tests {
         let real_callee_obl = ObligationId::new(42).unwrap();
         let real_outer_obl = ObligationId::new(43).unwrap();
 
-        let mut origins = InlinedProvenanceOrigins {
-            operations: vec![
+        let mut origins = InlinedProvenanceOrigins::from_parts(
+            vec![
                 InlinedOperationOrigin {
                     operation: materialized_copy_op,
                     origin_machine: caller_machine,
@@ -3049,9 +3049,9 @@ mod provenance_tests {
                     origin_operation: callee_source_op,
                 },
             ],
-            edges: Vec::new(),
-            blocks: Vec::new(),
-            obligations: vec![
+            Vec::new(),
+            Vec::new(),
+            vec![
                 InlinedObligationOrigin {
                     operation: materialized_copy_op,
                     obligation: synthetic_caller_obl,
@@ -3066,9 +3066,8 @@ mod provenance_tests {
                     origin_operation: caller_call_op,
                     origin_obligation: real_outer_obl,
                 },
-            ]
-            .into(),
-        };
+            ],
+        );
         origins.sort_and_dedup();
 
         // Synthesized caller copy rewrites synthetic obligation back to the caller's sealed ID.
@@ -3148,14 +3147,16 @@ mod provenance_tests {
         // are `None`; attribute their obligations via `resolve_edge`.
         let merged_edge = EdgeId::new(41).unwrap();
         let origin_edge = EdgeId::new(2).unwrap();
-        let mut edge_origins = InlinedProvenanceOrigins {
-            edges: vec![operation_operands::place_facts::InlinedEdgeOrigin {
+        let mut edge_origins = InlinedProvenanceOrigins::from_parts(
+            Vec::new(),
+            vec![operation_operands::place_facts::InlinedEdgeOrigin {
                 edge: merged_edge,
                 origin_machine: callee_machine,
                 origin_edge,
             }],
-            ..Default::default()
-        };
+            Vec::new(),
+            Vec::new(),
+        );
         edge_origins.sort_and_dedup();
         let mut edge_prov =
             SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {

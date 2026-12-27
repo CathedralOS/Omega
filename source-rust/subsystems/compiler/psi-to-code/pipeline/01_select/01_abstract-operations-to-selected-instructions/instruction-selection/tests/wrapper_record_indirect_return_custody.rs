@@ -204,7 +204,7 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
                 return_op,
             ],
         )],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     };
     let abstract_plan = plan(names, types, function);

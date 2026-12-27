@@ -156,7 +156,7 @@ fn classify_structural_type_depth(
 pub fn compute_function_place_facts(
     function: &AbstractFunction,
     structural_types: &[StructuralTypeDeclaration],
-) -> Vec<PlaceFact> {
+) -> std::sync::Arc<[PlaceFact]> {
     let mut facts: Vec<PlaceFact> = Vec::new();
     const INLINE_PLACE_LIMIT: usize = 16;
     const EMPTY_PLACE_SLOT: u32 = u32::MAX;
@@ -610,7 +610,7 @@ pub fn compute_function_place_facts(
             facts[index].escapes_address = true;
         }
     }
-    facts
+    facts.into()
 }
 
 #[cfg(test)]
@@ -728,7 +728,7 @@ mod tests {
             entry_claims: std::sync::Arc::from([]),
             block_entry_claims: std::sync::Arc::from([]),
             published_service_ceiling: std::sync::Arc::from([]),
-            place_facts: Vec::new(),
+            place_facts: Default::default(),
             inlined_origins: Default::default(),
             blocks: vec![AbstractBlock {
                 block: entry_block,
@@ -997,7 +997,7 @@ mod tests {
             entry_claims: std::sync::Arc::from([]),
             block_entry_claims: std::sync::Arc::from([]),
             published_service_ceiling: std::sync::Arc::from([]),
-            place_facts: Vec::new(),
+            place_facts: Default::default(),
             inlined_origins: Default::default(),
             blocks: vec![AbstractBlock {
                 block: entry_block,

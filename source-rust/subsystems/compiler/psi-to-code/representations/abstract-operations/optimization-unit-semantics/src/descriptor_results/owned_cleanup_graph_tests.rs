@@ -60,7 +60,7 @@ fn function(
         block_entry_claims: std::sync::Arc::from([]),
         published_service_ceiling: std::sync::Arc::from([]),
         blocks,
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     }
 }
@@ -498,7 +498,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
                 },
             ],
         )],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     };
 
@@ -548,7 +548,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
                 },
             ],
         )],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     };
 
@@ -699,7 +699,7 @@ fn indexed_module_call_with_complete_contents_preserves_sibling_stored_reference
                 cleanup_actions: Vec::new(),
             }],
         )],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     };
 
@@ -756,7 +756,7 @@ fn indexed_module_call_with_complete_contents_preserves_sibling_stored_reference
                 },
             ],
         )],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     };
 

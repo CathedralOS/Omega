@@ -148,7 +148,7 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         block_entry_claims: std::sync::Arc::from([]),
         published_service_ceiling: std::sync::Arc::from([]),
         blocks: vec![entry(1, vec![establish_op, return_op])],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     };
     let abstract_plan = plan(names, types, function);

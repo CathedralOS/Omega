@@ -2279,7 +2279,7 @@ pub fn prune_unreachable_functions_after_abstract_inlining(
         let mut inlined_obligations: Vec<(MachineId, ObligationId)> = Vec::new();
         for function in &plan.functions {
             let origins = &function.inlined_origins;
-            for row in &origins.operations {
+            for row in origins.operations() {
                 if surviving_machines
                     .binary_search(&row.origin_machine)
                     .is_err()
@@ -2287,7 +2287,7 @@ pub fn prune_unreachable_functions_after_abstract_inlining(
                     inlined_operations.push((row.origin_machine, row.origin_operation));
                 }
             }
-            for row in &origins.edges {
+            for row in origins.edges() {
                 if surviving_machines
                     .binary_search(&row.origin_machine)
                     .is_err()
@@ -2295,7 +2295,7 @@ pub fn prune_unreachable_functions_after_abstract_inlining(
                     inlined_edges.push((row.origin_machine, row.origin_edge));
                 }
             }
-            for row in &origins.blocks {
+            for row in origins.blocks() {
                 if surviving_machines
                     .binary_search(&row.origin_machine)
                     .is_err()
@@ -2303,7 +2303,7 @@ pub fn prune_unreachable_functions_after_abstract_inlining(
                     inlined_blocks.push((row.origin_machine, row.origin_block));
                 }
             }
-            for row in origins.obligations.iter() {
+            for row in origins.obligations() {
                 if surviving_machines
                     .binary_search(&row.origin_machine)
                     .is_err()

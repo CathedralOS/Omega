@@ -915,8 +915,8 @@ mod tests {
             publication: Default::default(),
             execution: None,
             proved_value_ranges: ProvedValueRanges::empty(),
-            place_facts: Vec::new(),
-            inlined_origins: Vec::new(),
+            place_facts: Default::default(),
+            inlined_origins: Default::default(),
         };
 
         let op = |operand, virtual_register, access| SelectedOperand {

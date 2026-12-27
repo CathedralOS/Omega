@@ -468,7 +468,7 @@ fn build_two_loop_function(
         block_entry_claims: std::sync::Arc::from([]),
         published_service_ceiling: std::sync::Arc::from([]),
         blocks,
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     }
 }
@@ -1217,7 +1217,7 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
                 },
             ],
         }],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     };
 
@@ -1418,7 +1418,7 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
                 ],
             },
         ],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     };
 
@@ -1615,7 +1615,7 @@ fn build_tail_chained_machines(shift_l2_read: bool) -> Vec<AbstractFunction> {
                 }],
             },
         ],
-        place_facts: Vec::new(),
+        place_facts: Default::default(),
         inlined_origins: Default::default(),
     };
 

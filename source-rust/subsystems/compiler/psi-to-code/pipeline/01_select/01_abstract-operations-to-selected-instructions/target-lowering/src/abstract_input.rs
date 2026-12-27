@@ -327,19 +327,19 @@ fn retain_obligation_origins(
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }
-        for row in &function.inlined_origins.operations {
+        for row in function.inlined_origins.operations() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_operations.push((row.origin_machine, row.origin_operation));
                 inlined_machines.push(row.origin_machine);
             }
         }
-        for row in &function.inlined_origins.edges {
+        for row in function.inlined_origins.edges() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_edges.push((row.origin_machine, row.origin_edge));
                 inlined_machines.push(row.origin_machine);
             }
         }
-        for row in function.inlined_origins.obligations.iter() {
+        for row in function.inlined_origins.obligations() {
             if lowered_machines.binary_search(&row.origin_machine).is_err() {
                 inlined_obligations.push((row.origin_machine, row.origin_obligation));
                 inlined_machines.push(row.origin_machine);
@@ -1409,25 +1409,25 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
     );
     caller_fn
         .inlined_origins
-        .operations
-        .push(InlinedOperationOrigin {
+        .push_operation(InlinedOperationOrigin {
             operation: op(100),
             origin_machine: pruned_id,
             origin_operation: op(10),
         });
-    caller_fn.inlined_origins.edges.push(InlinedEdgeOrigin {
+    caller_fn.inlined_origins.push_edge(InlinedEdgeOrigin {
         edge: edge(101),
         origin_machine: pruned_id,
         origin_edge: edge(11),
     });
-    caller_fn.inlined_origins.obligations = vec![InlinedObligationOrigin {
-        operation: op(102),
-        obligation: ObligationId::new(102).unwrap(),
-        origin_machine: pruned_id,
-        origin_operation: op(10),
-        origin_obligation: inlined_ensures_obl,
-    }]
-    .into();
+    caller_fn
+        .inlined_origins
+        .push_obligation(InlinedObligationOrigin {
+            operation: op(102),
+            obligation: ObligationId::new(102).unwrap(),
+            origin_machine: pruned_id,
+            origin_operation: op(10),
+            origin_obligation: inlined_ensures_obl,
+        });
 
     let mut abstract_plan = plan(
         TerminalIdentityTableBuilder::default(),
