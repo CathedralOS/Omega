@@ -229,15 +229,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
 /// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 pub(crate) fn capture_provider_selection_from_side_tables(
     scope_ctx: super::SideTableProviderScope<'_>,
-    selection: &SideTableProviderSelection,
-    subject_application: Option<(
-        crate::declaration_selection::product_operands::ProductStaticOperandGraph,
-        String,
-    )>,
-    provider_application: Option<(
-        crate::declaration_selection::product_operands::ProductStaticOperandGraph,
-        String,
-    )>,
+    selection: SideTableProviderSelection,
     composition_mode: super::CompositionMode,
     origin: crate::declaration_selection::BuildSelectionOrigin,
 ) -> Result<RetainedProviderSelection, String> {
@@ -287,28 +279,51 @@ pub(crate) fn capture_provider_selection_from_side_tables(
     };
     let subject_anchor = anchor(selection.subject.symbol, &selection.subject.path)?;
     let provider_anchor = anchor(selection.provider.symbol, &selection.provider.path)?;
-    let captured_subject_app = subject_application
-        .map(|(graph, identity)| {
-            retained_application::capture_from_side_tables(graph, sources, identity)
-        })
-        .transpose()?;
-    let captured_provider_app = provider_application
-        .map(|(graph, identity)| {
-            retained_application::capture_from_side_tables(graph, sources, identity)
-        })
-        .transpose()?;
+    let (subject_identity, captured_subject_app) = selection.subject.into_retained(sources)?;
+    let (provider_identity, captured_provider_app) = selection.provider.into_retained(sources)?;
     Ok(RetainedProviderSelection {
         subject: RetainedProviderSubject::Declaration {
             declaration: subject_anchor,
-            identity: selection.subject.path.clone(),
+            identity: subject_identity,
             application: captured_subject_app,
         },
         provider: provider_anchor,
         record_constants: Vec::new(),
-        provider_identity: selection.provider.path.clone(),
+        provider_identity,
         provider_application: captured_provider_app,
         target: selection.target,
         composition_mode,
         origin,
     })
+}
+
+impl super::record::SideTableProviderSelectionIdentity {
+    /// Validation has finished. Reuse the operand storage while renumbering
+    /// spans, preserving any independent readers of the original application.
+    pub(crate) fn into_retained(
+        self,
+        sources: &crate::source_inputs::SourceMap,
+    ) -> Result<
+        (
+            Box<str>,
+            Option<retained_product_selections::RetainedProductApplication>,
+        ),
+        String,
+    > {
+        let application = match (self.application_graph, self.application) {
+            (Some(graph), Some(name)) => Some(retained_application::capture_from_side_tables(
+                std::sync::Arc::unwrap_or_clone(graph),
+                sources,
+                name.into_string(),
+            )?),
+            (None, None) => None,
+            _ => {
+                return Err(format!(
+                    "provider selection `{}` has an incomplete static application",
+                    self.path
+                ));
+            }
+        };
+        Ok((self.path, application))
+    }
 }
