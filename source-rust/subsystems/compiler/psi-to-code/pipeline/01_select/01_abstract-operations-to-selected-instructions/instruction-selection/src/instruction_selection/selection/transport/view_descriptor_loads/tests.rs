@@ -152,6 +152,66 @@ pub(super) fn make_view_function(
     }
 }
 
+fn use_op(operand: u16, reg: u32) -> SelectedOperand {
+    op(operand, reg, RegisterOperandAccess::Use)
+}
+
+fn def_op(operand: u16, reg: u32) -> SelectedOperand {
+    op(operand, reg, RegisterOperandAccess::Def)
+}
+
+fn res_vreg(id: u32, def_inst: u32, source_value: u64) -> VirtualRegister {
+    vreg(id, res_origin(def_inst, source_value))
+}
+
+fn res_origin(def_inst: u32, source_value: u64) -> VirtualRegisterOrigin {
+    VirtualRegisterOrigin::InstructionResult {
+        instruction: SelectedInstructionId(def_inst),
+        source_value: ValueId::new(source_value).unwrap(),
+    }
+}
+
+fn read_place_access(
+    inst_id: u32,
+    op_id: u64,
+    place: PlaceId,
+    byte_offset: u32,
+    byte_count: u32,
+) -> SelectedMemoryAccess {
+    SelectedMemoryAccess {
+        instruction: SelectedInstructionId(inst_id),
+        origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(op_id).unwrap()),
+        place,
+        role: SelectedMemoryAccessRole::ReadPlace,
+        byte_offset,
+        byte_count,
+    }
+}
+
+fn load64(id: u32, byte_offset: u32, base: u32, dst: u32) -> SelectedInstruction {
+    inst(
+        id,
+        SelectedInstructionKind::Load64 { byte_offset },
+        vec![use_op(0, base), def_op(1, dst)],
+    )
+}
+
+fn copy_i64(id: u32, src: u32, dst: u32) -> SelectedInstruction {
+    inst(
+        id,
+        SelectedInstructionKind::CopyI64,
+        vec![use_op(0, src), def_op(1, dst)],
+    )
+}
+
+fn wrap_add(id: u32, left: u32, right: u32, dst: u32) -> SelectedInstruction {
+    inst(
+        id,
+        SelectedInstructionKind::WrappingAddI64,
+        vec![use_op(0, left), use_op(1, right), def_op(2, dst)],
+    )
+}
+
 #[test]
 fn eliminates_dead_view_len_load_and_reuses_ptr_across_element_write() {
     let place = PlaceId::new(1).unwrap();
@@ -166,60 +226,21 @@ fn eliminates_dead_view_len_load_and_reuses_ptr_across_element_write() {
                 slot: FrameStorageSlotId::Local(slot),
                 byte_offset: 0,
             },
-            vec![op(0, 0, RegisterOperandAccess::Def)],
+            vec![def_op(0, 0)],
         ),
-        inst(
-            1,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            2,
-            SelectedInstructionKind::Load64 { byte_offset: 8 },
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            3,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Def),
-            ],
-        ),
+        copy_i64(1, 0, 1),
+        load64(2, 8, 1, 2),
+        load64(3, 0, 0, 3),
         inst(
             4,
             SelectedInstructionKind::Store {
                 byte_offset: 0,
                 byte_size: 8,
             },
-            vec![
-                op(0, 3, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 3), use_op(1, 3)],
         ),
-        inst(
-            5,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 4, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            6,
-            SelectedInstructionKind::WrappingAddI64,
-            vec![
-                op(0, 3, RegisterOperandAccess::Use),
-                op(1, 4, RegisterOperandAccess::Use),
-                op(2, 5, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(5, 0, 0, 4),
+        wrap_add(6, 3, 4, 5),
     ];
     let vregs = [(0, 0), (1, 1), (2, 2), (3, 3), (4, 5), (5, 6)]
         .into_iter()
@@ -242,22 +263,8 @@ fn eliminates_dead_view_len_load_and_reuses_ptr_across_element_write() {
             byte_offset: 0,
             byte_count: 16,
         },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(2),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 8,
-            byte_count: 8,
-        },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(3),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
+        read_place_access(2, 1, place, 8, 8),
+        read_place_access(3, 2, place, 0, 8),
         SelectedMemoryAccess {
             instruction: SelectedInstructionId(4),
             origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
@@ -266,14 +273,7 @@ fn eliminates_dead_view_len_load_and_reuses_ptr_across_element_write() {
             byte_offset: 0,
             byte_count: 8,
         },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(5),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(4).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
+        read_place_access(5, 4, place, 0, 8),
     ];
     let mut function = make_view_function(instructions, vregs, accesses, 5);
     cleanup(&mut function);
@@ -333,64 +333,18 @@ fn descriptor_write_and_call_invalidate_cached_view_ptr() {
                         slot: FrameStorageSlotId::Local(slot),
                         byte_offset: 0,
                     },
-                    vec![op(0, 0, RegisterOperandAccess::Def)],
+                    vec![def_op(0, 0)],
                 ),
-                inst(
-                    1,
-                    SelectedInstructionKind::Load64 { byte_offset: 0 },
-                    vec![
-                        op(0, 0, RegisterOperandAccess::Use),
-                        op(1, 1, RegisterOperandAccess::Def),
-                    ],
-                ),
+                load64(1, 0, 0, 1),
                 barrier,
-                inst(
-                    3,
-                    SelectedInstructionKind::Load64 { byte_offset: 0 },
-                    vec![
-                        op(0, 0, RegisterOperandAccess::Use),
-                        op(1, 2, RegisterOperandAccess::Def),
-                    ],
-                ),
-                inst(
-                    4,
-                    SelectedInstructionKind::WrappingAddI64,
-                    vec![
-                        op(0, 1, RegisterOperandAccess::Use),
-                        op(1, 2, RegisterOperandAccess::Use),
-                        op(2, 3, RegisterOperandAccess::Def),
-                    ],
-                ),
+                load64(3, 0, 0, 2),
+                wrap_add(4, 1, 2, 3),
             ];
             let vregs = vec![
-                vreg(
-                    0,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(0),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                ),
-                vreg(
-                    1,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(1),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                ),
-                vreg(
-                    2,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(3),
-                        source_value: ValueId::new(3).unwrap(),
-                    },
-                ),
-                vreg(
-                    3,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(4),
-                        source_value: ValueId::new(4).unwrap(),
-                    },
-                ),
+                res_vreg(0, 0, 1),
+                res_vreg(1, 1, 2),
+                res_vreg(2, 3, 3),
+                res_vreg(3, 4, 4),
             ];
             let mut accesses = vec![
                 SelectedMemoryAccess {
@@ -401,22 +355,8 @@ fn descriptor_write_and_call_invalidate_cached_view_ptr() {
                     byte_offset: 0,
                     byte_count: 16,
                 },
-                SelectedMemoryAccess {
-                    instruction: SelectedInstructionId(1),
-                    origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                    place,
-                    role: SelectedMemoryAccessRole::ReadPlace,
-                    byte_offset: 0,
-                    byte_count: 8,
-                },
-                SelectedMemoryAccess {
-                    instruction: SelectedInstructionId(3),
-                    origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
-                    place,
-                    role: SelectedMemoryAccessRole::ReadPlace,
-                    byte_offset: 0,
-                    byte_count: 8,
-                },
+                read_place_access(1, 1, place, 0, 8),
+                read_place_access(3, 3, place, 0, 8),
             ];
             if let Some(a) = barrier_access {
                 accesses.push(a);
@@ -433,10 +373,7 @@ fn descriptor_write_and_call_invalidate_cached_view_ptr() {
                 byte_offset: 0,
                 byte_size: 4,
             },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 0), use_op(1, 1)],
         ),
         Some(SelectedMemoryAccess {
             instruction: SelectedInstructionId(2),
@@ -490,7 +427,7 @@ fn tied_use_prevents_view_descriptor_ptr_substitution() {
         block: BlockId::new(1).unwrap(),
         place,
     };
-    let mut tied_def = op(2, 3, RegisterOperandAccess::Def);
+    let mut tied_def = def_op(2, 3);
     tied_def.tied_to = Some(1);
     let instructions = vec![
         inst(
@@ -499,32 +436,14 @@ fn tied_use_prevents_view_descriptor_ptr_substitution() {
                 slot: FrameStorageSlotId::Local(slot),
                 byte_offset: 0,
             },
-            vec![op(0, 0, RegisterOperandAccess::Def)],
+            vec![def_op(0, 0)],
         ),
-        inst(
-            1,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            2,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(1, 0, 0, 1),
+        load64(2, 0, 0, 2),
         inst(
             3,
             SelectedInstructionKind::WrappingAddI64,
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Use),
-                tied_def,
-            ],
+            vec![use_op(0, 1), use_op(1, 2), tied_def],
         ),
     ];
     let vregs = (0..4)
@@ -547,22 +466,8 @@ fn tied_use_prevents_view_descriptor_ptr_substitution() {
             byte_offset: 0,
             byte_count: 16,
         },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(1),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(2),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
+        read_place_access(1, 1, place, 0, 8),
+        read_place_access(2, 2, place, 0, 8),
     ];
     let mut function = make_view_function(instructions, vregs, accesses, 3);
     cleanup(&mut function);
@@ -580,56 +485,13 @@ fn tied_use_prevents_view_descriptor_ptr_substitution() {
 #[test]
 fn reuses_view_ptr_in_successor_block_through_entry_copy() {
     let place = PlaceId::new(1).unwrap();
-    let entry_instructions = vec![inst(
-        0,
-        SelectedInstructionKind::CopyI64,
-        vec![
-            op(0, 0, RegisterOperandAccess::Use),
-            op(1, 1, RegisterOperandAccess::Def),
-        ],
-    )];
+    let entry_instructions = vec![copy_i64(0, 0, 1)];
     let loop_instructions = vec![
-        inst(
-            2,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            3,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 2, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            4,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 4, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            5,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 4, RegisterOperandAccess::Use),
-                op(1, 5, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            6,
-            SelectedInstructionKind::WrappingAddI64,
-            vec![
-                op(0, 3, RegisterOperandAccess::Use),
-                op(1, 5, RegisterOperandAccess::Use),
-                op(2, 6, RegisterOperandAccess::Def),
-            ],
-        ),
+        copy_i64(2, 1, 2),
+        load64(3, 0, 2, 3),
+        copy_i64(4, 1, 4),
+        load64(5, 0, 4, 5),
+        wrap_add(6, 3, 5, 6),
     ];
     let mut vregs = vec![vreg(
         0,
@@ -648,22 +510,8 @@ fn reuses_view_ptr_in_successor_block_through_entry_copy() {
         ));
     }
     let accesses = vec![
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(3),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(5),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
+        read_place_access(3, 1, place, 0, 8),
+        read_place_access(5, 2, place, 0, 8),
     ];
     let mut function = make_view_function(entry_instructions, vregs, accesses, 6);
     let entry_block = function.blocks[0].id;
@@ -714,50 +562,18 @@ fn reuses_view_ptr_in_successor_block_through_entry_copy() {
 #[test]
 fn hoists_loop_descriptor_loads_across_a_backing_span_write() {
     let place = PlaceId::new(1).unwrap();
-    let entry_instructions = vec![inst(
-        0,
-        SelectedInstructionKind::CopyI64,
-        vec![
-            op(0, 0, RegisterOperandAccess::Use),
-            op(1, 1, RegisterOperandAccess::Def),
-        ],
-    )];
+    let entry_instructions = vec![copy_i64(0, 0, 1)];
     let loop_instructions = vec![
-        inst(
-            2,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            3,
-            SelectedInstructionKind::Load64 { byte_offset: 8 },
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            4,
-            SelectedInstructionKind::WrappingAddI64,
-            vec![
-                op(0, 2, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Use),
-                op(2, 4, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(2, 0, 1, 2),
+        load64(3, 8, 1, 3),
+        wrap_add(4, 2, 3, 4),
         inst(
             6,
             SelectedInstructionKind::Store {
                 byte_offset: 0,
                 byte_size: 1,
             },
-            vec![
-                op(0, 2, RegisterOperandAccess::Use),
-                op(1, 4, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 2), use_op(1, 4)],
         ),
     ];
     let mut vregs = vec![vreg(
@@ -791,22 +607,8 @@ fn hoists_loop_descriptor_loads_across_a_backing_span_write() {
             byte_offset: 0,
             byte_count: 1,
         },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(2),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(3),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 8,
-            byte_count: 8,
-        },
+        read_place_access(2, 1, place, 0, 8),
+        read_place_access(3, 2, place, 8, 8),
     ];
     let mut function = make_view_function(entry_instructions, vregs, accesses, 4);
     let loop_block = SelectedBlockId(1);
@@ -833,7 +635,7 @@ fn hoists_loop_descriptor_loads_across_a_backing_span_write() {
             instruction: inst(
                 5,
                 SelectedInstructionKind::ConditionalBranchZero,
-                vec![op(0, 4, RegisterOperandAccess::Use)],
+                vec![use_op(0, 4)],
             ),
             when_nonzero: selected_instructions::SelectedSuccessor {
                 role: selected_instructions::SelectedSuccessorRole::Semantic,
@@ -883,33 +685,16 @@ fn hoists_loop_descriptor_loads_across_a_backing_span_write() {
 #[test]
 fn does_not_hoist_when_descriptor_place_is_written() {
     let place = PlaceId::new(1).unwrap();
-    let entry_instructions = vec![inst(
-        0,
-        SelectedInstructionKind::CopyI64,
-        vec![
-            op(0, 0, RegisterOperandAccess::Use),
-            op(1, 1, RegisterOperandAccess::Def),
-        ],
-    )];
+    let entry_instructions = vec![copy_i64(0, 0, 1)];
     let loop_instructions = vec![
-        inst(
-            2,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(2, 0, 1, 2),
         inst(
             3,
             SelectedInstructionKind::Store {
                 byte_offset: 0,
                 byte_size: 8,
             },
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 1), use_op(1, 2)],
         ),
     ];
     let mut vregs = vec![vreg(
@@ -929,14 +714,7 @@ fn does_not_hoist_when_descriptor_place_is_written() {
         ));
     }
     let accesses = vec![
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(2),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
+        read_place_access(2, 1, place, 0, 8),
         SelectedMemoryAccess {
             instruction: SelectedInstructionId(3),
             origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
@@ -971,7 +749,7 @@ fn does_not_hoist_when_descriptor_place_is_written() {
             instruction: inst(
                 4,
                 SelectedInstructionKind::ConditionalBranchZero,
-                vec![op(0, 2, RegisterOperandAccess::Use)],
+                vec![use_op(0, 2)],
             ),
             when_nonzero: selected_instructions::SelectedSuccessor {
                 role: selected_instructions::SelectedSuccessorRole::Semantic,
@@ -1025,32 +803,15 @@ fn write_local_and_explicit_copy_bytes_do_not_block_entry_descriptor_hoisting() 
         block: BlockId::new(1).unwrap(),
         place: PlaceId::new(9).unwrap(),
     };
-    let entry_instructions = vec![inst(
-        0,
-        SelectedInstructionKind::CopyI64,
-        vec![
-            op(0, 0, RegisterOperandAccess::Use),
-            op(1, 1, RegisterOperandAccess::Def),
-        ],
-    )];
+    let entry_instructions = vec![copy_i64(0, 0, 1)];
     let loop_instructions = vec![
-        inst(
-            2,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(2, 0, 1, 2),
         // CopyBytes with an explicit WriteLocal destination writes only to
         // a function-local slot, never to the caller-owned entry descriptor.
         inst(
             3,
             SelectedInstructionKind::CopyBytes,
-            vec![
-                op(0, 2, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 2), use_op(1, 1)],
         ),
     ];
     let mut vregs = vec![vreg(
@@ -1070,14 +831,7 @@ fn write_local_and_explicit_copy_bytes_do_not_block_entry_descriptor_hoisting() 
         ));
     }
     let accesses = vec![
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(2),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
+        read_place_access(2, 1, place, 0, 8),
         SelectedMemoryAccess {
             instruction: SelectedInstructionId(3),
             origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
@@ -1112,7 +866,7 @@ fn write_local_and_explicit_copy_bytes_do_not_block_entry_descriptor_hoisting() 
             instruction: inst(
                 4,
                 SelectedInstructionKind::ConditionalBranchZero,
-                vec![op(0, 2, RegisterOperandAccess::Use)],
+                vec![use_op(0, 2)],
             ),
             when_nonzero: selected_instructions::SelectedSuccessor {
                 role: selected_instructions::SelectedSuccessorRole::Semantic,
@@ -1163,48 +917,23 @@ fn write_local_and_explicit_copy_bytes_do_not_block_entry_descriptor_hoisting() 
 fn packed_simd_explicit_writes_and_reg_ops_preserve_entry_descriptor_hoisting() {
     let build_case = |packed_write_place: Option<PlaceId>| {
         let descriptor_place = PlaceId::new(1).unwrap();
-        let entry_instructions = vec![inst(
-            0,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
-        )];
+        let entry_instructions = vec![copy_i64(0, 0, 1)];
         let loop_instructions = vec![
-            inst(
-                2,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Def),
-                ],
-            ),
+            load64(2, 0, 1, 2),
             inst(
                 3,
                 SelectedInstructionKind::PackedCmpEqU8x16,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Use),
-                    op(2, 1, RegisterOperandAccess::Use),
-                ],
+                vec![use_op(0, 2), use_op(1, 1), use_op(2, 1)],
             ),
             inst(
                 4,
                 SelectedInstructionKind::PackedBitOrU8x16Reg,
-                vec![
-                    op(0, 3, RegisterOperandAccess::Def),
-                    op(1, 2, RegisterOperandAccess::Use),
-                    op(2, 2, RegisterOperandAccess::Use),
-                ],
+                vec![def_op(0, 3), use_op(1, 2), use_op(2, 2)],
             ),
             inst(
                 5,
                 SelectedInstructionKind::PackedMovemaskU8x16,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Use),
-                ],
+                vec![use_op(0, 2), use_op(1, 1)],
             ),
         ];
         let mut vregs = vec![vreg(
@@ -1224,14 +953,7 @@ fn packed_simd_explicit_writes_and_reg_ops_preserve_entry_descriptor_hoisting() 
             ));
         }
         let mut accesses = vec![
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(2),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                place: descriptor_place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
+            read_place_access(2, 1, descriptor_place, 0, 8),
             SelectedMemoryAccess {
                 instruction: SelectedInstructionId(5),
                 origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
@@ -1276,7 +998,7 @@ fn packed_simd_explicit_writes_and_reg_ops_preserve_entry_descriptor_hoisting() 
                 instruction: inst(
                     6,
                     SelectedInstructionKind::ConditionalBranchZero,
-                    vec![op(0, 2, RegisterOperandAccess::Use)],
+                    vec![use_op(0, 2)],
                 ),
                 when_nonzero: selected_instructions::SelectedSuccessor {
                     role: selected_instructions::SelectedSuccessorRole::Semantic,
@@ -1355,14 +1077,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
     };
     let work_op = OperationId::new(77).unwrap();
     let make_load = |id: u32, addr_reg: u32, dst_reg: u32, with_work: bool| {
-        let mut i = inst(
-            id,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, addr_reg, RegisterOperandAccess::Use),
-                op(1, dst_reg, RegisterOperandAccess::Def),
-            ],
-        );
+        let mut i = load64(id, 0, addr_reg, dst_reg);
         if with_work {
             i.provenance = selected_instructions::SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
@@ -1388,7 +1103,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
             SelectedInstructionKind::MaterializeI64 {
                 value: semantic_vocabulary::IntegerValue::Unsigned(42),
             },
-            vec![op(0, 0, RegisterOperandAccess::Def)],
+            vec![def_op(0, 0)],
         ),
         inst(
             1,
@@ -1396,7 +1111,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
                 slot: FrameStorageSlotId::Local(slot),
                 byte_offset: 0,
             },
-            vec![op(0, 0, RegisterOperandAccess::Use)],
+            vec![use_op(0, 0)],
         ),
         inst(
             2,
@@ -1404,33 +1119,11 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
                 slot: FrameStorageSlotId::Local(slot),
                 byte_offset: 0,
             },
-            vec![op(0, 1, RegisterOperandAccess::Def)],
+            vec![def_op(0, 1)],
         ),
         make_load(3, 1, 2, true),
     ];
-    let call_free_vregs = vec![
-        vreg(
-            0,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(0),
-                source_value: ValueId::new(1).unwrap(),
-            },
-        ),
-        vreg(
-            1,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(2),
-                source_value: ValueId::new(2).unwrap(),
-            },
-        ),
-        vreg(
-            2,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(3),
-                source_value: ValueId::new(3).unwrap(),
-            },
-        ),
-    ];
+    let call_free_vregs = vec![res_vreg(0, 0, 1), res_vreg(1, 2, 2), res_vreg(2, 3, 3)];
     let mut call_free_fn =
         make_view_function(call_free_instructions, call_free_vregs, Vec::new(), 2);
     cleanup(&mut call_free_fn);
@@ -1459,7 +1152,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
                 SelectedInstructionKind::MaterializeI64 {
                     value: semantic_vocabulary::IntegerValue::Unsigned(42),
                 },
-                vec![op(0, 0, RegisterOperandAccess::Def)],
+                vec![def_op(0, 0)],
             ),
             inst(
                 1,
@@ -1467,7 +1160,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset: 0,
                 },
-                vec![op(0, 0, RegisterOperandAccess::Use)],
+                vec![use_op(0, 0)],
             ),
             inst(
                 2,
@@ -1475,7 +1168,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset: 0,
                 },
-                vec![op(0, 1, RegisterOperandAccess::Def)],
+                vec![def_op(0, 1)],
             ),
             make_load(3, 1, 2, first_load_has_work),
             inst(
@@ -1488,52 +1181,14 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
                 Vec::new(),
             ),
             make_load(5, 1, 3, false),
-            inst(
-                6,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Use),
-                    op(2, 4, RegisterOperandAccess::Def),
-                ],
-            ),
+            wrap_add(6, 2, 3, 4),
         ];
         let vregs = vec![
-            vreg(
-                0,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-            ),
-            vreg(
-                1,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(2),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-            ),
-            vreg(
-                2,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(3),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
-            vreg(
-                3,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(5),
-                    source_value: ValueId::new(4).unwrap(),
-                },
-            ),
-            vreg(
-                4,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(6),
-                    source_value: ValueId::new(5).unwrap(),
-                },
-            ),
+            res_vreg(0, 0, 1),
+            res_vreg(1, 2, 2),
+            res_vreg(2, 3, 3),
+            res_vreg(3, 5, 4),
+            res_vreg(4, 6, 5),
         ];
         make_view_function(instructions, vregs, Vec::new(), 4)
     };
@@ -1586,10 +1241,7 @@ fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge
     let mut b1_add = inst(
         3,
         SelectedInstructionKind::AddressOffset { byte_offset: 4 },
-        vec![
-            op(0, 0, RegisterOperandAccess::Use),
-            op(1, 2, RegisterOperandAccess::Def),
-        ],
+        vec![use_op(0, 0), def_op(1, 2)],
     );
     b1_add.provenance = selected_instructions::SelectedInstructionProvenance::from_data(
         selected_instructions::SelectedInstructionProvenanceData {
@@ -1610,53 +1262,20 @@ fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge
             SelectedInstructionKind::MaterializeI64 {
                 value: semantic_vocabulary::IntegerValue::Unsigned(10),
             },
-            vec![op(0, 0, RegisterOperandAccess::Def)],
+            vec![def_op(0, 0)],
         ),
         inst(
             1,
             SelectedInstructionKind::AddressOffset { byte_offset: 4 },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
+            vec![use_op(0, 0), def_op(1, 1)],
         ),
     ];
     let vregs = vec![
-        vreg(
-            0,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(0),
-                source_value: ValueId::new(1).unwrap(),
-            },
-        ),
-        vreg(
-            1,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(1),
-                source_value: ValueId::new(2).unwrap(),
-            },
-        ),
-        vreg(
-            2,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(3),
-                source_value: ValueId::new(3).unwrap(),
-            },
-        ),
-        vreg(
-            3,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(7),
-                source_value: ValueId::new(4).unwrap(),
-            },
-        ),
-        vreg(
-            4,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(4),
-                source_value: ValueId::new(5).unwrap(),
-            },
-        ),
+        res_vreg(0, 0, 1),
+        res_vreg(1, 1, 2),
+        res_vreg(2, 3, 3),
+        res_vreg(3, 7, 4),
+        res_vreg(4, 4, 5),
     ];
     let mut function = make_view_function(entry_insts, vregs, Vec::new(), 3);
     let ret_term = function.blocks[0].terminator.clone();
@@ -1664,7 +1283,7 @@ fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge
         instruction: inst(
             2,
             SelectedInstructionKind::ConditionalBranchZero,
-            vec![op(0, 1, RegisterOperandAccess::Use)],
+            vec![use_op(0, 1)],
         ),
         when_nonzero: make_succ(1, 2),
         when_zero: make_succ(2, 3),
@@ -1672,18 +1291,7 @@ fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge
     function.blocks.push(SelectedBlock {
         id: SelectedBlockId(1),
         origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-        instructions: vec![
-            b1_add,
-            inst(
-                4,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 0, RegisterOperandAccess::Use),
-                    op(2, 4, RegisterOperandAccess::Def),
-                ],
-            ),
-        ],
+        instructions: vec![b1_add, wrap_add(4, 2, 0, 4)],
         terminator: SelectedTerminator::Jump {
             instruction: inst(5, SelectedInstructionKind::Jump, Vec::new()),
             successor: make_succ(3, 4),
@@ -1712,10 +1320,7 @@ fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge
         instructions: vec![inst(
             7,
             SelectedInstructionKind::AddressOffset { byte_offset: 4 },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Def),
-            ],
+            vec![use_op(0, 0), def_op(1, 3)],
         )],
         terminator: ret_term,
     });
@@ -1753,32 +1358,26 @@ fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge
 #[test]
 fn reuse_pure_expressions_preserves_distinct_fixed_view_uses() {
     let f64_vreg = |id: u32, inst_id: u32, val_id: u64| -> VirtualRegister {
-        let mut reg = vreg(
-            id,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(inst_id),
-                source_value: ValueId::new(val_id).unwrap(),
-            },
-        );
+        let mut reg = res_vreg(id, inst_id, val_id);
         reg.scalar_type = ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64);
         reg.class = RegisterClassId(1);
         reg
     };
 
-    let mut arg0 = op(0, 1, RegisterOperandAccess::Use);
+    let mut arg0 = use_op(0, 1);
     arg0.class = RegisterClassId(1);
     arg0.fixed_view = Some(register_model::RegisterViewId(71));
-    let mut arg1 = op(1, 2, RegisterOperandAccess::Use);
+    let mut arg1 = use_op(1, 2);
     arg1.class = RegisterClassId(1);
     arg1.fixed_view = Some(register_model::RegisterViewId(72));
 
     let fp_def = |operand: u16, reg: u32| {
-        let mut operand_desc = op(operand, reg, RegisterOperandAccess::Def);
+        let mut operand_desc = def_op(operand, reg);
         operand_desc.class = RegisterClassId(1);
         operand_desc
     };
     let fp_use = |operand: u16, reg: u32| {
-        let mut operand_desc = op(operand, reg, RegisterOperandAccess::Use);
+        let mut operand_desc = use_op(operand, reg);
         operand_desc.class = RegisterClassId(1);
         operand_desc
     };
@@ -1789,18 +1388,18 @@ fn reuse_pure_expressions_preserves_distinct_fixed_view_uses() {
             SelectedInstructionKind::MaterializeI64 {
                 value: semantic_vocabulary::IntegerValue::Unsigned(0x3ff0_0000_0000_0000),
             },
-            vec![op(0, 0, RegisterOperandAccess::Def)],
+            vec![def_op(0, 0)],
         ),
         // Two identical `BitsToFloat64` defs feeding distinct fixed call argument views.
         inst(
             1,
             SelectedInstructionKind::BitsToFloat64,
-            vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 1)],
+            vec![use_op(0, 0), fp_def(1, 1)],
         ),
         inst(
             2,
             SelectedInstructionKind::BitsToFloat64,
-            vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 2)],
+            vec![use_op(0, 0), fp_def(1, 2)],
         ),
         inst(
             3,
@@ -1815,67 +1414,35 @@ fn reuse_pure_expressions_preserves_distinct_fixed_view_uses() {
         inst(
             4,
             SelectedInstructionKind::BitsToFloat64,
-            vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 3)],
+            vec![use_op(0, 0), fp_def(1, 3)],
         ),
         inst(
             5,
             SelectedInstructionKind::BitsToFloat64,
-            vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 4)],
+            vec![use_op(0, 0), fp_def(1, 4)],
         ),
         inst(
             6,
             SelectedInstructionKind::Float64ToBits,
-            vec![fp_use(0, 3), op(1, 5, RegisterOperandAccess::Def)],
+            vec![fp_use(0, 3), def_op(1, 5)],
         ),
         inst(
             7,
             SelectedInstructionKind::Float64ToBits,
-            vec![fp_use(0, 4), op(1, 6, RegisterOperandAccess::Def)],
+            vec![fp_use(0, 4), def_op(1, 6)],
         ),
-        inst(
-            8,
-            SelectedInstructionKind::WrappingAddI64,
-            vec![
-                op(0, 5, RegisterOperandAccess::Use),
-                op(1, 6, RegisterOperandAccess::Use),
-                op(2, 7, RegisterOperandAccess::Def),
-            ],
-        ),
+        wrap_add(8, 5, 6, 7),
     ];
 
     let vregs = vec![
-        vreg(
-            0,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(0),
-                source_value: ValueId::new(1).unwrap(),
-            },
-        ),
+        res_vreg(0, 0, 1),
         f64_vreg(1, 1, 2),
         f64_vreg(2, 2, 3),
         f64_vreg(3, 4, 4),
         f64_vreg(4, 5, 5),
-        vreg(
-            5,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(6),
-                source_value: ValueId::new(6).unwrap(),
-            },
-        ),
-        vreg(
-            6,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(7),
-                source_value: ValueId::new(7).unwrap(),
-            },
-        ),
-        vreg(
-            7,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(8),
-                source_value: ValueId::new(8).unwrap(),
-            },
-        ),
+        res_vreg(5, 6, 6),
+        res_vreg(6, 7, 7),
+        res_vreg(7, 8, 8),
     ];
 
     let mut function = make_view_function(instructions, vregs, Vec::new(), 7);
@@ -1907,41 +1474,9 @@ fn hoists_and_reuses_aliased_view_descriptor_and_respects_alias_write() {
     let alias_place = PlaceId::new(2).unwrap();
 
     let build = |with_alias_write: bool| {
-        let entry_instructions = vec![inst(
-            0,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
-        )];
-        let mut loop_instructions = vec![
-            inst(
-                2,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                3,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                4,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Use),
-                    op(2, 4, RegisterOperandAccess::Def),
-                ],
-            ),
-        ];
+        let entry_instructions = vec![copy_i64(0, 0, 1)];
+        let mut loop_instructions =
+            vec![load64(2, 0, 1, 2), load64(3, 0, 1, 3), wrap_add(4, 2, 3, 4)];
         let vregs = vec![
             vreg(
                 0,
@@ -1950,52 +1485,14 @@ fn hoists_and_reuses_aliased_view_descriptor_and_respects_alias_write() {
                     parameter_index: 0,
                 },
             ),
-            vreg(
-                1,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-            ),
-            vreg(
-                2,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(2),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
-            vreg(
-                3,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(3),
-                    source_value: ValueId::new(4).unwrap(),
-                },
-            ),
-            vreg(
-                4,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(4),
-                    source_value: ValueId::new(5).unwrap(),
-                },
-            ),
+            res_vreg(1, 0, 2),
+            res_vreg(2, 2, 3),
+            res_vreg(3, 3, 4),
+            res_vreg(4, 4, 5),
         ];
         let mut accesses = vec![
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(2),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                place: alias_place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(3),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-                place: alias_place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
+            read_place_access(2, 1, alias_place, 0, 8),
+            read_place_access(3, 2, alias_place, 0, 8),
         ];
         if with_alias_write {
             loop_instructions.insert(
@@ -2006,10 +1503,7 @@ fn hoists_and_reuses_aliased_view_descriptor_and_respects_alias_write() {
                         byte_offset: 0,
                         byte_size: 8,
                     },
-                    vec![
-                        op(0, 1, RegisterOperandAccess::Use),
-                        op(1, 2, RegisterOperandAccess::Use),
-                    ],
+                    vec![use_op(0, 1), use_op(1, 2)],
                 ),
             );
             accesses.push(SelectedMemoryAccess {
@@ -2059,7 +1553,7 @@ fn hoists_and_reuses_aliased_view_descriptor_and_respects_alias_write() {
                 instruction: inst(
                     5,
                     SelectedInstructionKind::ConditionalBranchZero,
-                    vec![op(0, 4, RegisterOperandAccess::Use)],
+                    vec![use_op(0, 4)],
                 ),
                 when_nonzero: selected_instructions::SelectedSuccessor {
                     role: selected_instructions::SelectedSuccessorRole::Semantic,
@@ -2150,14 +1644,14 @@ fn forward_local_slot_loads_forwards_store_via_frame_address_and_address_offset(
                 SelectedInstructionKind::MaterializeI64 {
                     value: semantic_vocabulary::IntegerValue::Unsigned(11),
                 },
-                vec![op(0, 0, RegisterOperandAccess::Def)],
+                vec![def_op(0, 0)],
             ),
             inst(
                 1,
                 SelectedInstructionKind::MaterializeI64 {
                     value: semantic_vocabulary::IntegerValue::Unsigned(22),
                 },
-                vec![op(0, 1, RegisterOperandAccess::Def)],
+                vec![def_op(0, 1)],
             ),
             inst(
                 2,
@@ -2165,15 +1659,12 @@ fn forward_local_slot_loads_forwards_store_via_frame_address_and_address_offset(
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset: 0,
                 },
-                vec![op(0, 2, RegisterOperandAccess::Def)],
+                vec![def_op(0, 2)],
             ),
             inst(
                 3,
                 SelectedInstructionKind::AddressOffset { byte_offset: 8 },
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Def),
-                ],
+                vec![use_op(0, 2), def_op(1, 3)],
             ),
             inst(
                 4,
@@ -2181,10 +1672,7 @@ fn forward_local_slot_loads_forwards_store_via_frame_address_and_address_offset(
                     byte_offset: 0,
                     byte_size: 8,
                 },
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 0, RegisterOperandAccess::Use),
-                ],
+                vec![use_op(0, 2), use_op(1, 0)],
             ),
             inst(
                 5,
@@ -2192,10 +1680,7 @@ fn forward_local_slot_loads_forwards_store_via_frame_address_and_address_offset(
                     byte_offset: 0,
                     byte_size: 8,
                 },
-                vec![
-                    op(0, 3, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Use),
-                ],
+                vec![use_op(0, 3), use_op(1, 1)],
             ),
         ];
         if with_partial_overwrite {
@@ -2205,89 +1690,18 @@ fn forward_local_slot_loads_forwards_store_via_frame_address_and_address_offset(
                     byte_offset: 4,
                     byte_size: 4,
                 },
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Use),
-                ],
+                vec![use_op(0, 2), use_op(1, 1)],
             ));
         }
-        instructions.extend([
-            inst(
-                6,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 4, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                7,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 3, RegisterOperandAccess::Use),
-                    op(1, 5, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                8,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 4, RegisterOperandAccess::Use),
-                    op(1, 5, RegisterOperandAccess::Use),
-                    op(2, 6, RegisterOperandAccess::Def),
-                ],
-            ),
-        ]);
+        instructions.extend([load64(6, 0, 2, 4), load64(7, 0, 3, 5), wrap_add(8, 4, 5, 6)]);
         let vregs = vec![
-            vreg(
-                0,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-            ),
-            vreg(
-                1,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(1),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-            ),
-            vreg(
-                2,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(2),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
-            vreg(
-                3,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(3),
-                    source_value: ValueId::new(4).unwrap(),
-                },
-            ),
-            vreg(
-                4,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(6),
-                    source_value: ValueId::new(5).unwrap(),
-                },
-            ),
-            vreg(
-                5,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(7),
-                    source_value: ValueId::new(6).unwrap(),
-                },
-            ),
-            vreg(
-                6,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(8),
-                    source_value: ValueId::new(7).unwrap(),
-                },
-            ),
+            res_vreg(0, 0, 1),
+            res_vreg(1, 1, 2),
+            res_vreg(2, 2, 3),
+            res_vreg(3, 3, 4),
+            res_vreg(4, 6, 5),
+            res_vreg(5, 7, 6),
+            res_vreg(6, 8, 7),
         ];
         make_view_function(instructions, vregs, Vec::new(), 6)
     };
@@ -2332,7 +1746,7 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
                 SelectedInstructionKind::MaterializeI64 {
                     value: semantic_vocabulary::IntegerValue::Unsigned(99),
                 },
-                vec![op(0, 0, RegisterOperandAccess::Def)],
+                vec![def_op(0, 0)],
             ),
             inst(
                 1,
@@ -2340,7 +1754,7 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset: 0,
                 },
-                vec![op(0, 0, RegisterOperandAccess::Use)],
+                vec![use_op(0, 0)],
             ),
         ];
         let target_insts = vec![
@@ -2350,40 +1764,11 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset: 0,
                 },
-                vec![op(0, 1, RegisterOperandAccess::Def)],
+                vec![def_op(0, 1)],
             ),
-            inst(
-                4,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Def),
-                ],
-            ),
+            load64(4, 0, 1, 2),
         ];
-        let vregs = vec![
-            vreg(
-                0,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-            ),
-            vreg(
-                1,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(3),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-            ),
-            vreg(
-                2,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(4),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
-        ];
+        let vregs = vec![res_vreg(0, 0, 1), res_vreg(1, 3, 2), res_vreg(2, 4, 3)];
         let mut function = make_view_function(entry_insts, vregs, Vec::new(), 2);
         let ret_term = function.blocks[0].terminator.clone();
         let target_block = SelectedBlockId(1);
@@ -2393,7 +1778,7 @@ fn forward_local_slot_loads_forwards_across_single_pred_edge_and_blocks_join() {
                 instruction: inst(
                     2,
                     SelectedInstructionKind::ConditionalBranchZero,
-                    vec![op(0, 0, RegisterOperandAccess::Use)],
+                    vec![use_op(0, 0)],
                 ),
                 when_nonzero: selected_instructions::SelectedSuccessor {
                     role: selected_instructions::SelectedSuccessorRole::Semantic,
@@ -2496,23 +1881,9 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
     // 1. CallAggregate is an internal Omega call and must not block entry-parameter
     //    view-descriptor hoisting.
     let place = PlaceId::new(1).unwrap();
-    let entry_insts = vec![inst(
-        0,
-        SelectedInstructionKind::CopyI64,
-        vec![
-            op(0, 0, RegisterOperandAccess::Use),
-            op(1, 1, RegisterOperandAccess::Def),
-        ],
-    )];
+    let entry_insts = vec![copy_i64(0, 0, 1)];
     let loop_insts = vec![
-        inst(
-            2,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(2, 0, 1, 2),
         inst(
             3,
             SelectedInstructionKind::CallAggregate {
@@ -2522,23 +1893,8 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
             },
             Vec::new(),
         ),
-        inst(
-            4,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            5,
-            SelectedInstructionKind::WrappingAddI64,
-            vec![
-                op(0, 2, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Use),
-                op(2, 4, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(4, 0, 1, 3),
+        wrap_add(5, 2, 3, 4),
     ];
     let vregs = vec![
         vreg(
@@ -2548,52 +1904,14 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
                 parameter_index: 0,
             },
         ),
-        vreg(
-            1,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(0),
-                source_value: ValueId::new(2).unwrap(),
-            },
-        ),
-        vreg(
-            2,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(2),
-                source_value: ValueId::new(3).unwrap(),
-            },
-        ),
-        vreg(
-            3,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(4),
-                source_value: ValueId::new(4).unwrap(),
-            },
-        ),
-        vreg(
-            4,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(5),
-                source_value: ValueId::new(5).unwrap(),
-            },
-        ),
+        res_vreg(1, 0, 2),
+        res_vreg(2, 2, 3),
+        res_vreg(3, 4, 4),
+        res_vreg(4, 5, 5),
     ];
     let accesses = vec![
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(2),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(4),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-            place,
-            role: SelectedMemoryAccessRole::ReadPlace,
-            byte_offset: 0,
-            byte_count: 8,
-        },
+        read_place_access(2, 1, place, 0, 8),
+        read_place_access(4, 2, place, 0, 8),
     ];
     let mut hoist_fn = make_view_function(entry_insts, vregs, accesses, 4);
     let ret_term = hoist_fn.blocks[0].terminator.clone();
@@ -2620,7 +1938,7 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
             instruction: inst(
                 6,
                 SelectedInstructionKind::ConditionalBranchZero,
-                vec![op(0, 4, RegisterOperandAccess::Use)],
+                vec![use_op(0, 4)],
             ),
             when_nonzero: selected_instructions::SelectedSuccessor {
                 role: selected_instructions::SelectedSuccessorRole::Semantic,
@@ -2682,7 +2000,7 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
             SelectedInstructionKind::MaterializeI64 {
                 value: semantic_vocabulary::IntegerValue::Unsigned(7),
             },
-            vec![op(0, 1, RegisterOperandAccess::Def)],
+            vec![def_op(0, 1)],
         ),
         inst(
             1,
@@ -2690,7 +2008,7 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
                 slot: FrameStorageSlotId::Local(slot),
                 byte_offset: 0,
             },
-            vec![op(0, 2, RegisterOperandAccess::Def)],
+            vec![def_op(0, 2)],
         ),
         inst(
             2,
@@ -2698,10 +2016,7 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
                 byte_offset: 0,
                 byte_size: 8,
             },
-            vec![
-                op(0, 2, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 2), use_op(1, 1)],
         ),
         inst(
             3,
@@ -2709,19 +2024,9 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
                 byte_offset: 8,
                 byte_size: 8,
             },
-            vec![
-                op(0, 2, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 2), use_op(1, 1)],
         ),
-        inst(
-            4,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 2, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(4, 0, 2, 3),
         // Write to caller-owned StructuralParameter v0 (cannot alias Local(slot)).
         inst(
             5,
@@ -2729,29 +2034,16 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
                 byte_offset: 0,
                 byte_size: 8,
             },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 0), use_op(1, 3)],
         ),
-        inst(
-            6,
-            SelectedInstructionKind::Load64 { byte_offset: 8 },
-            vec![
-                op(0, 2, RegisterOperandAccess::Use),
-                op(1, 4, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(6, 8, 2, 4),
         inst(
             7,
             SelectedInstructionKind::Store {
                 byte_offset: 8,
                 byte_size: 8,
             },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 4, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 0), use_op(1, 4)],
         ),
     ];
     let fwd_vregs = vec![
@@ -2762,34 +2054,10 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
                 parameter_index: 0,
             },
         ),
-        vreg(
-            1,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(0),
-                source_value: ValueId::new(2).unwrap(),
-            },
-        ),
-        vreg(
-            2,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(1),
-                source_value: ValueId::new(3).unwrap(),
-            },
-        ),
-        vreg(
-            3,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(4),
-                source_value: ValueId::new(4).unwrap(),
-            },
-        ),
-        vreg(
-            4,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(6),
-                source_value: ValueId::new(5).unwrap(),
-            },
-        ),
+        res_vreg(1, 0, 2),
+        res_vreg(2, 1, 3),
+        res_vreg(3, 4, 4),
+        res_vreg(4, 6, 5),
     ];
     let fwd_accesses = vec![
         SelectedMemoryAccess {
@@ -2891,10 +2159,7 @@ fn cross_call_float_constant_reuse_respects_target_callee_saved_fp_abi() {
             id: VirtualRegisterId(id),
             scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
             class: fp_class,
-            origin: VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(inst_id),
-                source_value: ValueId::new(val_id).unwrap(),
-            },
+            origin: res_origin(inst_id, val_id),
             definition_site: None,
             entry_fixed_view: None,
         };
@@ -2904,15 +2169,12 @@ fn cross_call_float_constant_reuse_respects_target_callee_saved_fp_abi() {
                 SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(bits),
                 },
-                vec![op(0, 0, RegisterOperandAccess::Def)],
+                vec![def_op(0, 0)],
             ),
             inst(
                 1,
                 SelectedInstructionKind::BitsToFloat64,
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Def),
-                ],
+                vec![use_op(0, 0), def_op(1, 1)],
             ),
             inst(
                 2,
@@ -2928,64 +2190,31 @@ fn cross_call_float_constant_reuse_respects_target_callee_saved_fp_abi() {
                 SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(bits),
                 },
-                vec![op(0, 2, RegisterOperandAccess::Def)],
+                vec![def_op(0, 2)],
             ),
             inst(
                 4,
                 SelectedInstructionKind::BitsToFloat64,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Def),
-                ],
+                vec![use_op(0, 2), def_op(1, 3)],
             ),
             inst(
                 5,
                 SelectedInstructionKind::Float64ToBits,
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 4, RegisterOperandAccess::Def),
-                ],
+                vec![use_op(0, 1), def_op(1, 4)],
             ),
             inst(
                 6,
                 SelectedInstructionKind::Float64ToBits,
-                vec![
-                    op(0, 3, RegisterOperandAccess::Use),
-                    op(1, 5, RegisterOperandAccess::Def),
-                ],
+                vec![use_op(0, 3), def_op(1, 5)],
             ),
         ];
         let vregs = vec![
-            vreg(
-                0,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-            ),
+            res_vreg(0, 0, 1),
             mk_fp_vreg(1, 1, 2),
-            vreg(
-                2,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(3),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
+            res_vreg(2, 3, 3),
             mk_fp_vreg(3, 4, 4),
-            vreg(
-                4,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(5),
-                    source_value: ValueId::new(5).unwrap(),
-                },
-            ),
-            vreg(
-                5,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(6),
-                    source_value: ValueId::new(6).unwrap(),
-                },
-            ),
+            res_vreg(4, 5, 5),
+            res_vreg(5, 6, 6),
         ];
         make_view_function(insts, vregs, Vec::new(), 1)
     };
@@ -3050,31 +2279,16 @@ fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
         let bits = 0x3fd0_0000_0000_0000u128; // 0.25f64
         let fp_class = RegisterClassId(1);
         let vregs = vec![
-            vreg(
-                0,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(1),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-            ),
+            res_vreg(0, 1, 1),
             VirtualRegister {
                 id: VirtualRegisterId(1),
                 scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
                 class: fp_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(2),
-                    source_value: ValueId::new(2).unwrap(),
-                },
+                origin: res_origin(2, 2),
                 definition_site: None,
                 entry_fixed_view: None,
             },
-            vreg(
-                2,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(4),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
+            res_vreg(2, 4, 3),
         ];
         // Block 0 (preheader): Jump -> Block 1
         // Block 1 (loop header + self-loop): MaterializeI64 + BitsToFloat64 + CallUnit + Float64ToBits; branch back to 1 or exit to 2
@@ -3097,15 +2311,12 @@ fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(bits),
                     },
-                    vec![op(0, 0, RegisterOperandAccess::Def)],
+                    vec![def_op(0, 0)],
                 ),
                 inst(
                     2,
                     SelectedInstructionKind::BitsToFloat64,
-                    vec![
-                        op(0, 0, RegisterOperandAccess::Use),
-                        op(1, 1, RegisterOperandAccess::Def),
-                    ],
+                    vec![use_op(0, 0), def_op(1, 1)],
                 ),
                 inst(
                     3,
@@ -3119,17 +2330,14 @@ fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
                 inst(
                     4,
                     SelectedInstructionKind::Float64ToBits,
-                    vec![
-                        op(0, 1, RegisterOperandAccess::Use),
-                        op(1, 2, RegisterOperandAccess::Def),
-                    ],
+                    vec![use_op(0, 1), def_op(1, 2)],
                 ),
             ],
             terminator: SelectedTerminator::ConditionalBranchZero {
                 instruction: inst(
                     5,
                     SelectedInstructionKind::ConditionalBranchZero,
-                    vec![op(0, 2, RegisterOperandAccess::Use)],
+                    vec![use_op(0, 2)],
                 ),
                 when_nonzero: make_succ(1, 2),
                 when_zero: make_succ(2, 3),
@@ -3190,25 +2398,14 @@ fn cfg_dominators_csr_tracks_multi_edges_dom_children_and_loop_presence() {
 
     // Acyclic CFG where B0 has two branch arms targeting the SAME block B1
     // (testing deduplicated CSR `preds`/`succs` vs raw `edge_pred_counts`).
-    let mut acyclic = make_view_function(
-        Vec::new(),
-        vec![vreg(
-            0,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(0),
-                source_value: ValueId::new(1).unwrap(),
-            },
-        )],
-        Vec::new(),
-        2,
-    );
+    let mut acyclic = make_view_function(Vec::new(), vec![res_vreg(0, 0, 1)], Vec::new(), 2);
     let ret_term = acyclic.blocks[0].terminator.clone();
     acyclic.blocks[0].instructions.clear();
     acyclic.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
         instruction: inst(
             1,
             SelectedInstructionKind::ConditionalBranchZero,
-            vec![op(0, 0, RegisterOperandAccess::Use)],
+            vec![use_op(0, 0)],
         ),
         when_nonzero: make_succ(1, 2),
         when_zero: make_succ(1, 2),
@@ -3241,7 +2438,7 @@ fn cfg_dominators_csr_tracks_multi_edges_dom_children_and_loop_presence() {
         instruction: inst(
             2,
             SelectedInstructionKind::ConditionalBranchZero,
-            vec![op(0, 0, RegisterOperandAccess::Use)],
+            vec![use_op(0, 0)],
         ),
         when_nonzero: make_succ(0, 1),
         when_zero: make_succ(2, 3),
@@ -3319,7 +2516,7 @@ fn hoist_loop_float_constants_multi_word_bitset_liveness_and_dedup() {
                 format: IeeeFloatFormat::Binary64,
                 bits,
             },
-            vec![op(0, fp_reg, RegisterOperandAccess::Def)],
+            vec![def_op(0, fp_reg)],
         ));
 
         let to_bits_id = next_inst_id;
@@ -3335,10 +2532,7 @@ fn hoist_loop_float_constants_multi_word_bitset_liveness_and_dedup() {
         loop_insts.push(inst(
             to_bits_id,
             SelectedInstructionKind::Float64ToBits,
-            vec![
-                op(0, fp_reg, RegisterOperandAccess::Use),
-                op(1, gpr_reg, RegisterOperandAccess::Def),
-            ],
+            vec![use_op(0, fp_reg), def_op(1, gpr_reg)],
         ));
         cond_gpr = gpr_reg;
     }
@@ -3362,7 +2556,7 @@ fn hoist_loop_float_constants_multi_word_bitset_liveness_and_dedup() {
             instruction: inst(
                 term_id,
                 SelectedInstructionKind::ConditionalBranchZero,
-                vec![op(0, cond_gpr, RegisterOperandAccess::Use)],
+                vec![use_op(0, cond_gpr)],
             ),
             when_nonzero: make_succ(1, 2),
             when_zero: make_succ(2, 3),
@@ -3438,13 +2632,7 @@ fn register_usage_counts_entry_defs_and_spill_address_uses() {
                 parameter_index: 1,
             },
         ),
-        vreg(
-            2,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(1),
-                source_value: ValueId::new(3).unwrap(),
-            },
-        ),
+        res_vreg(2, 1, 3),
         vreg(
             3,
             VirtualRegisterOrigin::SpillAddress {
@@ -3453,24 +2641,7 @@ fn register_usage_counts_entry_defs_and_spill_address_uses() {
             },
         ),
     ];
-    let instructions = vec![
-        inst(
-            0,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            1,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        ),
-    ];
+    let instructions = vec![copy_i64(0, 0, 1), copy_i64(1, 0, 2)];
     let mut func = make_view_function(instructions, vregs, Vec::new(), 0);
     let usage = super::RegisterUsage::new(&func);
     assert!(usage.is_ssa_value(VirtualRegisterId(0)));
@@ -3536,48 +2707,11 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
                     parameter_index: 1,
                 },
             ),
-            vreg(
-                2,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
-            vreg(
-                3,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(1),
-                    source_value: ValueId::new(4).unwrap(),
-                },
-            ),
-            vreg(
-                4,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(2),
-                    source_value: ValueId::new(5).unwrap(),
-                },
-            ),
+            res_vreg(2, 0, 3),
+            res_vreg(3, 1, 4),
+            res_vreg(4, 2, 5),
         ];
-        let mut instructions = vec![
-            inst(
-                0,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Use),
-                    op(2, 2, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                1,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Use),
-                    op(2, 3, RegisterOperandAccess::Def),
-                ],
-            ),
-        ];
+        let mut instructions = vec![wrap_add(0, 0, 1, 2), wrap_add(1, 0, 1, 3)];
         if with_trap_after_second {
             instructions.push(inst(
                 2,
@@ -3585,22 +2719,10 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
                     obligation: ObligationId::new(1).unwrap(),
                     accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
                 },
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Use),
-                    op(2, 4, RegisterOperandAccess::Def),
-                ],
+                vec![use_op(0, 2), use_op(1, 3), def_op(2, 4)],
             ));
         } else {
-            instructions.push(inst(
-                2,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Use),
-                    op(2, 4, RegisterOperandAccess::Def),
-                ],
-            ));
+            instructions.push(wrap_add(2, 2, 3, 4));
         }
         make_view_function(instructions, vregs, Vec::new(), 4)
     };
@@ -3702,22 +2824,9 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
                 parameter_index: 0,
             },
         ),
-        vreg(
-            1,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(0),
-                source_value: ValueId::new(2).unwrap(),
-            },
-        ),
+        res_vreg(1, 0, 2),
     ];
-    let mut dead_copy = inst(
-        0,
-        SelectedInstructionKind::CopyI64,
-        vec![
-            op(0, 0, RegisterOperandAccess::Use),
-            op(1, 1, RegisterOperandAccess::Def),
-        ],
-    );
+    let mut dead_copy = copy_i64(0, 0, 1);
     dead_copy
         .provenance
         .push_inlined_obligation(MachineId::new(3).unwrap(), ObligationId::new(7).unwrap());
@@ -3747,20 +2856,8 @@ fn local_slot_forwarding_and_dse_guard_obligation_roles_and_inlined_obligations(
                 parameter_index: 0,
             },
         ),
-        vreg(
-            1,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(0),
-                source_value: ValueId::new(2).unwrap(),
-            },
-        ),
-        vreg(
-            2,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(2),
-                source_value: ValueId::new(3).unwrap(),
-            },
-        ),
+        res_vreg(1, 0, 2),
+        res_vreg(2, 2, 3),
     ];
     let instructions = vec![
         inst(
@@ -3769,7 +2866,7 @@ fn local_slot_forwarding_and_dse_guard_obligation_roles_and_inlined_obligations(
                 slot: FrameStorageSlotId::Local(slot),
                 byte_offset: 0,
             },
-            vec![op(0, 1, RegisterOperandAccess::Def)],
+            vec![def_op(0, 1)],
         ),
         inst(
             1,
@@ -3777,19 +2874,9 @@ fn local_slot_forwarding_and_dse_guard_obligation_roles_and_inlined_obligations(
                 byte_offset: 0,
                 byte_size: 8,
             },
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 0, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 1), use_op(1, 0)],
         ),
-        inst(
-            2,
-            SelectedInstructionKind::Load64 { byte_offset: 0 },
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(2, 0, 1, 2),
     ];
     let accesses = vec![
         SelectedMemoryAccess {
@@ -3862,93 +2949,29 @@ fn plain_store_without_write_memory_role_conservatively_invalidates_descriptor_r
                 place,
             },
         ),
-        vreg(
-            1,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(0),
-                source_value: ValueId::new(1).unwrap(),
-            },
-        ),
-        vreg(
-            2,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(2),
-                source_value: ValueId::new(2).unwrap(),
-            },
-        ),
-        vreg(
-            3,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(3),
-                source_value: ValueId::new(3).unwrap(),
-            },
-        ),
+        res_vreg(1, 0, 1),
+        res_vreg(2, 2, 2),
+        res_vreg(3, 3, 3),
     ];
     let instructions = vec![
-        inst(
-            0,
-            SelectedInstructionKind::Load64 { byte_offset: 8 },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(0, 8, 0, 1),
         inst(
             1,
             SelectedInstructionKind::Store {
                 byte_offset: 8,
                 byte_size: 8,
             },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Use),
-            ],
+            vec![use_op(0, 0), use_op(1, 1)],
         ),
-        inst(
-            2,
-            SelectedInstructionKind::Load64 { byte_offset: 8 },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        ),
-        inst(
-            3,
-            SelectedInstructionKind::WrappingAddI64,
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Use),
-                op(2, 3, RegisterOperandAccess::Def),
-            ],
-        ),
+        load64(2, 8, 0, 2),
+        wrap_add(3, 1, 2, 3),
     ];
     // Store instruction 1 only carries a ReadPlace row and no Write* row: must
     // be treated as an opaque write, not as writing nothing.
     let accesses = vec![
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(0),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-            place,
-            byte_offset: 8,
-            byte_count: 8,
-            role: SelectedMemoryAccessRole::ReadPlace,
-        },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(1),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-            place,
-            byte_offset: 8,
-            byte_count: 8,
-            role: SelectedMemoryAccessRole::ReadPlace,
-        },
-        SelectedMemoryAccess {
-            instruction: SelectedInstructionId(2),
-            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
-            place,
-            byte_offset: 8,
-            byte_count: 8,
-            role: SelectedMemoryAccessRole::ReadPlace,
-        },
+        read_place_access(0, 1, place, 8, 8),
+        read_place_access(1, 2, place, 8, 8),
+        read_place_access(2, 3, place, 8, 8),
     ];
     let mut func = make_view_function(instructions, vregs, accesses, 3);
     cleanup(&mut func);
@@ -3986,38 +3009,16 @@ fn pure_expr_cse_rejects_early_clobber_and_preserves_operation_continuation_prov
                     source_value: ValueId::new(2).unwrap(),
                 },
             ),
-            vreg(
-                2,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
-            vreg(
-                3,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(1),
-                    source_value: ValueId::new(4).unwrap(),
-                },
-            ),
-            vreg(
-                4,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(2),
-                    source_value: ValueId::new(5).unwrap(),
-                },
-            ),
+            res_vreg(2, 0, 3),
+            res_vreg(3, 1, 4),
+            res_vreg(4, 2, 5),
         ];
-        let mut second_dst = op(2, 3, RegisterOperandAccess::Def);
+        let mut second_dst = def_op(2, 3);
         second_dst.early_clobber = early_clobber_second;
         let mut second_add = inst(
             1,
             SelectedInstructionKind::WrappingAddI64,
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Use),
-                second_dst,
-            ],
+            vec![use_op(0, 0), use_op(1, 1), second_dst],
         );
         if op_continuation_with_prov {
             second_add.provenance =
@@ -4027,27 +3028,7 @@ fn pure_expr_cse_rejects_early_clobber_and_preserves_operation_continuation_prov
                     ..Default::default()
                 });
         }
-        let instructions = vec![
-            inst(
-                0,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Use),
-                    op(2, 2, RegisterOperandAccess::Def),
-                ],
-            ),
-            second_add,
-            inst(
-                2,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Use),
-                    op(2, 4, RegisterOperandAccess::Def),
-                ],
-            ),
-        ];
+        let instructions = vec![wrap_add(0, 0, 1, 2), second_add, wrap_add(2, 2, 3, 4)];
         let mut func = make_view_function(instructions, vregs, Vec::new(), 4);
         if op_continuation_with_prov {
             func.blocks[0].terminator = SelectedTerminator::Jump {
@@ -4113,28 +3094,13 @@ fn dead_view_descriptor_load_preserves_work_on_terminator_across_total_obligatio
 
     let op_dead = OperationId::new(401).unwrap();
     let op_mid = OperationId::new(402).unwrap();
-    let mut dead_load = inst(
-        1,
-        SelectedInstructionKind::Load64 { byte_offset: 0 },
-        vec![
-            op(0, 0, RegisterOperandAccess::Use),
-            op(1, 1, RegisterOperandAccess::Def),
-        ],
-    );
+    let mut dead_load = load64(1, 0, 0, 1);
     dead_load.provenance.operations.push(op_dead);
     dead_load.provenance.work.push(WorkSettlement {
         site: PsiProvenance::Operation(op_dead),
         units: 2,
     });
-    let mut mid_add = inst(
-        2,
-        SelectedInstructionKind::WrappingAddI64,
-        vec![
-            op(0, 0, RegisterOperandAccess::Use),
-            op(1, 0, RegisterOperandAccess::Use),
-            op(2, 2, RegisterOperandAccess::Def),
-        ],
-    );
+    let mut mid_add = wrap_add(2, 0, 0, 2);
     mid_add.provenance.operations.push(op_mid);
     mid_add
         .provenance
@@ -4152,20 +3118,8 @@ fn dead_view_descriptor_load_preserves_work_on_terminator_across_total_obligatio
                 parameter_index: 0,
             },
         ),
-        vreg(
-            1,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(1),
-                source_value: ValueId::new(2).unwrap(),
-            },
-        ),
-        vreg(
-            2,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(2),
-                source_value: ValueId::new(3).unwrap(),
-            },
-        ),
+        res_vreg(1, 1, 2),
+        res_vreg(2, 2, 3),
     ];
     let accesses = vec![SelectedMemoryAccess {
         instruction: SelectedInstructionId(1),
@@ -4205,13 +3159,7 @@ fn pure_cse_does_not_reuse_edge_transported_argument_across_edge() {
 
     let target_block = BlockId::new(2).unwrap();
     let vregs = vec![
-        vreg(
-            0,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(0),
-                source_value: ValueId::new(1).unwrap(),
-            },
-        ),
+        res_vreg(0, 0, 1),
         vreg(
             1,
             VirtualRegisterOrigin::BlockParameter {
@@ -4220,27 +3168,15 @@ fn pure_cse_does_not_reuse_edge_transported_argument_across_edge() {
                 parameter_index: 0,
             },
         ),
-        vreg(
-            2,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(1),
-                source_value: ValueId::new(3).unwrap(),
-            },
-        ),
-        vreg(
-            3,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(2),
-                source_value: ValueId::new(4).unwrap(),
-            },
-        ),
+        res_vreg(2, 1, 3),
+        res_vreg(3, 2, 4),
     ];
     let block0_insts = vec![inst(
         0,
         SelectedInstructionKind::MaterializeI64 {
             value: IntegerValue::Unsigned(42),
         },
-        vec![op(0, 0, RegisterOperandAccess::Def)],
+        vec![def_op(0, 0)],
     )];
     let block1_insts = vec![
         inst(
@@ -4248,17 +3184,9 @@ fn pure_cse_does_not_reuse_edge_transported_argument_across_edge() {
             SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::Unsigned(42),
             },
-            vec![op(0, 2, RegisterOperandAccess::Def)],
+            vec![def_op(0, 2)],
         ),
-        inst(
-            2,
-            SelectedInstructionKind::WrappingAddI64,
-            vec![
-                op(0, 1, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Use),
-                op(2, 3, RegisterOperandAccess::Def),
-            ],
-        ),
+        wrap_add(2, 1, 2, 3),
     ];
 
     let mut func = make_view_function(block1_insts, vregs, Vec::new(), 3);
