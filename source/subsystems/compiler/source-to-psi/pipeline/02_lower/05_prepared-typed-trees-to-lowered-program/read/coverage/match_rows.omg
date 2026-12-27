@@ -10,6 +10,7 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use read/coverage/finite_coverage.omg as coverage;
+use read/coverage/field_conditions.omg as fields;
 use read/coverage/coverage_subjects.omg as guards;
 
 // Match expressions join their values. Terminal transitions return
@@ -24,6 +25,7 @@ public data Dispatch [copy] {
 // cover both the comparison on a field and the written arm guard.
 public data Selector [copy] {
     case Predicate(condition: |rel|::PageHandle);
+    case Fields(condition: |rel|::PageHandle, subject: |rel|::PageHandle, axis: u32);
     case Compare(subject: |rel|::PageHandle, expected: |rel|::PageHandle);
     case Boolean(subject: |rel|::PageHandle, tag: u8, axis: u32);
     case Variant(subject: |rel|::PageHandle, head: |rel|::PageHandle, symbol: u32, axis: u32);
@@ -62,7 +64,8 @@ public data RowCreateOutcome {
 public machine row_create(
     capacity: u64
 ) -> RowCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition |dyn|::allocate_zeroed::<Selector>(capacity) {
         |dyn|::CreateOutcome::Failed -> RowCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as selectors } ->
@@ -82,7 +85,8 @@ public machine row_create(
 public machine row_release(
     row: Row
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         selectors,
         count as _,
@@ -99,7 +103,8 @@ public machine row_selectors_slice(
 ) -> @[Selector]
     reaches none
     ensures result.length == row.
-    selectors.length {
+    selectors.length
+{
     |dyn|::as_slice::<Selector>(@row.selectors)
 }
 
@@ -167,7 +172,8 @@ machine valid_fields(
     remaining: u32,
     tested: bool8
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 0 {
         false -> true,
         true -> {
@@ -263,6 +269,7 @@ machine append_in(
                 Selector::Domain { .. } -> {
                     state.finite = false;
                 },
+                Selector::Fields { .. } -> {},
                 Selector::Boolean { .. } -> {},
                 Selector::Variant { .. } -> {}
             };
@@ -333,7 +340,8 @@ machine components_in(
     state: @mutable RowState
 )
     requires offset <= patterns.count
-    terminates by patterns.count - offset {
+    terminates by patterns.count - offset
+{
     let generation: u32 = dispatch.subjects.start.generation;
     let id: u64 = slot(patterns.start, offset);
     let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, dispatch.terminal, id);
@@ -365,9 +373,11 @@ machine components_in(
                         },
                         _ -> {
                             select_head_in(@tables.expressions, resolved, typed, subject, offset, pattern.head, true, selectors, state);
-                            match tested {
-                                true -> append_in(selectors, state, Selector::Predicate { condition: pattern.condition }),
-                                false -> {}
+                            match {
+                                !tested -> {},
+                                |fields|::finite(tables, resolved, typed, subject, pattern.condition, dispatch.arms.count, pattern.fields.count) ->
+                                    append_in(selectors, state, Selector::Fields { condition: pattern.condition, subject: subject, axis: offset }),
+                                _ -> append_in(selectors, state, Selector::Predicate { condition: pattern.condition })
                             };
                             match guarded {
                                 true -> append_in(selectors, state, Selector::Predicate { condition: pattern.guard }),
@@ -389,7 +399,8 @@ machine established_in(
     selectors: @[Selector],
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let symbol: u32 = head_symbol(resolved, condition);
     let id: u64 = condition.arena_index as u64;
     transition {
@@ -637,37 +648,17 @@ public machine selector_capacity(
     (subjects as u64) * 3u64 + 1u64
 }
 
-// A prefix can visit at most one branch per declared variant (or two
-// Boolean values) and scan all arm constraints before backtracking.
+// A destructure can contribute several axes. Size the search from the
+// collected constraints before the matrix starts exploring assignments.
 public machine check_coverage(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     dispatch: Dispatch
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    let subjects: u64 = dispatch.subjects.count as u64;
-    let arms: u64 = dispatch.arms.count as u64;
-    let axes: u64 = match subjects == 0u64 {
-        true -> arms,
-        false -> subjects
-    };
-    let terms: u64 = arms *| selector_capacity(dispatch.subjects.count);
-    let branches: u64 = (resolved.symbol_count as u64) + 2u64;
-    let budget: u64 = search_steps(branches, axes, terms +| 2u64);
-    check_coverage_with_budget(tables, resolved, typed, dispatch, budget)
-
-    machine search_steps(
-        branches: u64,
-        remaining: u64,
-        steps: u64
-    ) -> u64
-        terminates by remaining {
-        transition remaining == 0u64 || steps == 18446744073709551615u64 {
-            true -> steps,
-            false -> search_steps(branches, remaining - 1u64, steps *| (branches +| 1u64))
-        }
-    }
+    reaches |vm|::OsPageMemory
+{
+    check_coverage_with_budget(tables, resolved, typed, dispatch, 18446744073709551615u64)
 }
 
 public machine check_coverage_with_budget(
@@ -677,7 +668,8 @@ public machine check_coverage_with_budget(
     dispatch: Dispatch,
     budget: u64
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let status: u8 = check_coverage_small(tables, resolved, typed, dispatch, budget);
     transition status == |coverage|::RESULT_MATRIX_FULL {
         true -> check_coverage_large(tables, resolved, typed, dispatch, budget, 1u8),
@@ -691,7 +683,8 @@ machine clear_matrix_headers(
     index: u64
 )
     requires used.length == assignment.length && index <= used.length
-    terminates by used.length - index {
+    terminates by used.length - index
+{
     transition index < used.length {
         false -> {},
         true -> {
@@ -726,7 +719,8 @@ machine check_coverage_large(
     enter: u8
 ) -> u8
     reaches |vm|::OsPageMemory
-    terminates by enter as u64 {
+    terminates by enter as u64
+{
     transition enter > 1u8 {
         true -> check_coverage_large(tables, resolved, typed, dispatch, budget, enter - 1u8),
         false -> {
@@ -795,7 +789,8 @@ machine collect_small(
     matrix: @mutable |coverage|::SmallMatrix,
     budget: u64
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0 {
         true -> |coverage|::complete_small(matrix, typed, resolved.symbol_count as u64, budget),
         false -> {
@@ -814,7 +809,7 @@ machine collect_small(
                 first_stable >= |coverage|::SMALL_SUBJECTS -> |coverage|::RESULT_MATRIX_FULL,
                 literal != 0 -> |ir|::LOWER_REFUSAL_NONE,
                 row.state.guard.expected != 0 -> bind_guard_small(@tables.expressions, resolved, typed, row.state.guard, matrix, first_stable),
-                row.state.finite && row.state.count > 0 -> bind_small(typed, @row.selectors[..], row.state.count, matrix),
+                row.state.finite && row.state.count > 0 -> bind_small(tables, resolved, typed, dispatch, @row.selectors[..], row.state.count, matrix),
                 _ -> |ir|::LOWER_REFUSAL_NONE
             };
             transition {
@@ -838,7 +833,8 @@ machine collect_large(
     matrix: @mutable |coverage|::Matrix,
     budget: u64
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0 {
         true -> |coverage|::complete(matrix, typed, resolved.symbol_count as u64, budget),
         false -> {
@@ -856,7 +852,7 @@ machine collect_large(
                 first_stable > matrix.axes -> |ir|::LOWER_REFUSAL_CAPACITY,
                 literal != 0 -> |ir|::LOWER_REFUSAL_NONE,
                 state.guard.expected != 0 -> bind_guard_large(@tables.expressions, resolved, typed, state.guard, matrix, first_stable),
-                state.finite && state.count > 0 -> bind_large(typed, @selectors[..], state.count, matrix),
+                state.finite && state.count > 0 -> bind_large(tables, resolved, typed, dispatch, @selectors[..], state.count, matrix),
                 _ -> |ir|::LOWER_REFUSAL_NONE
             };
             transition {
@@ -878,7 +874,8 @@ machine bind_guard_small(
     axis: u64
 ) -> u8
     requires axis <= |coverage|::SMALL_SUBJECTS
-    terminates by |coverage|::SMALL_SUBJECTS - axis {
+    terminates by |coverage|::SMALL_SUBJECTS - axis
+{
     transition {
         axis >= |coverage|::SMALL_SUBJECTS -> |coverage|::RESULT_MATRIX_FULL,
         axis < matrix.meta.axes && !|guards|::same(table, resolved, typed, test, matrix.guards[axis]) ->
@@ -904,7 +901,8 @@ machine bind_guard_large(
     axis: u64
 ) -> u8
     requires axis <= matrix.axes
-    terminates by matrix.axes - axis {
+    terminates by matrix.axes - axis
+{
     transition axis < matrix.axes {
         true -> {
             let guard_slice: @[|guards|::Test] = |dyn|::as_slice::<|guards|::Test>(@matrix.guards);
@@ -944,12 +942,16 @@ machine bind_guard_large(
 }
 
 machine bind_small(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    dispatch: Dispatch,
     selectors: @[Selector],
     remaining: u64,
     matrix: @mutable |coverage|::SmallMatrix
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> {
             |coverage|::end_row_small(matrix);
@@ -959,10 +961,12 @@ machine bind_small(
         _ -> {
             let selector: Selector = selectors[remaining - 1];
             let refusal: u8 = match selector {
+                Selector::Fields { condition, subject, axis } ->
+                    bind_fields_small(tables, resolved, typed, dispatch, matrix, subject, axis, condition, condition.arena_index),
                 Selector::Boolean { axis, tag,.. } -> |coverage|::constrain_small(matrix, axis, 0, tag as u32),
                 Selector::Variant { axis, symbol,.. } -> {
                     let id: u64 = symbol as u64;
-                    match id > 0 && id <= typed.variant_owner.length {
+                    match id > 0 && id <= typed.variant_owner.length && symbol <= resolved.symbol_count && |types|::variant_owner_get(typed, id - 1) <= resolved.symbol_count {
                         true -> |coverage|::constrain_small(matrix, axis, |types|::variant_owner_get(typed, id - 1), symbol),
                         false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
                     }
@@ -970,7 +974,7 @@ machine bind_small(
                 _ -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
             };
             transition refusal == 0 {
-                true -> bind_small(typed, selectors, remaining - 1, matrix),
+                true -> bind_small(tables, resolved, typed, dispatch, selectors, remaining - 1, matrix),
                 false -> refusal
             }
         }
@@ -978,12 +982,16 @@ machine bind_small(
 }
 
 machine bind_large(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    dispatch: Dispatch,
     selectors: @[Selector],
     remaining: u64,
     matrix: @mutable |coverage|::Matrix
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> {
             |coverage|::end_row(matrix);
@@ -993,10 +1001,12 @@ machine bind_large(
         _ -> {
             let selector: Selector = selectors[remaining - 1];
             let refusal: u8 = match selector {
+                Selector::Fields { condition, subject, axis } ->
+                    bind_fields_large(tables, resolved, typed, dispatch, matrix, subject, axis, condition, condition.arena_index),
                 Selector::Boolean { axis, tag,.. } -> |coverage|::constrain(matrix, axis, 0, tag as u32),
                 Selector::Variant { axis, symbol,.. } -> {
                     let id: u64 = symbol as u64;
-                    match id > 0 && id <= typed.variant_owner.length {
+                    match id > 0 && id <= typed.variant_owner.length && symbol <= resolved.symbol_count && |types|::variant_owner_get(typed, id - 1) <= resolved.symbol_count {
                         true -> |coverage|::constrain(matrix, axis, |types|::variant_owner_get(typed, id - 1), symbol),
                         false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
                     }
@@ -1004,8 +1014,85 @@ machine bind_large(
                 _ -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
             };
             transition refusal == 0 {
-                true -> bind_large(typed, selectors, remaining - 1, matrix),
+                true -> bind_large(tables, resolved, typed, dispatch, selectors, remaining - 1, matrix),
                 false -> refusal
+            }
+        }
+    }
+}
+
+machine bind_fields_small(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: Dispatch,
+    matrix: @mutable |coverage|::SmallMatrix,
+    subject: |rel|::PageHandle,
+    component: u32,
+    condition: |rel|::PageHandle,
+    remaining: u32
+) -> u8
+    terminates by remaining
+{
+    let test: |fields|::Test = |fields|::read(tables, resolved, typed, subject, condition, dispatch.arms.count);
+    let axis: u64 = |coverage|::field_axis(@matrix.terms[..], matrix.meta.count, component, test.field, dispatch.subjects.count as u64);
+    transition {
+        remaining == 0 || test.field == 0 || test.expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION,
+        axis >= 4294967295 -> |ir|::LOWER_REFUSAL_CAPACITY,
+        _ -> {
+            let term: |coverage|::Constraint = |coverage|::Constraint {
+                subject: axis as u32,
+                expected: test.expected,
+                field: test.field,
+                component: component,
+                ..
+            };
+            let status: u8 = |coverage|::bind_small(matrix, term, test.owner);
+            transition {
+                status != 0 || test.rest.arena_index == 0 -> status,
+                _ -> bind_fields_small(tables, resolved, typed, dispatch, matrix, subject, component, test.rest, remaining - 1)
+            }
+        }
+    }
+}
+
+machine bind_fields_large(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: Dispatch,
+    matrix: @mutable |coverage|::Matrix,
+    subject: |rel|::PageHandle,
+    component: u32,
+    condition: |rel|::PageHandle,
+    remaining: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+{
+    let test: |fields|::Test = |fields|::read(tables, resolved, typed, subject, condition, dispatch.arms.count);
+    let axis: u64 = |coverage|::field_axis(
+        |dyn|::as_slice::<|coverage|::Constraint>(@matrix.terms),
+        matrix.count,
+        component,
+        test.field,
+        dispatch.subjects.count as u64
+    );
+    transition {
+        remaining == 0 || test.field == 0 || test.expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION,
+        axis >= 4294967295 -> |ir|::LOWER_REFUSAL_CAPACITY,
+        _ -> {
+            let term: |coverage|::Constraint = |coverage|::Constraint {
+                subject: axis as u32,
+                expected: test.expected,
+                field: test.field,
+                component: component,
+                ..
+            };
+            let status: u8 = |coverage|::bind(matrix, term, test.owner);
+            transition {
+                status != 0 || test.rest.arena_index == 0 -> status,
+                _ -> bind_fields_large(tables, resolved, typed, dispatch, matrix, subject, component, test.rest, remaining - 1)
             }
         }
     }
