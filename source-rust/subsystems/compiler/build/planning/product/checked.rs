@@ -510,7 +510,7 @@ mod tests {
             .providers()
             .native_bindings;
         assert!(!bindings.rows.is_empty(), "system must supply native calls");
-        for row in &bindings.rows {
+        for row in bindings.rows.iter() {
             native_binding_admission::CheckedNativeBinding::admit(row, bindings, module, target)
                 .expect("admit the system Build receipt and complete checked service declaration");
         }
