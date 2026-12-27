@@ -8517,6 +8517,14 @@ machine dispatch_fixture(
         check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, true);
         predicate(tables, typed, 25, |exprs|::BinaryOperator::Less, 0, 10);
         check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
+
+        // With no entry facts, only the true fallback covers nonnegative inputs.
+        let pair: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: make_span(1, 2), .. };
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 34, |exprs|::ExpressionNode::Match { value: pair });
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 25, |exprs|::ExpressionNode::Boolean { value: false });
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 25, |exprs|::ExpressionNode::Boolean { value: true });
+        check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, true);
         |lpir|::lowered_program_release(move program);
     }
 

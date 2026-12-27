@@ -507,14 +507,14 @@ public machine patternless_guard(
     }
 }
 
-// Ignore literal true
-// conjuncts. Keep the pattern test and all other guards.
+// A literal true guard adds no condition to a match or transition.
+// The arm's subject patterns still have to match.
 machine true_guard(
     tables: @|trees|::SyntaxTreeTables,
     dispatch: Dispatch,
     condition: |rel|::PageHandle
 ) -> bool8 {
-    dispatch.terminal && valid(@tables.expressions, condition, dispatch.arms.start.generation) && boolean_pattern(@tables.expressions, condition) == 2
+    valid(@tables.expressions, condition, dispatch.arms.start.generation) && boolean_pattern(@tables.expressions, condition) == 2
 }
 
 machine read_into(
