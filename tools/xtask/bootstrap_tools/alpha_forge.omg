@@ -1138,8 +1138,7 @@ public machine run_cli(
         true -> arguments.count - arg_start,
         false -> 0u64
     };
-    let raw_arg_text: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-    let full_arg_text: @[u8] = @raw_arg_text[0..|bytes|::min_u64(arguments.text.length, raw_arg_text.length)];
+    let full_arg_text: @[u8] = |bytes|::buffer_slice(@arguments.text);
     let span0: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, full_arg_text.length);
     let span1: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start +| 1u64, full_arg_text.length);
     let span2: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start +| 2u64, full_arg_text.length);
@@ -1179,8 +1178,7 @@ public machine run_cli(
                         fail_release("alpha forge: invalid listing path", move bytes_buffer),
                     |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> fail_release("alpha forge: failed to read listing", move bytes_buffer),
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
-                        let raw_listing: @[u8] = |pages|::as_slice::<u8>(@loaded_listing.run);
-                        let listing_slice: @[u8] = @raw_listing[0..|bytes|::min_u64(loaded_listing.length, raw_listing.length)];
+                        let listing_slice: @[u8] = |bytes|::buffer_slice(@loaded_listing);
                         let out_res: i32 = match |bytes|::buffer_allocate(65536) {
                             |bytes|::BufferCreateOutcome::Failed -> 1,
                             |bytes|::BufferCreateOutcome::Ok { buffer as image_buffer } ->
@@ -1190,8 +1188,7 @@ public machine run_cli(
                                         1
                                     },
                                     ForgeOutcome::Ok { image as forged } -> {
-                                        let raw_forged: @[u8] = |pages|::as_slice::<u8>(@forged.run);
-                                        let forged_bytes: @[u8] = @raw_forged[0..|bytes|::min_u64(forged.length, raw_forged.length)];
+                                        let forged_bytes: @[u8] = |bytes|::buffer_slice(@forged);
                                         let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                                         let write_res: i32 = match |bytes|::buffer_allocate(4096) {
                                             |bytes|::BufferCreateOutcome::Failed -> 1,
@@ -1239,8 +1236,7 @@ public machine run_cli(
                         fail_release("alpha forge: invalid listing path", move bytes_buffer),
                     |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> fail_release("alpha forge: failed to read listing", move bytes_buffer),
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
-                        let raw_listing: @[u8] = |pages|::as_slice::<u8>(@loaded_listing.run);
-                        let listing_slice: @[u8] = @raw_listing[0..|bytes|::min_u64(loaded_listing.length, raw_listing.length)];
+                        let listing_slice: @[u8] = |bytes|::buffer_slice(@loaded_listing);
                         let check_res: i32 = match |bytes|::buffer_allocate(65536) {
                             |bytes|::BufferCreateOutcome::Failed -> 1,
                             |bytes|::BufferCreateOutcome::Ok { buffer as image_buffer } ->
@@ -1261,10 +1257,8 @@ public machine run_cli(
                                                     |fs_helpers|::BytesReadOutcome::Failed { buffer as committed_buffer } ->
                                                         fail_release("alpha forge: failed to read committed binary", move committed_buffer),
                                                     |fs_helpers|::BytesReadOutcome::Ok { buffer as committed } -> {
-                                                        let raw_forged: @[u8] = |pages|::as_slice::<u8>(@forged.run);
-                                                        let forged_slice: @[u8] = @raw_forged[0..|bytes|::min_u64(forged.length, raw_forged.length)];
-                                                        let raw_committed: @[u8] = |pages|::as_slice::<u8>(@committed.run);
-                                                        let committed_slice: @[u8] = @raw_committed[0..|bytes|::min_u64(committed.length, raw_committed.length)];
+                                                        let forged_slice: @[u8] = |bytes|::buffer_slice(@forged);
+                                                        let committed_slice: @[u8] = |bytes|::buffer_slice(@committed);
                                                         let code: i32 = compare_images(committed_slice, forged_slice);
                                                         |bytes|::buffer_release(move committed);
                                                         code

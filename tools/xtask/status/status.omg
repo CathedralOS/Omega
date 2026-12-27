@@ -967,14 +967,7 @@ public machine run_status_pack_from(
                 |page_arena|::arena_close(move tasks_path_arena);
                 match move tasks_outcome {
                     |host_io|::FileReadOutcome::Failed { kind as _unused_tasks_read } ->
-                        blocks? validate_features_and_discover(
-                            repo_root,
-                            options,
-                            head_sha,
-                            clean_revision,
-                            features_json_slice,
-                            ""
-                        ),
+                        blocks? validate_features_and_discover(repo_root, options, head_sha, clean_revision, features_json_slice, ""),
                     |host_io|::FileReadOutcome::Ready { arena as tasks_arena } -> {
                         let code: u8 = blocks? validate_features_and_discover(
                             repo_root,
@@ -1160,30 +1153,7 @@ public machine run_status_pack_from(
     )
         reaches |process_authority|::StandardOutput {
         mutable digits: [u8; 24] = [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         transition value == 0u64 {
             true -> |console|::Console::write("0"),
@@ -1970,6 +1940,100 @@ machine assemble_status_json(
             }
     }
 
+    machine push_comma_if(
+        arena: |page_arena|::PageArena,
+        need_comma: bool8
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition need_comma {
+            true -> |page_arena|::arena_push_byte(move arena, 44u8),
+            false -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena }
+        }
+    }
+
+    machine push_slice_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        slice_bytes: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as current } -> |page_arena|::arena_push_slice(move current, slice_bytes)
+        }
+    }
+
+    machine push_byte_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        byte_value: u8
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as current } -> |page_arena|::arena_push_byte(move current, byte_value)
+        }
+    }
+
+    machine push_json_str_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        slice_bytes: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as current } -> |json_codec|::json_push_escaped_string(move current, slice_bytes)
+        }
+    }
+
+    machine push_opt_str_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        present: bool8,
+        slice_bytes: @[u8]
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as current } ->
+                match present {
+                    true -> push_string_or_null(move current, slice_bytes),
+                    false -> |page_arena|::arena_push_slice(move current, "null")
+                }
+        }
+    }
+
+    machine push_section_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        section: u8,
+        repository_checks_passed: bool8,
+        canonical: @|discovery|::SampleInventory,
+        slots: @HostReportSlots
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
+                match section {
+                    0u8 -> |inventory_check|::emit_inventory_json(canonical, move ready),
+                    1u8 -> emit_hosts_loop(move ready, slots, 0u64),
+                    2u8 -> emit_gates_loop(move ready, repository_checks_passed, slots, 0u64),
+                    3u8 -> emit_categories_by_host_loop(move ready, slots, 0u64, false),
+                    4u8 -> emit_failure_clusters_loop(move ready, slots, 0u64, false),
+                    _ -> emit_flagships_loop(move ready, slots, 0u64)
+                }
+        }
+    }
+
     machine append_release_and_sections(
         accumulator: |page_arena|::PageArena,
         release_url: @[u8],
@@ -1981,33 +2045,23 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::arena_push_slice(move accumulator, ",\"release_url\":") {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as after_release_key } ->
-                match push_string_or_null(move after_release_key, release_url) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_release } ->
-                        match |page_arena|::arena_push_slice(move after_release, ",\"inventory\":") {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_inventory_key } ->
-                                match |inventory_check|::emit_inventory_json(canonical, move after_inventory_key) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_inventory } ->
-                                        match |page_arena|::arena_push_slice(move after_inventory, ",\"features\":") {
-                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_features_key } ->
-                                                match |page_arena|::arena_push_slice(move after_features_key, features_json_slice) {
-                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_features } ->
-                                                        append_hosts_gates_and_tail(move after_features, repository_checks_passed, slots)
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
+        mutable out: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move accumulator, ",\"release_url\":");
+        out = push_opt_str_step(move out, true, release_url);
+        out = push_slice_step(move out, ",\"inventory\":");
+        out = push_section_step(move out, 0u8, repository_checks_passed, canonical, slots);
+        out = push_slice_step(move out, ",\"features\":");
+        out = push_slice_step(move out, features_json_slice);
+        out = push_slice_step(move out, ",\"hosts\":[");
+        out = push_section_step(move out, 1u8, repository_checks_passed, canonical, slots);
+        out = push_slice_step(move out, "],\"gates\":[");
+        out = push_section_step(move out, 2u8, repository_checks_passed, canonical, slots);
+        out = push_slice_step(move out, "],\"categories_by_host\":[");
+        out = push_section_step(move out, 3u8, repository_checks_passed, canonical, slots);
+        out = push_slice_step(move out, "],\"failure_clusters\":[");
+        out = push_section_step(move out, 4u8, repository_checks_passed, canonical, slots);
+        out = push_slice_step(move out, "],\"flagship_programs\":[");
+        out = push_section_step(move out, 5u8, repository_checks_passed, canonical, slots);
+        push_slice_step(move out, "],\"benchmarks\":null}\n")
     }
 
     machine push_string_or_null(
@@ -2020,69 +2074,6 @@ machine assemble_status_json(
         transition slice_bytes.length == 0u64 {
             true -> |page_arena|::arena_push_slice(move arena, "null"),
             false -> |json_codec|::json_push_escaped_string(move arena, slice_bytes)
-        }
-    }
-
-    machine append_hosts_gates_and_tail(
-        accumulator: |page_arena|::PageArena,
-        repository_checks_passed: bool8,
-        slots: @HostReportSlots
-    ) -> |page_arena|::ArenaGrowOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition |page_arena|::arena_push_slice(move accumulator, ",\"hosts\":[") {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as after_hosts_open } ->
-                match emit_hosts_loop(move after_hosts_open, slots, 0u64) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_hosts } ->
-                        match |page_arena|::arena_push_slice(move after_hosts, "],\"gates\":[") {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_gates_open } ->
-                                match emit_gates_loop(move after_gates_open, repository_checks_passed, slots, 0u64) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_gates } ->
-                                        append_categories_clusters_flagships(move after_gates, slots)
-                                }
-                        }
-                }
-        }
-    }
-
-    machine append_categories_clusters_flagships(
-        accumulator: |page_arena|::PageArena,
-        slots: @HostReportSlots
-    ) -> |page_arena|::ArenaGrowOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition |page_arena|::arena_push_slice(move accumulator, "],\"categories_by_host\":[") {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as after_categories_open } ->
-                match emit_categories_by_host_loop(move after_categories_open, slots, 0u64, false) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_categories } ->
-                        match |page_arena|::arena_push_slice(move after_categories, "],\"failure_clusters\":[") {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_clusters_open } ->
-                                match emit_failure_clusters_loop(move after_clusters_open, slots, 0u64, false) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_clusters } ->
-                                        match |page_arena|::arena_push_slice(move after_clusters, "],\"flagship_programs\":[") {
-                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_flagships_open } ->
-                                                match emit_flagships_loop(move after_flagships_open, slots, 0u64) {
-                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_flagships } ->
-                                                        |page_arena|::arena_push_slice(move after_flagships, "],\"benchmarks\":null}\n")
-                                                }
-                                        }
-                                }
-                        }
-                }
         }
     }
 
@@ -2149,81 +2140,31 @@ machine assemble_status_json(
             true -> "true",
             false -> "false"
         };
-        transition |page_arena|::arena_push_slice(move accumulator, prefix_literal) {
+        mutable out: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move accumulator, prefix_literal);
+        out = push_json_str_step(move out, target_name);
+        out = push_slice_step(move out, ",\"status\":");
+        out = push_json_str_step(move out, status_text);
+        out = push_slice_step(move out, ",\"mode\":");
+        out = push_opt_str_step(move out, summary.present, arena_view(@summary.mode_name));
+        out = push_slice_step(move out, ",\"dirty\":");
+        out = push_slice_step(move out, dirty_literal);
+        out = push_slice_step(move out, ",\"report_sha256\":");
+        out = push_opt_str_step(move out, summary.present, arena_view(@summary.report_sha256));
+        out = push_slice_step(move out, ",\"counts\":");
+        out = push_counts_step(move out, summary);
+        push_slice_step(move out, "}")
+    }
+
+    machine push_counts_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        summary: @|report_pack|::HostSummary
+    ) -> |page_arena|::ArenaGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as after_open } ->
-                match |json_codec|::json_push_escaped_string(move after_open, target_name) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_target } ->
-                        match |page_arena|::arena_push_slice(move after_target, ",\"status\":") {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_status_key } ->
-                                match |json_codec|::json_push_escaped_string(move after_status_key, status_text) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_status } ->
-                                        match |page_arena|::arena_push_slice(move after_status, ",\"mode\":") {
-                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_mode_key } ->
-                                                match match summary.present {
-                                                    true -> push_string_or_null(move after_mode_key, arena_view(@summary.mode_name)),
-                                                    false -> |page_arena|::arena_push_slice(move after_mode_key, "null")
-                                                } {
-                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed {
-                                                        arena: move kept
-                                                    },
-                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_mode } -> match |page_arena|::arena_push_slice(
-                                                            move after_mode,
-                                                            ",\"dirty\":"
-                                                        ) {
-                                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                            |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                        |page_arena|::ArenaGrowOutcome::Ready { arena as after_dirty_key } ->
-                                                            match |page_arena|::arena_push_slice(move after_dirty_key, dirty_literal) {
-                                                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                                |page_arena|::ArenaGrowOutcome::Ready { arena as after_dirty } ->
-                                                                    match |page_arena|::arena_push_slice(move after_dirty, ",\"report_sha256\":") {
-                                                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                            |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                                        |page_arena|::ArenaGrowOutcome::Ready { arena as after_checksum_key } ->
-                                                                            match match summary.present {
-                                                                                true ->
-                                                                                    push_string_or_null(
-                                                                                        move after_checksum_key,
-                                                                                        arena_view(@summary.report_sha256)
-                                                                                    ),
-                                                                                false -> |page_arena|::arena_push_slice(move after_checksum_key, "null")
-                                                                            } {
-                                                                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed {
-                                                                                    arena: move kept
-                                                                                },
-                                                                                |page_arena|::ArenaGrowOutcome::Ready { arena as after_checksum } -> match |page_arena|::arena_push_slice(
-                                                                                        move after_checksum,
-                                                                                        ",\"counts\":"
-                                                                                    ) {
-                                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_counts_key } ->
-                                                                                        match |report_pack|::emit_counts_json(
-                                                                                                move after_counts_key,
-                                                                                                |report_pack|::host_summary_counts(summary)
-                                                                                            ) {
-                                                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_counts } ->
-                                                                                                |page_arena|::arena_push_slice(move after_counts, "}")
-                                                                                        }
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                        }
-                                }
-                        }
-                }
+            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |report_pack|::emit_counts_json(move ready, |report_pack|::host_summary_counts(summary))
         }
     }
 
@@ -2448,47 +2389,17 @@ machine assemble_status_json(
             false -> {
                 let actual_target_index: u64 = sorted_hosted_target_index(target_index);
                 let target_name: @[u8] = |report_pack|::hosted_target_name(actual_target_index);
-                let summary: @|report_pack|::HostSummary = slot_ref(slots, actual_target_index);
-                let status_text: @[u8] = gate_target_status(gate_index, repository_checks_passed, summary);
-                match target_index > 0u64 {
-                    true ->
-                        match |page_arena|::arena_push_byte(move accumulator, 44u8) {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as comma_ready } ->
-                                emit_single_gate_target(move comma_ready, gate_index, repository_checks_passed, slots, target_index, target_name, status_text)
-                        },
-                    false -> emit_single_gate_target(move accumulator, gate_index, repository_checks_passed, slots, target_index, target_name, status_text)
+                let status_text: @[u8] = gate_target_status(gate_index, repository_checks_passed, slot_ref(slots, actual_target_index));
+                mutable out: |page_arena|::ArenaGrowOutcome = push_comma_if(move accumulator, target_index > 0u64);
+                out = push_json_str_step(move out, target_name);
+                out = push_byte_step(move out, 58u8);
+                out = push_json_str_step(move out, status_text);
+                match move out {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as status_done } ->
+                        emit_gate_targets_loop(move status_done, gate_index, repository_checks_passed, slots, target_index + 1u64)
                 }
             }
-        }
-    }
-
-    machine emit_single_gate_target(
-        accumulator: |page_arena|::PageArena,
-        gate_index: u64,
-        repository_checks_passed: bool8,
-        slots: @HostReportSlots,
-        target_index: u64,
-        target_name: @[u8],
-        status_text: @[u8]
-    ) -> |page_arena|::ArenaGrowOutcome
-        requires gate_index < 6u64, target_index < 6u64
-        terminates by 6u64 - target_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition |json_codec|::json_push_escaped_string(move accumulator, target_name) {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as key_done } ->
-                match |page_arena|::arena_push_byte(move key_done, 58u8) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as colon_done } ->
-                        match |json_codec|::json_push_escaped_string(move colon_done, status_text) {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as status_done } ->
-                                emit_gate_targets_loop(move status_done, gate_index, repository_checks_passed, slots, target_index + 1u64)
-                        }
-                }
         }
     }
 
@@ -2514,30 +2425,15 @@ machine assemble_status_json(
                             true -> ",{\"target\":",
                             false -> "{\"target\":"
                         };
-                        let target_name: @[u8] = |report_pack|::hosted_target_name(target_index);
-                        match |page_arena|::arena_push_slice(move accumulator, prefix_literal) {
+                        mutable out: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move accumulator, prefix_literal);
+                        out = push_json_str_step(move out, |report_pack|::hosted_target_name(target_index));
+                        out = push_slice_step(move out, ",\"categories\":");
+                        out = push_slice_step(move out, arena_view(@summary.categories_json));
+                        out = push_slice_step(move out, "}");
+                        match move out {
                             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_key } ->
-                                match |json_codec|::json_push_escaped_string(move after_key, target_name) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_target } ->
-                                        match |page_arena|::arena_push_slice(move after_target, ",\"categories\":") {
-                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_categories_key } ->
-                                                match |page_arena|::arena_push_slice(move after_categories_key, arena_view(@summary.categories_json)) {
-                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_categories_array } ->
-                                                        match |page_arena|::arena_push_slice(move after_categories_array, "}") {
-                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as item_done } ->
-                                                                emit_categories_by_host_loop(move item_done, slots, target_index + 1u64, true)
-                                                        }
-                                                }
-                                        }
-                                }
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as item_done } ->
+                                emit_categories_by_host_loop(move item_done, slots, target_index + 1u64, true)
                         }
                     }
                 }
@@ -2566,24 +2462,12 @@ machine assemble_status_json(
                     true -> emit_failure_clusters_loop(move accumulator, slots, target_index + 1u64, emitted_any),
                     false -> {
                         let inner_slice: @[u8] = @clusters_slice[1..(clusters_slice.length - 1u64)];
-                        match emitted_any {
-                            true ->
-                                match |page_arena|::arena_push_byte(move accumulator, 44u8) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as comma_ready } ->
-                                        match |page_arena|::arena_push_slice(move comma_ready, inner_slice) {
-                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                            |page_arena|::ArenaGrowOutcome::Ready { arena as appended } ->
-                                                emit_failure_clusters_loop(move appended, slots, target_index + 1u64, true)
-                                        }
-                                },
-                            false ->
-                                match |page_arena|::arena_push_slice(move accumulator, inner_slice) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as appended } ->
-                                        emit_failure_clusters_loop(move appended, slots, target_index + 1u64, true)
-                                }
+                        mutable out: |page_arena|::ArenaGrowOutcome = push_comma_if(move accumulator, emitted_any);
+                        out = push_slice_step(move out, inner_slice);
+                        match move out {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as appended } ->
+                                emit_failure_clusters_loop(move appended, slots, target_index + 1u64, true)
                         }
                     }
                 }
@@ -2638,53 +2522,35 @@ machine assemble_status_json(
                     true -> ",{\"name\":",
                     false -> "{\"name\":"
                 };
-                match |page_arena|::arena_push_slice(move accumulator, prefix_literal) {
+                mutable out: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move accumulator, prefix_literal);
+                out = push_json_str_step(move out, flagship_name_slice(flagship_index));
+                out = push_slice_step(move out, ",\"path\":");
+                out = push_json_str_step(move out, |report_pack|::flagship_path(flagship_index));
+                out = push_slice_step(move out, ",\"description\":");
+                out = push_json_str_step(move out, flagship_description_slice(flagship_index));
+                out = push_slice_step(move out, ",\"results\":{");
+                out = push_flagship_results_step(move out, slots, flagship_index);
+                out = push_slice_step(move out, "}}");
+                match move out {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_name_key } ->
-                        match |json_codec|::json_push_escaped_string(move after_name_key, flagship_name_slice(flagship_index)) {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_name } ->
-                                match |page_arena|::arena_push_slice(move after_name, ",\"path\":") {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_path_key } ->
-                                        match |json_codec|::json_push_escaped_string(move after_path_key, |report_pack|::flagship_path(flagship_index)) {
-                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_path } ->
-                                                match |page_arena|::arena_push_slice(move after_path, ",\"description\":") {
-                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_description_key } ->
-                                                        match |json_codec|::json_push_escaped_string(
-                                                                move after_description_key,
-                                                                flagship_description_slice(flagship_index)
-                                                            ) {
-                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_description } ->
-                                                                match |page_arena|::arena_push_slice(move after_description, ",\"results\":{") {
-                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as after_results_open } ->
-                                                                        match emit_flagship_results_loop(move after_results_open, slots, flagship_index, 0u64) {
-                                                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                                            |page_arena|::ArenaGrowOutcome::Ready { arena as after_results } ->
-                                                                                match |page_arena|::arena_push_slice(move after_results, "}}") {
-                                                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                                                        |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as item_done } ->
-                                                                                        emit_flagships_loop(move item_done, slots, flagship_index + 1u64)
-                                                                                }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as item_done } -> emit_flagships_loop(move item_done, slots, flagship_index + 1u64)
                 }
             }
+        }
+    }
+
+    machine push_flagship_results_step(
+        state: |page_arena|::ArenaGrowOutcome,
+        slots: @HostReportSlots,
+        flagship_index: u64
+    ) -> |page_arena|::ArenaGrowOutcome
+        requires flagship_index < 6u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+            |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> emit_flagship_results_loop(move ready, slots, flagship_index, 0u64)
         }
     }
 
@@ -2702,56 +2568,22 @@ machine assemble_status_json(
         transition target_index >= 6u64 {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move accumulator },
             false -> {
-                match target_index > 0u64 {
-                    true ->
-                        match |page_arena|::arena_push_byte(move accumulator, 44u8) {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as comma_ready } ->
-                                emit_single_flagship_result(move comma_ready, slots, flagship_index, target_index)
-                        },
-                    false -> emit_single_flagship_result(move accumulator, slots, flagship_index, target_index)
+                let actual_target_index: u64 = sorted_hosted_target_index(target_index);
+                let target_name: @[u8] = |report_pack|::hosted_target_name(actual_target_index);
+                let summary: @|report_pack|::HostSummary = slot_ref(slots, actual_target_index);
+                mutable out: |page_arena|::ArenaGrowOutcome = push_comma_if(move accumulator, target_index > 0u64);
+                out = push_json_str_step(move out, target_name);
+                out = push_byte_step(move out, 58u8);
+                let after_result: |page_arena|::ArenaGrowOutcome = match summary.present {
+                    true -> push_json_str_step(move out, |report_pack|::list_item_view(@summary.flagship_results, flagship_index)),
+                    false -> push_json_str_step(move out, "not_run")
+                };
+                match move after_result {
+                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as status_done } ->
+                        emit_flagship_results_loop(move status_done, slots, flagship_index, target_index + 1u64)
                 }
             }
-        }
-    }
-
-    machine emit_single_flagship_result(
-        accumulator: |page_arena|::PageArena,
-        slots: @HostReportSlots,
-        flagship_index: u64,
-        target_index: u64
-    ) -> |page_arena|::ArenaGrowOutcome
-        requires flagship_index < 6u64, target_index < 6u64
-        terminates by 6u64 - target_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let actual_target_index: u64 = sorted_hosted_target_index(target_index);
-        let target_name: @[u8] = |report_pack|::hosted_target_name(actual_target_index);
-        let summary: @|report_pack|::HostSummary = slot_ref(slots, actual_target_index);
-        transition |json_codec|::json_push_escaped_string(move accumulator, target_name) {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as key_done } ->
-                match |page_arena|::arena_push_byte(move key_done, 58u8) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as colon_done } ->
-                        match match summary.present {
-                            true ->
-                                |json_codec|::json_push_escaped_string(
-                                    move colon_done,
-                                    |report_pack|::list_item_view(@summary.flagship_results, flagship_index)
-                                ),
-                            false -> |json_codec|::json_push_escaped_string(move colon_done, "not_run")
-                        } {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as status_done } -> emit_flagship_results_loop(
-                                move status_done,
-                                slots,
-                                flagship_index,
-                                target_index + 1u64
-                            )
-                        }
-                }
         }
     }
 }
