@@ -1019,8 +1019,9 @@ fn cleanup_dead_materialize_i64(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::selected_rewrites::vector_promotion::fixtures::*;
     use register_model::{RegisterClassId, RegisterConstraintKey};
-    use selected_instructions::{SelectedInstructionProvenance, SelectedOperand};
+    use selected_instructions::SelectedInstructionProvenance;
 
     #[test]
     fn out_of_range_vreg_lookups_fail_closed() {
@@ -1034,27 +1035,20 @@ mod tests {
 
     #[test]
     fn ccmp_form_for_requires_use_operands() {
-        let mut compare = SelectedInstruction {
-            id: SelectedInstructionId(1),
-            kind: SelectedInstructionKind::CompareI64Immediate {
+        let mut compare = plain_inst(
+            SelectedInstructionId(1),
+            SelectedInstructionKind::CompareI64Immediate {
                 immediate: IntegerValue::Unsigned(3),
             },
-            constraint: RegisterConstraintKey::instruction(1),
-            operands: (vec![SelectedOperand {
-                operand: 0,
-                virtual_register: VirtualRegisterId(0),
-                access: RegisterOperandAccess::Def,
-                class: RegisterClassId(0),
-                fixed_view: None,
-                tied_to: None,
-                early_clobber: false,
-            }])
+            RegisterConstraintKey::instruction(1),
+            (vec![plain_op(
+                0,
+                VirtualRegisterId(0),
+                RegisterOperandAccess::Def,
+                RegisterClassId(0),
+            )])
             .into(),
-            implicit_uses: Default::default(),
-            implicit_defs: Default::default(),
-            clobbers: Default::default(),
-            provenance: SelectedInstructionProvenance::default(),
-        };
+        );
         assert!(ccmp_form_for(&compare, SelectI64Condition::Equal, true).is_none());
         compare.operands[0].access = RegisterOperandAccess::Use;
         assert!(ccmp_form_for(&compare, SelectI64Condition::Equal, true).is_some());
@@ -1062,75 +1056,37 @@ mod tests {
 
     #[test]
     fn nzcv_live_after_respects_cross_block_flag_readers() {
-        use selected_instructions::{
-            SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedSuccessor,
-            SelectedSuccessorRole,
-        };
-        use semantic_vocabulary::{BlockId, EdgeId};
+        use selected_instructions::SelectedBlocks;
 
         let nzcv = RegisterUnitId(99);
-        let jump_block = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(1),
-                kind: SelectedInstructionKind::CompareI64Zero,
-                constraint: RegisterConstraintKey::instruction(1),
-                operands: Default::default(),
-                implicit_uses: Default::default(),
+        let jump_block = blk(
+            0,
+            1,
+            vec![SelectedInstruction {
                 implicit_defs: ([nzcv]).into(),
-                clobbers: Default::default(),
-                provenance: SelectedInstructionProvenance::default(),
+                ..inst0(
+                    SelectedInstructionId(1),
+                    SelectedInstructionKind::CompareI64Zero,
+                    RegisterConstraintKey::instruction(1),
+                )
             }],
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(2),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: RegisterConstraintKey::instruction(2),
-                    operands: Default::default(),
-                    implicit_uses: Default::default(),
-                    implicit_defs: Default::default(),
-                    clobbers: Default::default(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                successor: SelectedSuccessor {
-                    role: SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(EdgeId::new(1).unwrap()),
-                    block: SelectedBlockId(1),
-                    source_target: BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        };
-        let make_succ = |reads: bool| SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: vec![SelectedInstruction {
-                id: SelectedInstructionId(3),
-                kind: SelectedInstructionKind::MaterializeBooleanEqual,
-                constraint: RegisterConstraintKey::instruction(3),
-                operands: Default::default(),
-                implicit_uses: (if reads { vec![nzcv] } else { Vec::new() }).into(),
-                implicit_defs: (if reads { Vec::new() } else { vec![nzcv] }).into(),
-                clobbers: Default::default(),
-                provenance: SelectedInstructionProvenance::default(),
-            }],
-            terminator: SelectedTerminator::Return {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(4),
-                    kind: SelectedInstructionKind::ReturnUnit,
-                    constraint: RegisterConstraintKey::instruction(4),
-                    operands: Default::default(),
-                    implicit_uses: Default::default(),
-                    implicit_defs: Default::default(),
-                    clobbers: Default::default(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                psi_return_edge: EdgeId::new(2).unwrap(),
-            },
+            jump_to(2, RegisterConstraintKey::instruction(2), 1, 2, 1),
+        );
+        let make_succ = |reads: bool| {
+            blk(
+                1,
+                2,
+                vec![SelectedInstruction {
+                    implicit_uses: (if reads { vec![nzcv] } else { Vec::new() }).into(),
+                    implicit_defs: (if reads { Vec::new() } else { vec![nzcv] }).into(),
+                    ..inst0(
+                        SelectedInstructionId(3),
+                        SelectedInstructionKind::MaterializeBooleanEqual,
+                        RegisterConstraintKey::instruction(3),
+                    )
+                }],
+                ret_unit(4, RegisterConstraintKey::instruction(4), 2),
+            )
         };
 
         let blocks_live: SelectedBlocks = vec![jump_block.clone(), make_succ(true)].into();
@@ -1145,33 +1101,23 @@ mod tests {
     #[test]
     fn count_vreg_uses_counts_spill_references_and_block_parameters() {
         use selected_instructions::{
-            SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
-            SelectedLocalStorageSlot, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
-            SelectedMemoryAccessRole, VirtualRegister,
+            SelectedBlockId, SelectedFunctionContracts, SelectedLocalStorageSlot,
+            SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
         };
         use semantic_vocabulary::{
-            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, PlaceId, ScalarType, ValueId,
+            BlockId, IntegerSign, IntegerType, MachineId, PlaceId, ScalarType, ValueId,
         };
 
         let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).expect("i64"));
-        let vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
-            id: VirtualRegisterId(id),
-            class: RegisterClassId(0),
-            scalar_type: i64_ty,
-            origin,
-            definition_site: None,
-            entry_fixed_view: None,
+        let vreg = |id: u32, origin: VirtualRegisterOrigin| {
+            plain_vreg(VirtualRegisterId(id), RegisterClassId(0), i64_ty, origin)
         };
         let func = SelectedFunction {
             contracts: std::sync::Arc::new(SelectedFunctionContracts {
-                structural_block_parameters: Vec::new(),
-                machine: MachineId::new(1).unwrap(),
-                attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance {
                     operations: std::sync::Arc::from([]),
                     edges: std::sync::Arc::from([]),
                 },
-                structural: None,
                 local_storage_slots: vec![SelectedLocalStorageSlot {
                     id: LocalStorageSlotId::Spill {
                         register: VirtualRegisterId(1),
@@ -1184,9 +1130,6 @@ mod tests {
                         },
                     ),
                 }],
-                outgoing_arguments: Vec::new(),
-                calls: Vec::new(),
-                normalized_foreign_calls: Vec::new(),
                 memory_accesses: vec![SelectedMemoryAccess {
                     instruction: SelectedInstructionId(5),
                     origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
@@ -1199,85 +1142,50 @@ mod tests {
                         },
                     },
                 }],
-                boundary_settlements: Vec::new(),
-                virtual_registers: vec![
-                    vreg(
-                        0,
-                        VirtualRegisterOrigin::InstructionScratch {
-                            instruction: SelectedInstructionId(1),
-                            operand: 0,
-                        },
-                    ),
-                    vreg(
-                        1,
-                        VirtualRegisterOrigin::InstructionScratch {
-                            instruction: SelectedInstructionId(2),
-                            operand: 0,
-                        },
-                    ),
-                    vreg(
-                        2,
-                        VirtualRegisterOrigin::InstructionScratch {
-                            instruction: SelectedInstructionId(3),
-                            operand: 0,
-                        },
-                    ),
-                    vreg(
-                        3,
-                        VirtualRegisterOrigin::SpillAddress {
-                            instruction: SelectedInstructionId(4),
-                            register: VirtualRegisterId(0),
-                        },
-                    ),
-                    vreg(
-                        4,
-                        VirtualRegisterOrigin::BlockParameter {
-                            source_value: ValueId::new(1).unwrap(),
-                            block: SelectedBlockId(0),
-                            parameter_index: 0,
-                        },
-                    ),
-                ],
+                ..empty_contracts(
+                    MachineId::new(1).unwrap(),
+                    vec![
+                        vreg(0, scratch_origin(1, 0)),
+                        vreg(1, scratch_origin(2, 0)),
+                        vreg(2, scratch_origin(3, 0)),
+                        vreg(
+                            3,
+                            VirtualRegisterOrigin::SpillAddress {
+                                instruction: SelectedInstructionId(4),
+                                register: VirtualRegisterId(0),
+                            },
+                        ),
+                        vreg(
+                            4,
+                            VirtualRegisterOrigin::BlockParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                block: SelectedBlockId(0),
+                                parameter_index: 0,
+                            },
+                        ),
+                    ],
+                )
             }),
             entry_block: SelectedBlockId(0),
-            blocks: vec![SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: vec![SelectedInstruction {
-                    id: SelectedInstructionId(6),
-                    kind: SelectedInstructionKind::MaterializeI64 {
+            blocks: vec![blk(
+                0,
+                1,
+                vec![plain_inst(
+                    SelectedInstructionId(6),
+                    SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Signed(0),
                     },
-                    constraint: RegisterConstraintKey::instruction(1),
-                    operands: (vec![SelectedOperand {
-                        operand: 0,
-                        virtual_register: VirtualRegisterId(4),
-                        access: RegisterOperandAccess::Def,
-                        class: RegisterClassId(0),
-                        fixed_view: None,
-                        tied_to: None,
-                        early_clobber: false,
-                    }])
+                    RegisterConstraintKey::instruction(1),
+                    (vec![plain_op(
+                        0,
+                        VirtualRegisterId(4),
+                        RegisterOperandAccess::Def,
+                        RegisterClassId(0),
+                    )])
                     .into(),
-                    implicit_uses: Default::default(),
-                    implicit_defs: Default::default(),
-                    clobbers: Default::default(),
-                    provenance: SelectedInstructionProvenance::default(),
-                }],
-                terminator: SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
-                        id: SelectedInstructionId(7),
-                        kind: SelectedInstructionKind::ReturnUnit,
-                        constraint: RegisterConstraintKey::instruction(2),
-                        operands: Default::default(),
-                        implicit_uses: Default::default(),
-                        implicit_defs: Default::default(),
-                        clobbers: Default::default(),
-                        provenance: SelectedInstructionProvenance::default(),
-                    },
-                    psi_return_edge: EdgeId::new(1).unwrap(),
-                },
-            }]
+                )],
+                ret_unit(7, RegisterConstraintKey::instruction(2), 1),
+            )]
             .into(),
         };
 
@@ -1293,12 +1201,8 @@ mod tests {
     fn fold_select_chains_to_ccmp_preserves_def_only_origins_and_work_barriers() {
         use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
         use register_environment::baseline_target_register_environment;
-        use selected_instructions::{
-            SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts, VirtualRegister,
-        };
-        use semantic_vocabulary::{
-            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType, ValueId,
-        };
+        use selected_instructions::SelectedBlockId;
+        use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, OperationId, ScalarType};
         use target::NativeTarget;
 
         let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
@@ -1318,14 +1222,14 @@ mod tests {
              kind: SelectedInstructionKind,
              regs: &[VirtualRegisterId],
              provenance: SelectedInstructionProvenance| SelectedInstruction {
-                id: SelectedInstructionId(id),
-                kind,
-                constraint: key,
-                operands: make_operands(row, regs).into(),
-                implicit_uses: (row.implicit_uses.as_slice()).into(),
-                implicit_defs: (row.implicit_defs.as_slice()).into(),
-                clobbers: (row.clobbers.as_slice()).into(),
                 provenance,
+                ..row_inst(
+                    SelectedInstructionId(id),
+                    kind,
+                    key,
+                    make_operands(row, regs).into(),
+                    row,
+                )
             };
 
         let build = |with_def_only_origin: bool, with_work_barrier: bool| {
@@ -1369,16 +1273,11 @@ mod tests {
                 ),
             ];
             if with_work_barrier {
-                instructions.push(SelectedInstruction {
-                    id: SelectedInstructionId(4),
-                    kind: SelectedInstructionKind::AtomicFence,
-                    constraint: keys.jump,
-                    operands: Default::default(),
-                    implicit_uses: Default::default(),
-                    implicit_defs: Default::default(),
-                    clobbers: Default::default(),
-                    provenance: SelectedInstructionProvenance::default(),
-                });
+                instructions.push(inst0(
+                    SelectedInstructionId(4),
+                    SelectedInstructionKind::AtomicFence,
+                    keys.jump,
+                ));
             }
             if with_def_only_origin {
                 // v5 is only Def'd (use_count == 0) but its origin anchors to mat1 (id 3).
@@ -1419,111 +1318,43 @@ mod tests {
             ));
 
             let mut virtual_registers = vec![
-                VirtualRegister {
-                    id: VirtualRegisterId(0),
-                    class: gpr_class,
-                    scalar_type: u64_ty,
-                    origin: VirtualRegisterOrigin::EntryParameter {
-                        source_value: ValueId::new(1).unwrap(),
-                        parameter_index: 0,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: VirtualRegisterId(1),
-                    class: gpr_class,
-                    scalar_type: u64_ty,
-                    origin: VirtualRegisterOrigin::EntryParameter {
-                        source_value: ValueId::new(2).unwrap(),
-                        parameter_index: 1,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: VirtualRegisterId(2),
-                    class: gpr_class,
-                    scalar_type: u64_ty,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(1),
-                        operand: 0,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: VirtualRegisterId(3),
-                    class: gpr_class,
-                    scalar_type: u64_ty,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(3),
-                        operand: 0,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: VirtualRegisterId(4),
-                    class: gpr_class,
-                    scalar_type: u64_ty,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(7),
-                        operand: 2,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
+                plain_vreg(VirtualRegisterId(0), gpr_class, u64_ty, entry_origin(0, 1)),
+                plain_vreg(VirtualRegisterId(1), gpr_class, u64_ty, entry_origin(1, 2)),
+                plain_vreg(
+                    VirtualRegisterId(2),
+                    gpr_class,
+                    u64_ty,
+                    scratch_origin(1, 0),
+                ),
+                plain_vreg(
+                    VirtualRegisterId(3),
+                    gpr_class,
+                    u64_ty,
+                    scratch_origin(3, 0),
+                ),
+                plain_vreg(
+                    VirtualRegisterId(4),
+                    gpr_class,
+                    u64_ty,
+                    scratch_origin(7, 2),
+                ),
             ];
             if with_def_only_origin {
-                virtual_registers.push(VirtualRegister {
-                    id: VirtualRegisterId(5),
-                    class: gpr_class,
-                    scalar_type: u64_ty,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        source_value: ValueId::new(3).unwrap(),
-                        instruction: SelectedInstructionId(3),
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                });
+                virtual_registers.push(plain_vreg(
+                    VirtualRegisterId(5),
+                    gpr_class,
+                    u64_ty,
+                    result_origin(3, 3),
+                ));
             }
 
             SelectedFunction {
-                contracts: std::sync::Arc::new(SelectedFunctionContracts {
-                    structural_block_parameters: Vec::new(),
-                    machine: MachineId::new(1).unwrap(),
-                    attachment: None,
-                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
-                    structural: None,
-                    local_storage_slots: Vec::new(),
-                    outgoing_arguments: Vec::new(),
-                    calls: Vec::new(),
-                    normalized_foreign_calls: Vec::new(),
-                    memory_accesses: Vec::new(),
-                    boundary_settlements: Vec::new(),
+                contracts: std::sync::Arc::new(empty_contracts(
+                    MachineId::new(1).unwrap(),
                     virtual_registers,
-                }),
+                )),
                 entry_block: SelectedBlockId(0),
-                blocks: vec![SelectedBlock {
-                    id: SelectedBlockId(0),
-                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                    instructions,
-                    terminator: SelectedTerminator::Return {
-                        instruction: SelectedInstruction {
-                            id: SelectedInstructionId(9),
-                            kind: SelectedInstructionKind::ReturnUnit,
-                            constraint: keys.return_unit,
-                            operands: Default::default(),
-                            implicit_uses: Default::default(),
-                            implicit_defs: Default::default(),
-                            clobbers: Default::default(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        },
-                        psi_return_edge: EdgeId::new(1).unwrap(),
-                    },
-                }]
-                .into(),
+                blocks: vec![blk(0, 1, instructions, ret_unit(9, keys.return_unit, 1))].into(),
             }
         };
 
@@ -1583,16 +1414,13 @@ mod tests {
         );
         with_obl_barrier.blocks[0].instructions.insert(
             3,
-            SelectedInstruction {
-                id: SelectedInstructionId(99),
-                kind: SelectedInstructionKind::CopyI64,
-                constraint: keys.copy_i64,
-                operands: Default::default(),
-                implicit_uses: Default::default(),
-                implicit_defs: Default::default(),
-                clobbers: Default::default(),
-                provenance: obl_prov,
-            },
+            inst_prov(
+                SelectedInstructionId(99),
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                Default::default(),
+                obl_prov,
+            ),
         );
         assert!(
             !fold_select_chains_to_ccmp(&mut with_obl_barrier, &env, &keys),
