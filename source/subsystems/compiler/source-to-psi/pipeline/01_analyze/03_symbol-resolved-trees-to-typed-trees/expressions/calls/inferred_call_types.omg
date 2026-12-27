@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {stage03_typing_queries}/result_types.omg as results;
 // expressions/result_types.rs::instantiate_declared_call_result keeps
 // written substitutions and walks the arguments for remaining binders.
@@ -50,7 +51,8 @@ public machine complete_arguments(
         typed: @mutable |types|::TypedSyntaxSideTable
     ) -> bool8
         requires offset <= parameters.count && parameters.start.arena_index > 0
-        terminates by parameters.count - offset {
+        terminates by parameters.count - offset
+    {
         let slot: u64 = (parameters.start.arena_index as u64) - 1 + (offset as u64);
         transition {
             offset >= parameters.count -> true,
@@ -157,7 +159,8 @@ machine infer_const_from_array_equation(
         index: u32
     ) -> u32
         requires index <= inferred_count
-        terminates by inferred_count - index {
+        terminates by inferred_count - index
+    {
         transition index >= inferred_count || parameters.start.arena_index == 0 {
             true -> |types|::TYPE_NONE,
             false -> {
@@ -236,7 +239,8 @@ machine infer_const_from_array_equation(
         found_value: u64
     ) -> u32
         requires index <= limit && limit <= tables.expressions.nodes.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index == limit {
             true ->
                 match has_value {
@@ -324,13 +328,13 @@ machine infer_const_from_array_equation(
 }
 
 // Inference reads the interned rows in place. A repeated pair is skipped, so
-// sharing cannot make the walk exponential. More distinct pairs fail closed.
-const INFERENCE_PAIRS: u64 = 64u64;
-const INFERENCE_STEPS: u64 = INFERENCE_PAIRS * (|types|::MAX_TYPE_ARGS + 2u64) + 1u64;
-
-data TypePair [copy] {
+// sharing cannot make the walk exponential.
+// Each visited pair contributes at most one pending argument span. The
+// active span stack is a prefix of the same growable row allocation.
+data InferenceRow [copy] {
     formal: u32;
     actual: u32;
+    pending: PendingArguments;
 }
 
 // The unvisited suffix of two applications' argument spans.
@@ -356,9 +360,16 @@ machine binding(
         kind != |types|::TY_KIND_GENERIC_INSTANCE && kind != |types|::TY_KIND_REFERENCE && kind != |types|::TY_KIND_SLICE && kind != |types|::TY_KIND_ARRAY ->
             |results|::RESULT_ABSENT,
         _ -> {
-            mutable seen: [TypePair; INFERENCE_PAIRS];
-            mutable pending: [PendingArguments; INFERENCE_PAIRS];
-            walk(pool, binder, formal, actual, @mutable seen[..], 0u64, @mutable pending[..], 0u64, INFERENCE_STEPS)
+            transition |dyn|::allocate::<InferenceRow>(0) {
+                |dyn|::CreateOutcome::Failed -> |types|::TYPE_NONE,
+                |dyn|::CreateOutcome::Ok { buffer as storage } -> {
+                    mutable rows: |dyn|::DynamicBuffer<InferenceRow> = move storage;
+                    let steps: u64 = (count *| count) *| (args + 2) +| 1;
+                    let found: u32 = walk(pool, binder, formal, actual, @mutable rows, 0, steps);
+                    |dyn|::release::<InferenceRow>(move rows);
+                    found
+                }
+            }
         }
     }
 
@@ -369,55 +380,56 @@ machine binding(
         binder: u32,
         formal: u32,
         actual: u32,
-        seen: @mutable [TypePair],
-        seen_count: u64,
-        pending: @mutable [PendingArguments],
+        rows: @mutable |dyn|::DynamicBuffer<InferenceRow>,
         depth: u64,
         fuel: u64
     ) -> u32
-        terminates by fuel {
+        terminates by fuel
+    {
         let top: u64 = depth -| 1u64;
         transition {
             fuel == 0u64 -> |types|::TYPE_NONE,
             formal == |types|::TYPE_NONE && depth == 0u64 -> |results|::RESULT_ABSENT,
-            formal == |types|::TYPE_NONE && top >= pending.length -> |types|::TYPE_NONE,
+            formal == |types|::TYPE_NONE && top >= rows.length -> |types|::TYPE_NONE,
             formal == |types|::TYPE_NONE -> {
-                let rest: PendingArguments = pending[top];
+                let rest: PendingArguments = |dyn|::as_slice::<InferenceRow>(rows)[top].pending;
                 let formal_slot: u64 = rest.formal;
                 let actual_slot: u64 = rest.actual;
                 let used: u64 = pool.args_count as u64;
                 transition {
-                    rest.remaining == 0u32 -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, seen, seen_count, pending, top, fuel - 1u64),
+                    rest.remaining == 0u32 -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, top, fuel - 1u64),
                     formal_slot >= used || actual_slot >= used || formal_slot >= pool.args.length || actual_slot >= pool.args.length -> |types|::TYPE_NONE,
                     _ -> {
                         let next_formal: u32 = |types|::pool_args_get(pool, formal_slot);
                         let next_actual: u32 = |types|::pool_args_get(pool, actual_slot);
-                        pending[top] = PendingArguments {
+                        let active: @mutable [InferenceRow] = |dyn|::as_mut_slice::<InferenceRow>(rows);
+                        active[top].pending = PendingArguments {
                             formal: formal_slot +| 1u64,
                             actual: actual_slot +| 1u64,
                             remaining: rest.remaining - 1u32
                         };
-                        walk(pool, binder, next_formal, next_actual, seen, seen_count, pending, depth, fuel - 1u64)
+                        walk(pool, binder, next_formal, next_actual, rows, depth, fuel - 1u64)
                     }
                 }
             },
             formal > pool.count || actual > pool.count -> |types|::TYPE_NONE,
-            already_seen(@seen[..], seen_count, formal, actual) ->
-                walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, seen, seen_count, pending, depth, fuel - 1u64),
-            seen_count >= seen.length || depth >= pending.length -> |types|::TYPE_NONE,
+            already_seen(|dyn|::as_slice::<InferenceRow>(rows), rows.length, formal, actual) ->
+                walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, depth, fuel - 1u64),
+            !|dyn|::push_in_place::<InferenceRow>(rows, InferenceRow { formal: formal, actual: actual,.. }) -> |types|::TYPE_NONE,
             _ -> {
-                seen[seen_count] = TypePair { formal: formal, actual: actual };
                 let kind: u8 = |types|::type_kind(pool, formal);
                 let formal_base: u32 = |types|::type_data_a(pool, formal);
                 let actual_base: u32 = |types|::type_data_a(pool, actual);
                 transition {
                     kind == |types|::TY_KIND_GENERIC_PARAM && formal_base == binder -> actual,
                     kind == |types|::type_kind(pool, actual) && (kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY) ->
-                        walk(pool, binder, formal_base, actual_base, seen, seen_count + 1u64, pending, depth, fuel - 1u64),
+                        walk(pool, binder, formal_base, actual_base, rows, depth, fuel - 1u64),
+                    depth >= rows.length -> |types|::TYPE_NONE,
                     kind == |types|::TY_KIND_GENERIC_INSTANCE && kind == |types|::type_kind(pool, actual) && formal_base == actual_base -> {
                         let formal_count: u32 = |types|::type_data_c(pool, formal);
                         let actual_count: u32 = |types|::type_data_c(pool, actual);
-                        pending[depth] = PendingArguments {
+                        let active: @mutable [InferenceRow] = |dyn|::as_mut_slice::<InferenceRow>(rows);
+                        active[depth].pending = PendingArguments {
                             formal: |types|::type_data_b(pool, formal) as u64,
                             actual: |types|::type_data_b(pool, actual) as u64,
                             remaining: match formal_count <= actual_count {
@@ -425,21 +437,22 @@ machine binding(
                                 false -> actual_count
                             }
                         };
-                        walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, seen, seen_count + 1u64, pending, depth + 1u64, fuel - 1u64)
+                        walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, depth + 1u64, fuel - 1u64)
                     },
-                    _ -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, seen, seen_count + 1u64, pending, depth, fuel - 1u64)
+                    _ -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, depth, fuel - 1u64)
                 }
             }
         }
     }
 
     machine already_seen(
-        seen: @[TypePair],
+        seen: @[InferenceRow],
         remaining: u64,
         formal: u32,
         actual: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0u64 || remaining > seen.length -> false,
             seen[remaining - 1u64].formal == formal && seen[remaining - 1u64].actual == actual -> true,
@@ -457,7 +470,8 @@ machine infer(
     offset: u32
 ) -> u32
     requires offset <= arguments.count
-    terminates by arguments.count - offset {
+    terminates by arguments.count - offset
+{
     transition offset >= arguments.count || arguments.start.arena_index == 0 {
         true -> |types|::TYPE_NONE,
         false -> {
@@ -512,7 +526,8 @@ machine has_fresh_bool_arg(
     offset: u32
 ) -> bool8
     requires offset <= arguments.count
-    terminates by arguments.count - offset {
+    terminates by arguments.count - offset
+{
     transition offset >= arguments.count || arguments.start.arena_index == 0u32 {
         true -> false,
         false -> {

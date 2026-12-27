@@ -49,7 +49,8 @@ machine type_predicate_facts(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires offset <= facts.count
-    terminates by facts.count - offset {
+    terminates by facts.count - offset
+{
     transition {
         offset == facts.count || !|tside|::is_ok(typed) -> {},
         facts.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -114,7 +115,7 @@ machine type_predicate_facts(
                         local_ctx,
                         @mutable pending[..],
                         typed,
-                        |work|::EXPR_WORKLIST_FUEL
+                        |work|::expression_steps(tables)
                     );
                     match fact {
                         |machines|::ProofFact::Membership { test } -> {
@@ -163,7 +164,8 @@ machine check_widths(
     remaining: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    terminates by remaining {
+    terminates by remaining
+{
     // Check uses in local types too. A signature scan misses those and
     // can check the same binder repeatedly when it occurs on both sides.
     transition {
@@ -199,7 +201,8 @@ machine check_widths(
         binder: u32,
         left: u32
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         let index: u64 = (contract.start.arena_index as u64) + (left as u64);
         transition {
             left == 0 || contract.start.arena_index == 0 || index < 2 || index - 2 >= clauses.used || index - 2 >= clauses.items.length -> false,
@@ -221,7 +224,8 @@ machine check_widths(
         binder: u32,
         left: u32
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         let index: u64 = (facts.start.arena_index as u64) + (left as u64);
         transition {
             left == 0 || facts.start.arena_index == 0 || index < 2 || index - 2 >= clauses.fact_count || index - 2 >= clauses.facts.length -> false,
@@ -252,8 +256,11 @@ machine check_widths(
                                     true -> {
                                         match |exprs|::expr_nodes_get(@tables.expressions, bound - 1) {
                                             |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                                                (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative
-                                                    && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large && |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.magnitude == 0,
+                                                (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(
+                                                    @tables.expressions,
+                                                    int_slot as u64
+                                                ).value.negative && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large
+                                                    && |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.magnitude == 0,
                                             _ -> false
                                         }
                                     },
