@@ -17028,3 +17028,558 @@ public machine test_undetermined_nan_and_requirement_binding_lowering_twins()
         }
     }
 }
+
+public trait AtomicLoweringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine run_atomic_case(
+    case_id: u8
+)
+    crashes? Trap {
+    // 0..21 compare_exchange_once (0..16 compare_exchange), 22..36 MemoryOrdering,
+    // 37..51 ReceivePublish (37..44 Receive), 52..63 GlobalOrder, 64..76 UnknownOrder, 77..82 Extra
+    let source: @[u8] = "compare_exchange_once MemoryOrdering ReceivePublish GlobalOrder UnknownOrder Extra";
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+            |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
+            tables.text.sources[0].generation = 1u32;
+            run_with_tables(case_id, source, @mutable tables);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    }
+
+    machine ident_at(
+        start: u32,
+        end: u32
+    ) -> |ids|::Identifier {
+        |ids|::Identifier {
+            kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+            source_span: |rel|::SyntaxSourceSpan {
+                source_id: 0u32,
+                span: |rel|::SyntaxSpan { start: start, end: end }
+            },
+            ..
+        }
+    }
+
+    machine store_name_expr(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        expr_slot: u64,
+        members: |rel|::PageHandleSpan,
+        sym: u32,
+        expr_ty: u32
+    ) {
+        |exprs|::expr_nodes_set(
+            @mutable tables.expressions,
+            expr_slot,
+            |exprs|::ExpressionNode::Name {
+                members: members,
+                extra: |exprs|::store_name_extra(@mutable tables.expressions, |ids|::ident_missing(), members, |exprs|::StaticSymbolApplication { .. })
+            }
+        );
+        |rside|::expr_syms_set(resolved, expr_slot, sym);
+        |tside|::expr_types_set(typed, expr_slot, expr_ty);
+    }
+
+    machine store_member_expr(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        expr_slot: u64,
+        receiver_idx: u64,
+        start: u32,
+        end: u32
+    )
+        requires receiver_idx < |exprs|::EXPRESSION_CAPACITY {
+        |exprs|::expr_nodes_set(
+            @mutable tables.expressions,
+            expr_slot,
+            |exprs|::ExpressionNode::Member {
+                slot: |exprs|::store_member(
+                    @mutable tables.expressions,
+                    |exprs|::TableMemberExpression {
+                        receiver: make_handle(receiver_idx),
+                        member: ident_at(start, end),
+                        ..
+                    }
+                )
+            }
+        );
+        |tside|::expr_types_set(typed, expr_slot, |tside|::TYPE_U32);
+    }
+
+    machine store_call_expr(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        expr_slot: u64,
+        callee_idx: u64,
+        arg_start: u64,
+        arg_count: u64
+    )
+        requires callee_idx < |exprs|::EXPRESSION_CAPACITY && arg_start < |exprs|::EXPRESSION_CAPACITY && arg_count <= 4294967295u64 {
+        |exprs|::expr_nodes_set(
+            @mutable tables.expressions,
+            expr_slot,
+            |exprs|::ExpressionNode::Call {
+                slot: |exprs|::store_call(
+                    @mutable tables.expressions,
+                    |exprs|::TableCallExpression {
+                        callee: make_handle(callee_idx),
+                        arguments: make_span(arg_start, arg_count),
+                        ..
+                    }
+                )
+            }
+        );
+        |tside|::expr_types_set(typed, expr_slot, |tside|::TYPE_U32);
+    }
+
+    machine run_expr_stmt(
+        source: @[u8],
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        params: @|machines|::ParameterPage,
+        clauses: @|machines|::ClausePage,
+        fn_sym: u32,
+        expr_idx: u64,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires expr_idx < |exprs|::EXPRESSION_CAPACITY
+        crashes? Trap {
+        |flow|::stmt_statements_set(@mutable tables.statements, 0, |flow|::StatementNode::Expression { expression: make_handle(expr_idx) });
+        |flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0u64));
+        tables.statements.count = 1u32;
+        tables.statements.handle_count = 1u32;
+        let decl: |machines|::Machine = |machines|::Machine {
+            parameters: make_span(0u64, 1u64),
+            statements: make_span(0u64, 1u64),
+            ..
+        };
+        |lowerer|::init_lowered_program(program);
+        |fixtures|::prepare(@mutable tables.spellings, source);
+        |lowerer|::lower_machine("", tables, resolved, typed, prepared, params, clauses, decl, fn_sym, program);
+    }
+
+    machine run_ordering_local(
+        source: @[u8],
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        params: @|machines|::ParameterPage,
+        clauses: @|machines|::ClausePage,
+        fn_sym: u32,
+        expr_idx: u64,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires expr_idx < |exprs|::EXPRESSION_CAPACITY
+        crashes? Trap {
+        |flow|::stmt_local_data_set(@mutable tables.statements, 0, |flow|::TableLocalData { initial_value: make_handle(expr_idx),.. });
+        tables.statements.local_data_count = 1u32;
+        |flow|::stmt_statements_set(@mutable tables.statements, 0, |flow|::StatementNode::LocalData { slot: 0u32 });
+        |flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0u64));
+        tables.statements.count = 1u32;
+        tables.statements.handle_count = 1u32;
+        let decl: |machines|::Machine = |machines|::Machine {
+            parameters: make_span(0u64, 1u64),
+            statements: make_span(0u64, 1u64),
+            ..
+        };
+        |lowerer|::init_lowered_program(program);
+        |fixtures|::prepare(@mutable tables.spellings, source);
+        |lowerer|::lower_machine("", tables, resolved, typed, prepared, params, clauses, decl, fn_sym, program);
+    }
+
+    machine has_atomic_op(
+        program: @|lpir|::LoweredProgram,
+        expected_op: u32,
+        expected_args: u64,
+        index: u64
+    ) -> bool8
+        requires index <= |lpir|::MAX_LOWERED_INSTS
+        terminates by |lpir|::MAX_LOWERED_INSTS - index {
+        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
+            false -> false,
+            true -> {
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
+                match inst.op == |lpir|::OP_ATOMIC_OP && inst.arg_a == expected_op && inst.imm_u64 == expected_args {
+                    true -> true,
+                    false -> has_atomic_op(program, expected_op, expected_args, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_any_atomic_op(
+        program: @|lpir|::LoweredProgram,
+        index: u64
+    ) -> bool8
+        requires index <= |lpir|::MAX_LOWERED_INSTS
+        terminates by |lpir|::MAX_LOWERED_INSTS - index {
+        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
+            false -> false,
+            true -> {
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
+                match inst.op == |lpir|::OP_ATOMIC_OP {
+                    true -> true,
+                    false -> has_any_atomic_op(program, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_u8_const(
+        program: @|lpir|::LoweredProgram,
+        expected_val: u64,
+        index: u64
+    ) -> bool8
+        requires index <= |lpir|::MAX_LOWERED_INSTS
+        terminates by |lpir|::MAX_LOWERED_INSTS - index {
+        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
+            false -> false,
+            true -> {
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
+                match inst.op == |lpir|::OP_CONST_UINT && inst.type_id == |tside|::TYPE_U8 && inst.imm_u64 == expected_val {
+                    true -> true,
+                    false -> has_u8_const(program, expected_val, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine verify_all(
+        case_id: u8,
+        source: @[u8],
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        params: @mutable |machines|::ParameterPage,
+        clauses: @mutable |machines|::ClausePage,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        crashes? Trap {
+        init_test_resolved(resolved);
+        init_test_typed(typed);
+        init_test_prepared(prepared);
+        |lowerer|::init_lowered_program(program);
+
+        let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "run");
+        let fn_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 1u64);
+        let cell_name: u32 = |rside|::intern_name(@mutable resolved.names, "cell");
+        let cell_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_PARAMETER, fn_sym, cell_name, false, 0u32, 0u64, 1u64);
+        let local_name: u32 = |rside|::intern_name(@mutable resolved.names, "ord");
+        let local_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_LOCAL, fn_sym, local_name, false, 0u32, 0u64, 1u64);
+        let unk_name: u32 = |rside|::intern_name(@mutable resolved.names, "UnknownOrder");
+        let unk_sym: u32 = |rside|::insert_symbol_raw(
+            resolved,
+            |rside|::KIND_CONSTANT,
+            |rside|::ROOT_SYMBOL,
+            unk_name,
+            true,
+            |rside|::NO_ROOT_DECLARATION,
+            0u64,
+            1u64
+        );
+
+        let atomic_u32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_U32, 0u32, 0u32);
+        require_ok(|tside|::append_type_arg(@mutable typed.pool, atomic_u32));
+        let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_UNIT);
+        match fn_sym > 0u32 && (fn_sym as u64) <= typed.sym_types.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                |tside|::sym_types_set(typed, (fn_sym - 1u32) as u64, fn_ty);
+            }
+        };
+        match cell_sym > 0u32 && (cell_sym as u64) <= typed.sym_types.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                |tside|::sym_types_set(typed, (cell_sym - 1u32) as u64, atomic_u32);
+            }
+        };
+        match local_sym > 0u32 && (local_sym as u64) <= typed.sym_types.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                |tside|::sym_types_set(typed, (local_sym - 1u32) as u64, |tside|::TYPE_U8);
+            }
+        };
+        require_ok(|pside|::register_monomorphic_spec(prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
+
+        |machines|::param_items_set(params, 0u64, |machines|::StateParameterNode { .. });
+        params.used = 1u32;
+        |rside|::local_syms_set(resolved, 0u64, local_sym);
+
+        // Path members:
+        // [0..2]: MemoryOrdering::ReceivePublish, [2..4]: MemoryOrdering::UnknownOrder,
+        // [4..5]: GlobalOrder, [4..6]: GlobalOrder::Extra, [6..7]: Receive,
+        // [7..10]: MemoryOrdering::MemoryOrdering::GlobalOrder
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 0, ident_at(22u32, 36u32));
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 1, ident_at(37u32, 51u32));
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 2, ident_at(22u32, 36u32));
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 3, ident_at(64u32, 76u32));
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 4, ident_at(52u32, 63u32));
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 5, ident_at(77u32, 82u32));
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 6, ident_at(37u32, 44u32));
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 7, ident_at(22u32, 36u32));
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 8, ident_at(22u32, 36u32));
+        |exprs|::expr_path_members_set(@mutable tables.expressions, 9, ident_at(52u32, 63u32));
+        tables.expressions.path_count = 10u32;
+
+        store_name_expr(tables, resolved, typed, 0, |rel|::PageHandleSpan { .. }, cell_sym, atomic_u32);
+        store_member_expr(tables, typed, 1, 0u64, 0u32, 16u32);
+        store_member_expr(tables, typed, 2, 0u64, 0u32, 21u32);
+        |exprs|::expr_nodes_set(
+            @mutable tables.expressions,
+            3,
+            |exprs|::ExpressionNode::Integer {
+                slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::IntegerLiteral { magnitude: 10u64,.. }, |rel|::SyntaxSpan { .. }, 0u64)
+            }
+        );
+        |tside|::expr_types_set(typed, 3, |tside|::TYPE_U32);
+        |pside|::expr_const_set(prepared, 3, |pside|::const_uint(10u64));
+        |exprs|::expr_nodes_set(
+            @mutable tables.expressions,
+            4,
+            |exprs|::ExpressionNode::Integer {
+                slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::IntegerLiteral { magnitude: 20u64,.. }, |rel|::SyntaxSpan { .. }, 0u64)
+            }
+        );
+        |tside|::expr_types_set(typed, 4, |tside|::TYPE_U32);
+        |pside|::expr_const_set(prepared, 4, |pside|::const_uint(20u64));
+
+        // Ordering expressions: 5=MemoryOrdering::ReceivePublish, 6=Receive,
+        // 7=MemoryOrdering::MemoryOrdering::GlobalOrder, 8=MemoryOrdering::UnknownOrder,
+        // 9=GlobalOrder::Extra, 10=out-of-bounds span (8..13).
+        store_name_expr(tables, resolved, typed, 5, make_span(0u64, 2u64), |rside|::SYMBOL_NONE, |tside|::TYPE_U8);
+        store_name_expr(tables, resolved, typed, 6, make_span(6u64, 1u64), |rside|::SYMBOL_NONE, |tside|::TYPE_U8);
+        store_name_expr(tables, resolved, typed, 7, make_span(7u64, 3u64), |rside|::SYMBOL_NONE, |tside|::TYPE_U8);
+        store_name_expr(tables, resolved, typed, 8, make_span(2u64, 2u64), unk_sym, |tside|::TYPE_U8);
+        store_name_expr(tables, resolved, typed, 9, make_span(4u64, 2u64), unk_sym, |tside|::TYPE_U8);
+        store_name_expr(tables, resolved, typed, 10, make_span(8u64, 5u64), unk_sym, |tside|::TYPE_U8);
+
+        |exprs|::expr_expression_handles_set(@mutable tables.expressions, 0, make_handle(3u64));
+        |exprs|::expr_expression_handles_set(@mutable tables.expressions, 1, make_handle(4u64));
+        |exprs|::expr_expression_handles_set(@mutable tables.expressions, 2, make_handle(5u64));
+        |exprs|::expr_expression_handles_set(@mutable tables.expressions, 3, make_handle(6u64));
+        tables.expressions.handle_count = 4u32;
+
+        // Calls: 11=4-arg compare_exchange, 12=4-arg compare_exchange_once,
+        // 13=3-arg compare_exchange, 14=3-arg compare_exchange_once.
+        store_call_expr(tables, typed, 11, 1u64, 0u64, 4u64);
+        store_call_expr(tables, typed, 12, 2u64, 0u64, 4u64);
+        store_call_expr(tables, typed, 13, 1u64, 0u64, 3u64);
+        store_call_expr(tables, typed, 14, 2u64, 0u64, 3u64);
+        tables.expressions.count = 15u64;
+
+        match case_id {
+            0u8 -> {
+                // Positive twin 1: 4-arg compare_exchange with qualified ReceivePublish + unqualified Receive.
+                run_expr_stmt(source, tables, resolved, typed, prepared, params, clauses, fn_sym, 11u64, program);
+                require_ok(|lowerer|::is_ok(program));
+                require_ok(has_atomic_op(program, |lpir|::ATOMIC_OP_COMPARE_EXCHANGE, 5u64, 0u64));
+                require_ok(has_u8_const(program, 3u64, 0u64));
+                require_ok(has_u8_const(program, 1u64, 0u64));
+            },
+            1u8 -> {
+                // Positive twin 2: 4-arg compare_exchange_once.
+                run_expr_stmt(source, tables, resolved, typed, prepared, params, clauses, fn_sym, 12u64, program);
+                require_ok(|lowerer|::is_ok(program));
+                require_ok(has_atomic_op(program, |lpir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE, 5u64, 0u64));
+            },
+            2u8 -> {
+                // Negative twin 1: 3-arg compare_exchange fails closed without emitting OP_ATOMIC_OP.
+                run_expr_stmt(source, tables, resolved, typed, prepared, params, clauses, fn_sym, 13u64, program);
+                require_ok(!|lowerer|::is_ok(program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+                require_ok(!has_any_atomic_op(program, 0u64));
+            },
+            3u8 -> {
+                // Negative twin 2: 3-arg compare_exchange_once fails closed without emitting OP_ATOMIC_OP.
+                run_expr_stmt(source, tables, resolved, typed, prepared, params, clauses, fn_sym, 14u64, program);
+                require_ok(!|lowerer|::is_ok(program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+                require_ok(!has_any_atomic_op(program, 0u64));
+            },
+            4u8 -> {
+                // Positive twin 3: 3-segment qualified MemoryOrdering::MemoryOrdering::GlobalOrder emits 4u8.
+                run_ordering_local(source, tables, resolved, typed, prepared, params, clauses, fn_sym, 7u64, program);
+                require_ok(|lowerer|::is_ok(program));
+                require_ok(program.inst_count == 3u32 && |lpir|::insts_at(program, 0).op == |lpir|::OP_PARAM && has_u8_const(program, 4u64, 0u64));
+            },
+            5u8 -> {
+                // Negative twin 3: qualified path with invalid leaf emits no OP_CONST_UINT.
+                run_ordering_local(source, tables, resolved, typed, prepared, params, clauses, fn_sym, 8u64, program);
+                require_ok(|lowerer|::is_ok(program));
+                require_ok(program.inst_count == 2u32 && |lpir|::insts_at(program, 0).op == |lpir|::OP_PARAM && |lpir|::insts_at(program, 1).op == |lpir|::OP_STORE_LOCAL
+                    && |lpir|::insts_at(program, 1).arg_b == |lpir|::VALUE_NONE);
+            },
+            6u8 -> {
+                // Negative twin 4: reversed qualified path GlobalOrder::Extra emits no OP_CONST_UINT.
+                run_ordering_local(source, tables, resolved, typed, prepared, params, clauses, fn_sym, 9u64, program);
+                require_ok(|lowerer|::is_ok(program));
+                require_ok(program.inst_count == 2u32 && |lpir|::insts_at(program, 0).op == |lpir|::OP_PARAM && |lpir|::insts_at(program, 1).op == |lpir|::OP_STORE_LOCAL
+                    && |lpir|::insts_at(program, 1).arg_b == |lpir|::VALUE_NONE);
+            },
+            _ -> {
+                // Negative twin 5: out-of-bounds members span emits no OP_CONST_UINT.
+                run_ordering_local(source, tables, resolved, typed, prepared, params, clauses, fn_sym, 10u64, program);
+                require_ok(|lowerer|::is_ok(program));
+                require_ok(program.inst_count == 2u32 && |lpir|::insts_at(program, 0).op == |lpir|::OP_PARAM && |lpir|::insts_at(program, 1).op == |lpir|::OP_STORE_LOCAL
+                    && |lpir|::insts_at(program, 1).arg_b == |lpir|::VALUE_NONE);
+            }
+        };
+    }
+
+    machine run_with_tables(
+        case_id: u8,
+        source: @[u8],
+        tables: @mutable |trees|::SyntaxTreeTables
+    )
+        crashes? Trap {
+        match |rside|::resolved_syntax_side_table_create() {
+            |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+                run_with_resolved(case_id, source, tables, @mutable resolved);
+                |rside|::resolved_syntax_side_table_release(move resolved);
+            }
+        }
+    }
+
+    machine run_with_resolved(
+        case_id: u8,
+        source: @[u8],
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap {
+        match |tside|::typed_syntax_side_table_create() {
+            |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
+                run_with_typed(case_id, source, tables, resolved, @mutable typed);
+                |tside|::typed_syntax_side_table_release(move typed);
+            }
+        }
+    }
+
+    machine run_with_typed(
+        case_id: u8,
+        source: @[u8],
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        crashes? Trap {
+        match |pside|::prepared_syntax_side_table_create() {
+            |pside|::PreparedCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
+                run_with_prepared(case_id, source, tables, resolved, typed, @mutable prepared);
+                |pside|::prepared_syntax_side_table_release(move prepared);
+            }
+        }
+    }
+
+    machine run_with_prepared(
+        case_id: u8,
+        source: @[u8],
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        crashes? Trap {
+        match |machines|::parameter_page_create() {
+            |machines|::ParameterPageCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |machines|::ParameterPageCreateOutcome::Ok { value as params_init } -> {
+                mutable params: |machines|::ParameterPage = move params_init;
+                shrink_test_parameters(@mutable params);
+                match |machines|::clause_page_create() {
+                    |machines|::ClausePageCreateOutcome::Failed -> {
+                        crash Trap;
+                    },
+                    |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                        mutable clauses: |machines|::ClausePage = move clauses_init;
+                        shrink_test_clauses(@mutable clauses);
+                        mutable program: |lpir|::LoweredProgram = test_make_program();
+                        verify_all(case_id, source, tables, resolved, typed, prepared, @mutable params, @mutable clauses, @mutable program);
+                        |lpir|::lowered_program_release(move program);
+                        |machines|::clause_page_release(move clauses);
+                    }
+                };
+                |machines|::parameter_page_release(move params);
+            }
+        }
+    }
+}
+
+public machine test_atomic_cas_4arg_with_qualified_ordering()
+    satisfies AtomicLoweringTests::run
+    crashes? Trap {
+    run_atomic_case(0u8);
+}
+
+public machine test_atomic_cas_once_4arg()
+    satisfies AtomicLoweringTests::run
+    crashes? Trap {
+    run_atomic_case(1u8);
+}
+
+public machine test_atomic_cas_3arg_fails_closed()
+    satisfies AtomicLoweringTests::run
+    crashes? Trap {
+    run_atomic_case(2u8);
+}
+
+public machine test_atomic_cas_once_3arg_fails_closed()
+    satisfies AtomicLoweringTests::run
+    crashes? Trap {
+    run_atomic_case(3u8);
+}
+
+public machine test_qualified_ordering_three_segments()
+    satisfies AtomicLoweringTests::run
+    crashes? Trap {
+    run_atomic_case(4u8);
+}
+
+public machine test_qualified_ordering_invalid_leaf_fails_closed()
+    satisfies AtomicLoweringTests::run
+    crashes? Trap {
+    run_atomic_case(5u8);
+}
+
+public machine test_qualified_ordering_reversed_path_fails_closed()
+    satisfies AtomicLoweringTests::run
+    crashes? Trap {
+    run_atomic_case(6u8);
+}
+
+public machine test_qualified_ordering_oob_span_fails_closed()
+    satisfies AtomicLoweringTests::run
+    crashes? Trap {
+    run_atomic_case(7u8);
+}
