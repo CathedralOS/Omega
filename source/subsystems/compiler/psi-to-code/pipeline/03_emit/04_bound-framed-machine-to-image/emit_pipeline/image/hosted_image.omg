@@ -1197,6 +1197,26 @@ machine emit_hosted_image_impl(
                                             true -> clear_dead_cache(@mutable flags_dead_after_cache[..blen], 0u64),
                                             false -> {}
                                         };
+                                        mutable cfg_live_out_buf: [u16; 256];
+                                        let use_cfg_live: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && spill_slots == 0u64 && blen >= 2u64
+                                            && blen <= 256u64 && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
+                                        let cfg_live_len: u64 = match use_cfg_live {
+                                            true -> {
+                                                compute_x86_64_cfg_live_out(
+                                                    prog,
+                                                    bf_blocks,
+                                                    bf_instructions,
+                                                    bf_terminators,
+                                                    profile,
+                                                    func.callee_saved_mask,
+                                                    bstart,
+                                                    blen,
+                                                    @mutable cfg_live_out_buf[..blen]
+                                                );
+                                                blen
+                                            },
+                                            false -> 0u64
+                                        };
                                         mutable epi_cursor: |frames|::PeEpilogueCursor = |frames|::PeEpilogueCursor {
                                             enabled: capture_unwind && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64,
                                             fn_start: cursor.text_len,
@@ -1236,6 +1256,7 @@ machine emit_hosted_image_impl(
                                             patch_kinds,
                                             patch_cond_codes,
                                             flags_dead_after_cache,
+                                            @cfg_live_out_buf[..cfg_live_len],
                                             epi_offs,
                                             @mutable epi_cursor
                                         );
@@ -1406,6 +1427,7 @@ machine emit_hosted_image_impl(
         patch_kinds: @mutable [u8],
         patch_cond_codes: @mutable [u8],
         flags_dead_after_cache: @mutable [u8],
+        cfg_live_out: @[u16],
         epi_offs: @mutable [u32],
         epi_cursor: @mutable |frames|::PeEpilogueCursor
     ) -> |text|::EncodeCursor
@@ -1471,7 +1493,11 @@ machine emit_hosted_image_impl(
                         let run_x86_peephole: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && spill_slot_count == 0u64 && ilen >= 2u64
                             && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
                         let live_gpr_at_end: u16 = match run_x86_peephole {
-                            true -> x86_64_block_live_gpr_at_end(profile, @bf_terminators[bslot], callee_saved_mask),
+                            true ->
+                                match boffset < cfg_live_out.length {
+                                    true -> cfg_live_out[boffset],
+                                    false -> x86_64_block_live_gpr_at_end(profile, @bf_terminators[bslot], callee_saved_mask)
+                                },
                             false -> 0xffffu16
                         };
                         let after_insts: |text|::EncodeCursor = encode_block_with_post_alloc_opt(
@@ -1636,6 +1662,7 @@ machine emit_hosted_image_impl(
                                             patch_kinds,
                                             patch_cond_codes,
                                             flags_dead_after_cache,
+                                            cfg_live_out,
                                             epi_offs,
                                             epi_cursor
                                         )
@@ -2869,6 +2896,76 @@ machine push_two_x86_rows(
     outcome
 }
 
+machine advance_bounded(
+    offset: u64,
+    step: u64,
+    limit: u64
+) -> u64
+    requires offset <= limit && step <= limit - offset
+    ensures result <= limit
+{
+    offset + step
+}
+
+machine push_three_x86_rows(
+    out_rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    out_events: @mutable [u8],
+    out_carry: @mutable [|x86_carry|::CarryRowLiveness],
+    count: u64,
+    bytes: @[u8],
+    first_start: u64,
+    first_len: u64,
+    first_event: u8,
+    first_live: |x86_carry|::CarryRowLiveness,
+    second_len: u64,
+    second_event: u8,
+    second_live: |x86_carry|::CarryRowLiveness,
+    third_len: u64,
+    third_event: u8,
+    third_live: |x86_carry|::CarryRowLiveness
+) -> u64
+    requires out_events.length == out_rows.length && out_carry.length == out_rows.length
+{
+    let outcome: u64 = match {
+        first_start > bytes.length || first_len == 0u64 || first_len > 16u64 || second_len == 0u64 || second_len > 16u64 || third_len == 0u64 || third_len > 16u64 ->
+            INVALID_X86_ROW_COUNT,
+        first_len > bytes.length - first_start -> INVALID_X86_ROW_COUNT,
+        _ -> {
+            let second_start: u64 = first_start + first_len;
+            match second_start > bytes.length || second_len > bytes.length - second_start {
+                true -> INVALID_X86_ROW_COUNT,
+                false -> {
+                    let third_start: u64 = advance_bounded(second_start, second_len, bytes.length);
+                    match third_len > bytes.length - third_start {
+                        true -> INVALID_X86_ROW_COUNT,
+                        false -> {
+                            let after_two: u64 = push_two_x86_rows(
+                                out_rows,
+                                out_events,
+                                out_carry,
+                                count,
+                                bytes,
+                                first_start,
+                                first_len,
+                                first_event,
+                                first_live,
+                                second_len,
+                                second_event,
+                                second_live
+                            );
+                            match after_two > out_rows.length || after_two == INVALID_X86_ROW_COUNT {
+                                true -> INVALID_X86_ROW_COUNT,
+                                false -> push_x86_row(out_rows, out_events, out_carry, after_two, bytes, third_start, third_len, third_event, third_live)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine byte_at_u8(
     source: @[u8],
     start: u64,
@@ -3239,7 +3336,8 @@ machine is_x86_logic_imm_row(
     requires start <= source.length && row_len <= source.length - start
 {
     let outcome: bool8 = match {
-        operation == |machine_forms|::OP_AND_RI -> is_x86_logic_imm_bytes(4u8, 0x25u8, destination_preg, source_left_preg, source, start, row_len),
+        operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK ->
+            is_x86_logic_imm_bytes(4u8, 0x25u8, destination_preg, source_left_preg, source, start, row_len),
         operation == |machine_forms|::OP_OR_RI -> is_x86_logic_imm_bytes(1u8, 0x0du8, destination_preg, source_left_preg, source, start, row_len),
         operation == |machine_forms|::OP_XOR_RI -> is_x86_logic_imm_bytes(6u8, 0x35u8, destination_preg, source_left_preg, source, start, row_len),
         _ -> false
@@ -3386,56 +3484,65 @@ machine is_x86_ext_row(
             let modrm: u8 = 0xc0u8 | ((reg_f & 7u8) <<% 3u8) | (rm_f & 7u8);
             let rex: u8 = x86_rex_r_b(is_signed, reg_f, rm_f);
             let need_rex: bool8 = rex != 0x40u8 || (bits == 8u8 && !is_signed && rm_f >= 4u8);
-            match {
-                bits == 8u8 && !is_signed ->
-                    match need_rex {
+            match is_signed {
+                false ->
+                    match is_8 {
+                        true ->
+                            match need_rex {
+                                true ->
+                                    row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(
+                                        source,
+                                        start,
+                                        2u64
+                                    ) == 0xb6u8 && byte_at_u8(source, start, 3u64) == modrm,
+                                false ->
+                                    row_len == 3u64 && byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 1u64) == 0xb6u8
+                                        && byte_at_u8(source, start, 2u64) == modrm
+                            },
+                        false ->
+                            match is_16 {
+                                true ->
+                                    match need_rex {
+                                        true ->
+                                            row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8
+                                                && byte_at_u8(source, start, 2u64) == 0xb7u8 && byte_at_u8(source, start, 3u64) == modrm,
+                                        false ->
+                                            row_len == 3u64 && byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 1u64) == 0xb7u8
+                                                && byte_at_u8(source, start, 2u64) == modrm
+                                    },
+                                false ->
+                                    match need_rex {
+                                        true ->
+                                            row_len == 3u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x89u8
+                                                && byte_at_u8(source, start, 2u64) == modrm,
+                                        false -> row_len == 2u64 && byte_at_u8(source, start, 0u64) == 0x89u8 && byte_at_u8(source, start, 1u64) == modrm
+                                    }
+                            }
+                    },
+                true ->
+                    match is_8 {
                         true ->
                             row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(
                                 source,
                                 start,
                                 2u64
-                            ) == 0xb6u8 && byte_at_u8(source, start, 3u64) == modrm,
+                            ) == 0xbeu8 && byte_at_u8(source, start, 3u64) == modrm,
                         false ->
-                            row_len == 3u64 && byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 1u64) == 0xb6u8 && byte_at_u8(
-                                source,
-                                start,
-                                2u64
-                            ) == modrm
-                    },
-                bits == 16u8 && !is_signed ->
-                    match need_rex {
-                        true ->
-                            row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(
-                                source,
-                                start,
-                                2u64
-                            ) == 0xb7u8 && byte_at_u8(source, start, 3u64) == modrm,
-                        false ->
-                            row_len == 3u64 && byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 1u64) == 0xb7u8 && byte_at_u8(
-                                source,
-                                start,
-                                2u64
-                            ) == modrm
-                    },
-                bits == 8u8 && is_signed ->
-                    row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(source, start, 2u64) == 0xbeu8
-                        && byte_at_u8(source, start, 3u64) == modrm,
-                bits == 16u8 && is_signed ->
-                    row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(source, start, 2u64) == 0xbfu8
-                        && byte_at_u8(source, start, 3u64) == modrm,
-                bits == 32u8 && is_signed ->
-                    row_len == 3u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x63u8 && byte_at_u8(source, start, 2u64) == modrm,
-                bits == 32u8 && !is_signed ->
-                    match need_rex {
-                        true ->
-                            row_len == 3u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x89u8 && byte_at_u8(
-                                source,
-                                start,
-                                2u64
-                            ) == modrm,
-                        false -> row_len == 2u64 && byte_at_u8(source, start, 0u64) == 0x89u8 && byte_at_u8(source, start, 1u64) == modrm
-                    },
-                _ -> false
+                            match is_16 {
+                                true ->
+                                    row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(
+                                        source,
+                                        start,
+                                        2u64
+                                    ) == 0xbfu8 && byte_at_u8(source, start, 3u64) == modrm,
+                                false ->
+                                    row_len == 3u64 && byte_at_u8(source, start, 0u64) == rex && byte_at_u8(source, start, 1u64) == 0x63u8 && byte_at_u8(
+                                        source,
+                                        start,
+                                        2u64
+                                    ) == modrm
+                            }
+                    }
             }
         }
     };
@@ -3976,6 +4083,894 @@ machine is_x86_bitscan_row(
     outcome
 }
 
+data MovR11Match [copy] {
+    len: u64;
+    event_kind: u8;
+}
+
+machine match_x86_mov_r11_imm64(
+    source: @[u8],
+    start: u64,
+    avail_len: u64
+) -> MovR11Match
+    requires start <= source.length && avail_len <= source.length - start
+{
+    let b0: u8 = byte_at_u8(source, start, 0u64);
+    let b1: u8 = byte_at_u8(source, start, 1u64);
+    let b2: u8 = byte_at_u8(source, start, 2u64);
+    let outcome: MovR11Match = match {
+        avail_len >= 3u64 && b0 == 0x45u8 && b1 == 0x31u8 && b2 == 0xdbu8 -> MovR11Match { len: 3u64, event_kind: |flags|::FLAG_EVENT_WRITE },
+        avail_len >= 6u64 && b0 == 0x41u8 && b1 == 0xbbu8 -> MovR11Match { len: 6u64, event_kind: |flags|::FLAG_EVENT_NONE },
+        avail_len >= 7u64 && b0 == 0x49u8 && b1 == 0xc7u8 && b2 == 0xc3u8 -> MovR11Match { len: 7u64, event_kind: |flags|::FLAG_EVENT_NONE },
+        avail_len >= 10u64 && b0 == 0x49u8 && b1 == 0xbbu8 -> MovR11Match { len: 10u64, event_kind: |flags|::FLAG_EVENT_NONE },
+        _ -> MovR11Match { len: 0u64, event_kind: 0u8 }
+    };
+    outcome
+}
+
+machine is_x86_and_mask_imm8_row(
+    dst: u8,
+    imm_val: u64,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let rex_wb: u8 = match dst >= 8u8 {
+        true -> 0x49u8,
+        false -> 0x48u8
+    };
+    dst < 16u8 && imm_val > 0u64 && imm_val <= 127u64 && row_len == 4u64 && byte_at_u8(source, start, 0u64) == rex_wb && byte_at_u8(source, start, 1u64) == 0x83u8
+        && byte_at_u8(source, start, 2u64) == (0xe0u8 | (dst & 7u8)) && byte_at_u8(source, start, 3u64) == ((imm_val & 255u64) as u8)
+}
+
+machine push_x86_alu_imm_tail_rows(
+    inst: @|bound_ir|::BoundInstructionEntry,
+    source: @[u8],
+    start: u64,
+    row_len: u64,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    carry_live: @mutable [|x86_carry|::CarryRowLiveness],
+    row_count: u64
+) -> u64
+    requires row_events.length == rows.length
+        && carry_live.length == rows.length
+        && row_count <= rows.length
+        && start <= source.length
+        && row_len <= source.length - start
+{
+    let operation: u8 = inst.opcode;
+    let dst: u8 = inst.destination_preg;
+    let lhs: u8 = inst.source_left_preg;
+    let outcome: u64 = match dst >= 16u8 || lhs >= 16u8 || dst == lhs || row_len < 6u64 || row_len > 10u64 || 3u64 > source.length - start {
+        true -> INVALID_X86_ROW_COUNT,
+        false -> {
+            let tail_start: u64 = start + 3u64;
+            let tail_len: u64 = row_len - 3u64;
+            let dst_bit: u16 = x86_carry_bit(dst);
+            let lhs_bit: u16 = x86_carry_bit(lhs);
+            let is_add_sub: bool8 = (operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING;
+            let is_inc_tail: bool8 = is_add_sub && ((operation == |machine_forms|::OP_ADD_RI && inst.immediate_value == 1u64) || (operation == |machine_forms|::OP_SUB_RI
+                && inst.immediate_value == 18446744073709551615u64)) && is_x86_unary_rm_row(0xffu8, 0xc0u8, dst, source, tail_start, tail_len);
+            let is_dec_tail: bool8 = is_add_sub && ((operation == |machine_forms|::OP_SUB_RI && inst.immediate_value == 1u64) || (operation == |machine_forms|::OP_ADD_RI
+                && inst.immediate_value == 18446744073709551615u64)) && is_x86_unary_rm_row(0xffu8, 0xc8u8, dst, source, tail_start, tail_len);
+            let is_not_tail: bool8 = operation == |machine_forms|::OP_XOR_RI && inst.immediate_value == 18446744073709551615u64 && is_x86_unary_rm_row(
+                0xf7u8,
+                0xd0u8,
+                dst,
+                source,
+                tail_start,
+                tail_len
+            );
+            let is_and_mask_op: bool8 = (operation == |machine_forms|::OP_AND_MASK || operation == |machine_forms|::OP_AND_RI) && !inst.writes_flags;
+            let is_add_sub_tail: bool8 = is_add_sub && is_x86_add_sub_imm_row(operation == |machine_forms|::OP_SUB_RI, dst, source, tail_start, tail_len);
+            let is_logic_tail: bool8 = (operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK || operation == |machine_forms|::OP_OR_RI
+                || operation == |machine_forms|::OP_XOR_RI) && is_x86_logic_imm_row(operation, dst, dst, source, tail_start, tail_len);
+            let is_mask32_tail: bool8 = is_and_mask_op && is_x86_and_mask32_row(dst, inst.immediate_value, source, tail_start, tail_len);
+            let is_mask8_tail: bool8 = is_and_mask_op && is_x86_and_mask_imm8_row(dst, inst.immediate_value, source, tail_start, tail_len);
+            match !is_x86_copy_i64_row(dst, lhs, source, start, 3u64) {
+                true -> INVALID_X86_ROW_COUNT,
+                false ->
+                    match {
+                        (is_inc_tail || is_dec_tail) && tail_len == 3u64 ->
+                            push_two_x86_rows(
+                                rows,
+                                row_events,
+                                carry_live,
+                                row_count,
+                                source,
+                                start,
+                                3u64,
+                                |flags|::FLAG_EVENT_NONE,
+                                make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                3u64,
+                                |flags|::FLAG_EVENT_READ_OR_BARRIER,
+                                make_carry_liveness(false, dst_bit, dst_bit, true, true)
+                            ),
+                        is_not_tail && tail_len == 3u64 ->
+                            push_two_x86_rows(
+                                rows,
+                                row_events,
+                                carry_live,
+                                row_count,
+                                source,
+                                start,
+                                3u64,
+                                |flags|::FLAG_EVENT_NONE,
+                                make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                3u64,
+                                |flags|::FLAG_EVENT_NONE,
+                                make_carry_liveness(false, dst_bit, dst_bit, false, false)
+                            ),
+                        (is_add_sub_tail || is_logic_tail || is_mask32_tail || is_mask8_tail) && tail_len >= 4u64 && tail_len <= 7u64 ->
+                            push_two_x86_rows(
+                                rows,
+                                row_events,
+                                carry_live,
+                                row_count,
+                                source,
+                                start,
+                                3u64,
+                                |flags|::FLAG_EVENT_NONE,
+                                make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                tail_len,
+                                |flags|::FLAG_EVENT_WRITE,
+                                make_carry_liveness(false, dst_bit, dst_bit, false, true)
+                            ),
+                        _ -> INVALID_X86_ROW_COUNT
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine alu_rr_r11_opcode(
+    operation: u8
+) -> u8 {
+    let outcome: u8 = match operation == |machine_forms|::OP_ADD_RI {
+        true -> 0x01u8,
+        false ->
+            match operation == |machine_forms|::OP_SUB_RI {
+                true -> 0x29u8,
+                false ->
+                    match operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK {
+                        true -> 0x21u8,
+                        false ->
+                            match operation == |machine_forms|::OP_OR_RI {
+                                true -> 0x09u8,
+                                false ->
+                                    match operation == |machine_forms|::OP_XOR_RI {
+                                        true -> 0x31u8,
+                                        false -> 0u8
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine push_x86_alu_imm64_rows(
+    inst: @|bound_ir|::BoundInstructionEntry,
+    source: @[u8],
+    start: u64,
+    row_len: u64,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    carry_live: @mutable [|x86_carry|::CarryRowLiveness],
+    row_count: u64
+) -> u64
+    requires row_events.length == rows.length
+        && carry_live.length == rows.length
+        && row_count <= rows.length
+        && start <= source.length
+        && row_len <= source.length - start
+{
+    let operation: u8 = inst.opcode;
+    let dst: u8 = inst.destination_preg;
+    let lhs: u8 = inst.source_left_preg;
+    let rr_opc: u8 = alu_rr_r11_opcode(operation);
+    let outcome: u64 = match rr_opc == 0u8 || dst >= 16u8 || lhs >= 16u8 || dst == 11u8 || lhs == 11u8 || row_len < 6u64 || row_len > 16u64 {
+        true -> INVALID_X86_ROW_COUNT,
+        false -> {
+            let is_copy: bool8 = dst != lhs;
+            let copy_len: u64 = match is_copy {
+                true -> 3u64,
+                false -> 0u64
+            };
+            match copy_len > source.length - start || row_len < copy_len + 3u64 {
+                true -> INVALID_X86_ROW_COUNT,
+                false -> {
+                    let copy_ok: bool8 = match is_copy {
+                        false -> true,
+                        true -> 3u64 <= source.length - start && is_x86_copy_i64_row(dst, lhs, source, start, 3u64)
+                    };
+                    let mov_start: u64 = start + copy_len;
+                    let mov_avail: u64 = row_len - copy_len;
+                    match !copy_ok || mov_avail > source.length - mov_start {
+                        true -> INVALID_X86_ROW_COUNT,
+                        false -> {
+                            let mov_match: MovR11Match = match_x86_mov_r11_imm64(source, mov_start, mov_avail);
+                            let mov_len: u64 = mov_match.len;
+                            match mov_len < 3u64 || mov_len > 10u64 || mov_len > mov_avail {
+                                true -> INVALID_X86_ROW_COUNT,
+                                false -> {
+                                    let rr_off: u64 = copy_len + mov_len;
+                                    let want_rex: u8 = match dst >= 8u8 {
+                                        true -> 0x4du8,
+                                        false -> 0x4cu8
+                                    };
+                                    let want_modrm: u8 = 0xd8u8 | (dst & 7u8);
+                                    let rr_ok: bool8 = row_len == rr_off + 3u64 && byte_at_u8(source, start, rr_off) == want_rex && byte_at_u8(
+                                        source,
+                                        start,
+                                        rr_off + 1u64
+                                    ) == rr_opc && byte_at_u8(source, start, rr_off + 2u64) == want_modrm;
+                                    let dst_bit: u16 = x86_carry_bit(dst);
+                                    let lhs_bit: u16 = x86_carry_bit(lhs);
+                                    let r11_bit: u16 = 0x0800u16;
+                                    match rr_ok {
+                                        false -> INVALID_X86_ROW_COUNT,
+                                        true ->
+                                            match is_copy {
+                                                false ->
+                                                    push_two_x86_rows(
+                                                        rows,
+                                                        row_events,
+                                                        carry_live,
+                                                        row_count,
+                                                        source,
+                                                        start,
+                                                        mov_len,
+                                                        mov_match.event_kind,
+                                                        make_carry_liveness(false, 0u16, r11_bit, false, mov_match.event_kind == |flags|::FLAG_EVENT_WRITE),
+                                                        3u64,
+                                                        |flags|::FLAG_EVENT_WRITE,
+                                                        make_carry_liveness(false, dst_bit | r11_bit, dst_bit, false, true)
+                                                    ),
+                                                true ->
+                                                    push_three_x86_rows(
+                                                        rows,
+                                                        row_events,
+                                                        carry_live,
+                                                        row_count,
+                                                        source,
+                                                        start,
+                                                        3u64,
+                                                        |flags|::FLAG_EVENT_NONE,
+                                                        make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                                        mov_len,
+                                                        mov_match.event_kind,
+                                                        make_carry_liveness(false, 0u16, r11_bit, false, mov_match.event_kind == |flags|::FLAG_EVENT_WRITE),
+                                                        3u64,
+                                                        |flags|::FLAG_EVENT_WRITE,
+                                                        make_carry_liveness(false, dst_bit | r11_bit, dst_bit, false, true)
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_x86_cmp_imm64_rows(
+    lhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    carry_live: @mutable [|x86_carry|::CarryRowLiveness],
+    row_count: u64
+) -> u64
+    requires row_events.length == rows.length
+        && carry_live.length == rows.length
+        && row_count <= rows.length
+        && start <= source.length
+        && row_len <= source.length - start
+{
+    let outcome: u64 = match lhs >= 16u8 || lhs == 11u8 || row_len < 6u64 || row_len > 13u64 {
+        true -> INVALID_X86_ROW_COUNT,
+        false -> {
+            let mov_match: MovR11Match = match_x86_mov_r11_imm64(source, start, row_len - 3u64);
+            let mov_len: u64 = mov_match.len;
+            match mov_len < 3u64 || mov_len > 10u64 {
+                true -> INVALID_X86_ROW_COUNT,
+                false -> {
+                    let want_rex: u8 = match lhs >= 8u8 {
+                        true -> 0x4du8,
+                        false -> 0x4cu8
+                    };
+                    let cmp_ok: bool8 = row_len == mov_len + 3u64 && byte_at_u8(source, start, mov_len) == want_rex && byte_at_u8(source, start, mov_len + 1u64) == 0x39u8
+                        && byte_at_u8(source, start, mov_len + 2u64) == (0xd8u8 | (lhs & 7u8));
+                    let lhs_bit: u16 = x86_carry_bit(lhs);
+                    let r11_bit: u16 = 0x0800u16;
+                    match cmp_ok {
+                        false -> INVALID_X86_ROW_COUNT,
+                        true ->
+                            push_two_x86_rows(
+                                rows,
+                                row_events,
+                                carry_live,
+                                row_count,
+                                source,
+                                start,
+                                mov_len,
+                                mov_match.event_kind,
+                                make_carry_liveness(false, 0u16, r11_bit, false, mov_match.event_kind == |flags|::FLAG_EVENT_WRITE),
+                                3u64,
+                                |flags|::FLAG_EVENT_WRITE,
+                                make_carry_liveness(false, lhs_bit | r11_bit, 0u16, false, true)
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_x86_mul_imm64_rows(
+    dst: u8,
+    lhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    carry_live: @mutable [|x86_carry|::CarryRowLiveness],
+    row_count: u64
+) -> u64
+    requires row_events.length == rows.length
+        && carry_live.length == rows.length
+        && row_count <= rows.length
+        && start <= source.length
+        && row_len <= source.length - start
+{
+    let outcome: u64 = match dst >= 16u8 || lhs >= 16u8 || dst == 11u8 || lhs == 11u8 || row_len < 7u64 || row_len > 17u64 {
+        true -> INVALID_X86_ROW_COUNT,
+        false -> {
+            let is_copy: bool8 = dst != lhs;
+            let copy_len: u64 = match is_copy {
+                true -> 3u64,
+                false -> 0u64
+            };
+            match row_len < copy_len + 7u64 {
+                true -> INVALID_X86_ROW_COUNT,
+                false -> {
+                    let mov_match: MovR11Match = match_x86_mov_r11_imm64(source, start, row_len - copy_len - 4u64);
+                    let mov_len: u64 = mov_match.len;
+                    match mov_len < 3u64 || mov_len > 10u64 || mov_len > source.length - start {
+                        true -> INVALID_X86_ROW_COUNT,
+                        false -> {
+                            let copy_start: u64 = start + mov_len;
+                            match copy_len > source.length - copy_start {
+                                true -> INVALID_X86_ROW_COUNT,
+                                false -> {
+                                    let copy_ok: bool8 = match is_copy {
+                                        false -> true,
+                                        true -> 3u64 <= source.length - copy_start && is_x86_copy_i64_row(dst, lhs, source, copy_start, 3u64)
+                                    };
+                                    let imul_off: u64 = mov_len + copy_len;
+                                    let want_rex: u8 = match dst >= 8u8 {
+                                        true -> 0x4du8,
+                                        false -> 0x49u8
+                                    };
+                                    let want_modrm: u8 = 0xc3u8 | ((dst & 7u8) <<% 3u8);
+                                    let imul_ok: bool8 = copy_ok && row_len == imul_off + 4u64 && byte_at_u8(source, start, imul_off) == want_rex
+                                        && byte_at_u8(source, start, imul_off + 1u64) == 0x0fu8 && byte_at_u8(source, start, imul_off + 2u64) == 0xafu8
+                                        && byte_at_u8(source, start, imul_off + 3u64) == want_modrm;
+                                    let dst_bit: u16 = x86_carry_bit(dst);
+                                    let lhs_bit: u16 = x86_carry_bit(lhs);
+                                    let r11_bit: u16 = 0x0800u16;
+                                    match imul_ok {
+                                        false -> INVALID_X86_ROW_COUNT,
+                                        true ->
+                                            match is_copy {
+                                                false ->
+                                                    push_two_x86_rows(
+                                                        rows,
+                                                        row_events,
+                                                        carry_live,
+                                                        row_count,
+                                                        source,
+                                                        start,
+                                                        mov_len,
+                                                        mov_match.event_kind,
+                                                        make_carry_liveness(false, 0u16, r11_bit, false, mov_match.event_kind == |flags|::FLAG_EVENT_WRITE),
+                                                        4u64,
+                                                        |flags|::FLAG_EVENT_WRITE,
+                                                        make_carry_liveness(false, dst_bit | r11_bit, dst_bit, false, true)
+                                                    ),
+                                                true ->
+                                                    push_three_x86_rows(
+                                                        rows,
+                                                        row_events,
+                                                        carry_live,
+                                                        row_count,
+                                                        source,
+                                                        start,
+                                                        mov_len,
+                                                        mov_match.event_kind,
+                                                        make_carry_liveness(false, 0u16, r11_bit, false, mov_match.event_kind == |flags|::FLAG_EVENT_WRITE),
+                                                        3u64,
+                                                        |flags|::FLAG_EVENT_NONE,
+                                                        make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                                        4u64,
+                                                        |flags|::FLAG_EVENT_WRITE,
+                                                        make_carry_liveness(false, dst_bit | r11_bit, dst_bit, false, true)
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine x86_zext_len(
+    bits: u8,
+    dst: u8,
+    lhs: u8
+) -> u64
+    ensures result >= 2u64 && result <= 4u64
+{
+    let need_rex: bool8 = dst >= 8u8 || lhs >= 8u8 || (bits == 8u8 && lhs >= 4u8);
+    let outcome: u64 = match {
+        bits == 32u8 && need_rex -> 3u64,
+        bits == 32u8 -> 2u64,
+        need_rex -> 4u64,
+        _ -> 3u64
+    };
+    outcome
+}
+
+machine is_x86_shr32_imm16_row(
+    dst: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let modrm: u8 = 0xe8u8 | (dst & 7u8);
+    let outcome: bool8 = match {
+        dst >= 16u8 -> false,
+        dst >= 8u8 ->
+            row_len == 4u64 && byte_at_u8(source, start, 0u64) == 0x41u8 && byte_at_u8(source, start, 1u64) == 0xc1u8 && byte_at_u8(source, start, 2u64) == modrm
+                && byte_at_u8(source, start, 3u64) == 0x10u8,
+        _ ->
+            row_len == 3u64 && byte_at_u8(source, start, 0u64) == 0xc1u8 && byte_at_u8(source, start, 1u64) == modrm && byte_at_u8(source, start, 2u64) == 0x10u8
+    };
+    outcome
+}
+
+machine is_x86_or32_bit_sentinel_row(
+    width: u8,
+    dst: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let imm1: u8 = match width == 8u8 {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let imm2: u8 = match width == 16u8 {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let modrm: u8 = 0xc8u8 | (dst & 7u8);
+    let outcome: bool8 = match {
+        dst >= 16u8 || (width != 8u8 && width != 16u8) -> false,
+        dst >= 8u8 ->
+            row_len == 7u64 && byte_at_u8(source, start, 0u64) == 0x41u8 && byte_at_u8(source, start, 1u64) == 0x81u8 && byte_at_u8(source, start, 2u64) == modrm
+                && byte_at_u8(source, start, 3u64) == 0u8 && byte_at_u8(source, start, 4u64) == imm1 && byte_at_u8(source, start, 5u64) == imm2
+                && byte_at_u8(source, start, 6u64) == 0u8,
+        _ ->
+            row_len == 6u64 && byte_at_u8(source, start, 0u64) == 0x81u8 && byte_at_u8(source, start, 1u64) == modrm && byte_at_u8(source, start, 2u64) == 0u8
+                && byte_at_u8(source, start, 3u64) == imm1 && byte_at_u8(source, start, 4u64) == imm2 && byte_at_u8(source, start, 5u64) == 0u8
+    };
+    outcome
+}
+
+machine is_x86_bsf32_self_row(
+    dst: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let low_dst: u8 = dst & 7u8;
+    let modrm: u8 = 0xc0u8 | (low_dst <<% 3u8) | low_dst;
+    let outcome: bool8 = match {
+        dst >= 16u8 -> false,
+        dst >= 8u8 ->
+            row_len == 4u64 && byte_at_u8(source, start, 0u64) == 0x45u8 && byte_at_u8(source, start, 1u64) == 0x0fu8 && byte_at_u8(source, start, 2u64) == 0xbcu8
+                && byte_at_u8(source, start, 3u64) == modrm,
+        _ ->
+            row_len == 3u64 && byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 1u64) == 0xbcu8 && byte_at_u8(source, start, 2u64) == modrm
+    };
+    outcome
+}
+
+machine is_x86_sub32_imm8_row(
+    dst: u8,
+    imm8: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64
+) -> bool8
+    requires start <= source.length && row_len <= source.length - start
+{
+    let modrm: u8 = 0xe8u8 | (dst & 7u8);
+    let outcome: bool8 = match {
+        dst >= 16u8 -> false,
+        dst >= 8u8 ->
+            row_len == 4u64 && byte_at_u8(source, start, 0u64) == 0x41u8 && byte_at_u8(source, start, 1u64) == 0x83u8 && byte_at_u8(source, start, 2u64) == modrm
+                && byte_at_u8(source, start, 3u64) == imm8,
+        _ -> row_len == 3u64 && byte_at_u8(source, start, 0u64) == 0x83u8 && byte_at_u8(source, start, 1u64) == modrm && byte_at_u8(source, start, 2u64) == imm8
+    };
+    outcome
+}
+
+machine push_x86_narrow_bit_op_rows(
+    aux: u8,
+    width: u8,
+    dst: u8,
+    lhs: u8,
+    source: @[u8],
+    start: u64,
+    row_len: u64,
+    rows: @mutable [|x86_codec|::PeepholeSpanRow],
+    row_events: @mutable [u8],
+    carry_live: @mutable [|x86_carry|::CarryRowLiveness],
+    row_count: u64
+) -> u64
+    requires row_events.length == rows.length
+        && carry_live.length == rows.length
+        && row_count <= rows.length
+        && start <= source.length
+        && row_len <= source.length - start
+{
+    let dst_bit: u16 = x86_carry_bit(dst);
+    let lhs_bit: u16 = x86_carry_bit(lhs);
+    let outcome: u64 = match dst >= 16u8 || lhs >= 16u8 {
+        true -> INVALID_X86_ROW_COUNT,
+        false -> {
+            let bswap32_len: u64 = match dst >= 8u8 {
+                true -> 3u64,
+                false -> 2u64
+            };
+            let copy32_len: u64 = match dst == lhs {
+                true -> 0u64,
+                false -> x86_zext_len(32u8, dst, lhs)
+            };
+            let copy64_len: u64 = match dst == lhs {
+                true -> 0u64,
+                false -> 3u64
+            };
+            let zext_len: u64 = x86_zext_len(width, dst, lhs);
+            match {
+                aux == |machine_forms|::BIT_OP_SWAP_BYTES && width == 8u8 ->
+                    match (zext_len == 3u64 || zext_len == 4u64) && row_len == zext_len && is_x86_ext_row(
+                            |machine_forms|::OP_ZEXT_U8,
+                            8u8,
+                            false,
+                            dst,
+                            lhs,
+                            source,
+                            start,
+                            row_len
+                        ) {
+                        true ->
+                            push_x86_row(
+                                rows,
+                                row_events,
+                                carry_live,
+                                row_count,
+                                source,
+                                start,
+                                zext_len,
+                                |flags|::FLAG_EVENT_NONE,
+                                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+                            ),
+                        false -> INVALID_X86_ROW_COUNT
+                    },
+                aux == |machine_forms|::BIT_OP_SWAP_BYTES && width == 32u8 && dst != lhs ->
+                    match copy32_len > source.length - start || bswap32_len > row_len || copy32_len != row_len - bswap32_len {
+                        true -> INVALID_X86_ROW_COUNT,
+                        false -> {
+                            let off1: u64 = start + copy32_len;
+                            match is_x86_ext_row(|machine_forms|::OP_ZEXT_U32, 32u8, false, dst, lhs, source, start, copy32_len) && is_x86_bswap_row(
+                                    32u8,
+                                    dst,
+                                    dst,
+                                    source,
+                                    off1,
+                                    bswap32_len
+                                ) {
+                                true ->
+                                    push_two_x86_rows(
+                                        rows,
+                                        row_events,
+                                        carry_live,
+                                        row_count,
+                                        source,
+                                        start,
+                                        copy32_len,
+                                        |flags|::FLAG_EVENT_NONE,
+                                        make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                        bswap32_len,
+                                        |flags|::FLAG_EVENT_NONE,
+                                        make_carry_liveness(false, dst_bit, dst_bit, false, false)
+                                    ),
+                                false -> INVALID_X86_ROW_COUNT
+                            }
+                        }
+                    },
+                aux == |machine_forms|::BIT_OP_SWAP_BYTES && width == 16u8 -> {
+                    let shr_len: u64 = match dst >= 8u8 {
+                        true -> 4u64,
+                        false -> 3u64
+                    };
+                    match copy32_len > source.length - start || row_len != copy32_len + bswap32_len + shr_len {
+                        true -> INVALID_X86_ROW_COUNT,
+                        false -> {
+                            let off1: u64 = start + copy32_len;
+                            let off2: u64 = advance_bounded(off1, bswap32_len, source.length);
+                            match shr_len > source.length - off2 {
+                                true -> INVALID_X86_ROW_COUNT,
+                                false -> {
+                                    let copy_ok: bool8 = dst == lhs || is_x86_ext_row(
+                                        |machine_forms|::OP_ZEXT_U32,
+                                        32u8,
+                                        false,
+                                        dst,
+                                        lhs,
+                                        source,
+                                        start,
+                                        copy32_len
+                                    );
+                                    match copy_ok && is_x86_bswap_row(32u8, dst, dst, source, off1, bswap32_len) && is_x86_shr32_imm16_row(
+                                            dst,
+                                            source,
+                                            off2,
+                                            shr_len
+                                        ) {
+                                        false -> INVALID_X86_ROW_COUNT,
+                                        true ->
+                                            match dst == lhs {
+                                                true ->
+                                                    push_two_x86_rows(
+                                                        rows,
+                                                        row_events,
+                                                        carry_live,
+                                                        row_count,
+                                                        source,
+                                                        start,
+                                                        bswap32_len,
+                                                        |flags|::FLAG_EVENT_NONE,
+                                                        make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                                        shr_len,
+                                                        |flags|::FLAG_EVENT_WRITE,
+                                                        make_carry_liveness(false, dst_bit, dst_bit, false, true)
+                                                    ),
+                                                false ->
+                                                    push_three_x86_rows(
+                                                        rows,
+                                                        row_events,
+                                                        carry_live,
+                                                        row_count,
+                                                        source,
+                                                        start,
+                                                        copy32_len,
+                                                        |flags|::FLAG_EVENT_NONE,
+                                                        make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                                        bswap32_len,
+                                                        |flags|::FLAG_EVENT_NONE,
+                                                        make_carry_liveness(false, dst_bit, dst_bit, false, false),
+                                                        shr_len,
+                                                        |flags|::FLAG_EVENT_WRITE,
+                                                        make_carry_liveness(false, dst_bit, dst_bit, false, true)
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                aux == |machine_forms|::BIT_OP_COUNT_ONES && (width == 8u8 || width == 16u8) -> {
+                    let pop_len: u64 = match dst >= 8u8 {
+                        true -> 5u64,
+                        false -> 4u64
+                    };
+                    let zext_op: u8 = match width == 8u8 {
+                        true -> |machine_forms|::OP_ZEXT_U8,
+                        false -> |machine_forms|::OP_ZEXT_U16
+                    };
+                    match zext_len > source.length - start || row_len != zext_len + pop_len {
+                        true -> INVALID_X86_ROW_COUNT,
+                        false -> {
+                            let off1: u64 = start + zext_len;
+                            match is_x86_ext_row(zext_op, width, false, dst, lhs, source, start, zext_len) && is_x86_popcnt_row(
+                                    32u8,
+                                    dst,
+                                    dst,
+                                    source,
+                                    off1,
+                                    pop_len
+                                ) {
+                                true ->
+                                    push_two_x86_rows(
+                                        rows,
+                                        row_events,
+                                        carry_live,
+                                        row_count,
+                                        source,
+                                        start,
+                                        zext_len,
+                                        |flags|::FLAG_EVENT_NONE,
+                                        make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                        pop_len,
+                                        |flags|::FLAG_EVENT_WRITE,
+                                        make_carry_liveness(false, dst_bit, dst_bit, false, true)
+                                    ),
+                                false -> INVALID_X86_ROW_COUNT
+                            }
+                        }
+                    }
+                },
+                aux == |machine_forms|::BIT_OP_TRAILING_ZEROS && (width == 8u8 || width == 16u8) -> {
+                    let or_len: u64 = match dst >= 8u8 {
+                        true -> 7u64,
+                        false -> 6u64
+                    };
+                    let bsf_len: u64 = match dst >= 8u8 {
+                        true -> 4u64,
+                        false -> 3u64
+                    };
+                    match copy64_len > source.length - start || row_len != copy64_len + or_len + bsf_len {
+                        true -> INVALID_X86_ROW_COUNT,
+                        false -> {
+                            let off1: u64 = start + copy64_len;
+                            let off2: u64 = advance_bounded(off1, or_len, source.length);
+                            match bsf_len > source.length - off2 {
+                                true -> INVALID_X86_ROW_COUNT,
+                                false -> {
+                                    let copy_ok: bool8 = dst == lhs || is_x86_copy_i64_row(dst, lhs, source, start, 3u64);
+                                    match copy_ok && is_x86_or32_bit_sentinel_row(width, dst, source, off1, or_len) && is_x86_bsf32_self_row(
+                                            dst,
+                                            source,
+                                            off2,
+                                            bsf_len
+                                        ) {
+                                        false -> INVALID_X86_ROW_COUNT,
+                                        true ->
+                                            match dst == lhs {
+                                                true ->
+                                                    push_two_x86_rows(
+                                                        rows,
+                                                        row_events,
+                                                        carry_live,
+                                                        row_count,
+                                                        source,
+                                                        start,
+                                                        or_len,
+                                                        |flags|::FLAG_EVENT_WRITE,
+                                                        make_carry_liveness(false, lhs_bit, dst_bit, false, true),
+                                                        bsf_len,
+                                                        |flags|::FLAG_EVENT_WRITE,
+                                                        make_carry_liveness(false, dst_bit, dst_bit, false, true)
+                                                    ),
+                                                false ->
+                                                    push_three_x86_rows(
+                                                        rows,
+                                                        row_events,
+                                                        carry_live,
+                                                        row_count,
+                                                        source,
+                                                        start,
+                                                        3u64,
+                                                        |flags|::FLAG_EVENT_NONE,
+                                                        make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                                        or_len,
+                                                        |flags|::FLAG_EVENT_WRITE,
+                                                        make_carry_liveness(false, dst_bit, dst_bit, false, true),
+                                                        bsf_len,
+                                                        |flags|::FLAG_EVENT_WRITE,
+                                                        make_carry_liveness(false, dst_bit, dst_bit, false, true)
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                aux == |machine_forms|::BIT_OP_LEADING_ZEROS && (width == 8u8 || width == 16u8) -> {
+                    let scan_len: u64 = match dst >= 8u8 {
+                        true -> 16u64,
+                        false -> 13u64
+                    };
+                    let sub_len: u64 = match dst >= 8u8 {
+                        true -> 4u64,
+                        false -> 3u64
+                    };
+                    let sub_imm: u8 = match width == 8u8 {
+                        true -> 24u8,
+                        false -> 16u8
+                    };
+                    let zext_op: u8 = match width == 8u8 {
+                        true -> |machine_forms|::OP_ZEXT_U8,
+                        false -> |machine_forms|::OP_ZEXT_U16
+                    };
+                    match zext_len > source.length - start || row_len != zext_len + scan_len + sub_len {
+                        true -> INVALID_X86_ROW_COUNT,
+                        false -> {
+                            let off1: u64 = start + zext_len;
+                            let off2: u64 = advance_bounded(off1, scan_len, source.length);
+                            match sub_len > source.length - off2 {
+                                true -> INVALID_X86_ROW_COUNT,
+                                false ->
+                                    match is_x86_ext_row(zext_op, width, false, dst, lhs, source, start, zext_len) && is_x86_bitscan_row(
+                                            true,
+                                            32u8,
+                                            dst,
+                                            dst,
+                                            source,
+                                            off1,
+                                            scan_len
+                                        ) && is_x86_sub32_imm8_row(dst, sub_imm, source, off2, sub_len) {
+                                        true ->
+                                            push_three_x86_rows(
+                                                rows,
+                                                row_events,
+                                                carry_live,
+                                                row_count,
+                                                source,
+                                                start,
+                                                zext_len,
+                                                |flags|::FLAG_EVENT_NONE,
+                                                make_carry_liveness(false, lhs_bit, dst_bit, false, false),
+                                                scan_len,
+                                                |flags|::FLAG_EVENT_WRITE,
+                                                make_carry_liveness(false, dst_bit, dst_bit, false, true),
+                                                sub_len,
+                                                |flags|::FLAG_EVENT_WRITE,
+                                                make_carry_liveness(false, dst_bit, dst_bit, false, true)
+                                            ),
+                                        false -> INVALID_X86_ROW_COUNT
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> INVALID_X86_ROW_COUNT
+            }
+        }
+    };
+    outcome
+}
+
 machine push_x86_inst_rows(
     inst: @|bound_ir|::BoundInstructionEntry,
     source: @[u8],
@@ -4001,41 +4996,40 @@ machine push_x86_inst_rows(
     let rhs_bit: u16 = x86_carry_bit(rhs);
     let is_logic_rr: bool8 = operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR || operation == |machine_forms|::OP_XOR_RR;
     let is_add_sub_rr: bool8 = (operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING;
-    let is_add_sub_zero: bool8 = (operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI) && !inst.writes_flags && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING
-        && inst.immediate_value == 0u64 && dst == lhs && row_len == 0u64;
-    let is_add_sub_lea: bool8 = (operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI) && !inst.writes_flags && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING
-        && is_x86_add_sub_lea_row(operation == |machine_forms|::OP_SUB_RI, dst, lhs, inst.immediate_value, source, start, row_len);
-    let is_add_sub_ri: bool8 = (operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING
-        && dst == lhs && is_x86_add_sub_imm_row(operation == |machine_forms|::OP_SUB_RI, dst, source, start, row_len);
-    // `INC`/`DEC` (`REX.W 0xff /0` and `/1`) preserve CF while updating OF/SF/ZF/AF/PF;
-    // `decode.rs` leaves them as `BARRIER`, so keep FLAG_EVENT_READ_OR_BARRIER and reads_flags+writes_flags.
-    let is_inc: bool8 = inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING && dst == lhs && ((operation == |machine_forms|::OP_ADD_RI && inst.immediate_value == 1u64)
-        || (operation == |machine_forms|::OP_SUB_RI && inst.immediate_value == 18446744073709551615u64)) && is_x86_unary_rm_row(
-        0xffu8,
-        0xc0u8,
+    let is_add_sub_ok: bool8 = (operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI) && inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING;
+    let is_zero_op: bool8 = is_add_sub_ok || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI;
+    let is_add_sub_zero: bool8 = is_zero_op && !inst.writes_flags && inst.immediate_value == 0u64 && dst == lhs && row_len == 0u64;
+    let is_zero_copy: bool8 = is_zero_op && !inst.writes_flags && inst.immediate_value == 0u64 && dst != lhs && row_len == 3u64 && is_x86_copy_i64_row(
         dst,
+        lhs,
         source,
         start,
-        row_len
+        3u64
     );
-    let is_dec: bool8 = inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING && dst == lhs && ((operation == |machine_forms|::OP_SUB_RI && inst.immediate_value == 1u64)
-        || (operation == |machine_forms|::OP_ADD_RI && inst.immediate_value == 18446744073709551615u64)) && is_x86_unary_rm_row(
-        0xffu8,
-        0xc8u8,
+    let is_add_sub_lea: bool8 = is_add_sub_ok && !inst.writes_flags && is_x86_add_sub_lea_row(
+        operation == |machine_forms|::OP_SUB_RI,
         dst,
-        source,
-        start,
-        row_len
-    );
-    let is_and_mask32: bool8 = operation == |machine_forms|::OP_AND_MASK && !inst.writes_flags && dst == lhs && is_x86_and_mask32_row(
-        dst,
+        lhs,
         inst.immediate_value,
         source,
         start,
         row_len
     );
-    let is_logic_ri: bool8 = (operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI)
-        && is_x86_logic_imm_row(operation, dst, lhs, source, start, row_len);
+    let is_add_sub_ri: bool8 = is_add_sub_ok && dst == lhs && is_x86_add_sub_imm_row(operation == |machine_forms|::OP_SUB_RI, dst, source, start, row_len);
+    // `INC`/`DEC` (`REX.W 0xff /0` and `/1`) preserve CF while updating OF/SF/ZF/AF/PF;
+    // `decode.rs` leaves them as `BARRIER`, so keep FLAG_EVENT_READ_OR_BARRIER and reads_flags+writes_flags.
+    let is_inc: bool8 = is_add_sub_ok && dst == lhs && ((operation == |machine_forms|::OP_ADD_RI && inst.immediate_value == 1u64) || (operation == |machine_forms|::OP_SUB_RI
+        && inst.immediate_value == 18446744073709551615u64)) && is_x86_unary_rm_row(0xffu8, 0xc0u8, dst, source, start, row_len);
+    let is_dec: bool8 = is_add_sub_ok && dst == lhs && ((operation == |machine_forms|::OP_SUB_RI && inst.immediate_value == 1u64) || (operation == |machine_forms|::OP_ADD_RI
+        && inst.immediate_value == 18446744073709551615u64)) && is_x86_unary_rm_row(0xffu8, 0xc8u8, dst, source, start, row_len);
+    let is_and_mask_op: bool8 = (operation == |machine_forms|::OP_AND_MASK || operation == |machine_forms|::OP_AND_RI) && !inst.writes_flags;
+    let is_and_mask32: bool8 = is_and_mask_op && dst == lhs && is_x86_and_mask32_row(dst, inst.immediate_value, source, start, row_len);
+    let is_and_mask_imm8: bool8 = is_and_mask_op && dst == lhs && is_x86_and_mask_imm8_row(dst, inst.immediate_value, source, start, row_len);
+    let is_logic_op: bool8 = operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK || operation == |machine_forms|::OP_OR_RI
+        || operation == |machine_forms|::OP_XOR_RI;
+    let is_logic_ri: bool8 = is_logic_op && is_x86_logic_imm_row(operation, dst, lhs, source, start, row_len);
+    let is_alu_imm_op: bool8 = is_add_sub_ok || is_logic_op;
+    let is_imm_fits32: bool8 = inst.immediate_value <= 2147483647u64 || inst.immediate_value >= 18446744071562067968u64;
     let is_shift_ri: bool8 = (operation == |machine_forms|::OP_SHL_RI || operation == |machine_forms|::OP_SHR_U_RI || operation == |machine_forms|::OP_SHR_S_RI)
         && dst == lhs && inst.shift_amount > 0u8 && inst.shift_amount < 64u8 && is_x86_shift_imm_row(
         operation,
@@ -4157,6 +5151,68 @@ machine push_x86_inst_rows(
         operation == |machine_forms|::OP_MAT_BOOL -> push_x86_mat_bool_rows(dst, source, start, row_len, rows, row_events, carry_live, row_count),
         is_logic_rr || is_add_sub_rr -> push_x86_alu_rr_rows(inst, is_logic_rr, source, start, row_len, rows, row_events, carry_live, row_count),
         is_add_sub_zero -> row_count,
+        is_zero_copy ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                3u64,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
+        is_and_mask_op && inst.immediate_value == 18446744073709551615u64 && dst == lhs && row_len == 0u64 -> row_count,
+        is_and_mask_op && inst.immediate_value == 18446744073709551615u64 && dst != lhs && row_len == 3u64 && is_x86_copy_i64_row(dst, lhs, source, start, 3u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                3u64,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
+        is_and_mask_op && inst.immediate_value == 0u64 -> push_x86_mov_imm64_rows(dst, source, start, row_len, rows, row_events, carry_live, row_count),
+        is_and_mask_op && inst.immediate_value == 255u64 && (row_len == 3u64 || row_len == 4u64) && is_x86_ext_row(|machine_forms|::OP_ZEXT_U8, 8u8, false, dst, lhs, source, start, row_len) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
+        is_and_mask_op && inst.immediate_value == 65535u64 && (row_len == 3u64 || row_len == 4u64) && is_x86_ext_row(|machine_forms|::OP_ZEXT_U16, 16u8, false, dst, lhs, source, start, row_len) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
+        is_and_mask_op && inst.immediate_value == 4294967295u64 && (row_len == 2u64 || row_len == 3u64) && is_x86_ext_row(|machine_forms|::OP_ZEXT_U32, 32u8, false, dst, lhs, source, start, row_len) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                row_len,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
         is_add_sub_lea && (row_len == 4u64 || row_len == 5u64 || row_len == 7u64 || row_len == 8u64) ->
             push_x86_row(
                 rows,
@@ -4205,6 +5261,22 @@ machine push_x86_inst_rows(
                 |flags|::FLAG_EVENT_WRITE,
                 make_carry_liveness(false, lhs_bit, dst_bit, false, true)
             ),
+        is_and_mask_imm8 && row_len == 4u64 ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                4u64,
+                |flags|::FLAG_EVENT_WRITE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, true)
+            ),
+        is_alu_imm_op && dst != lhs && (is_imm_fits32 || (is_and_mask_op && inst.immediate_value <= 4294967295u64)) && row_len >= 6u64 && row_len <= 10u64 ->
+            push_x86_alu_imm_tail_rows(inst, source, start, row_len, rows, row_events, carry_live, row_count),
+        is_alu_imm_op && !is_imm_fits32 && !(is_and_mask_op && inst.immediate_value <= 4294967295u64) && row_len >= 6u64 && row_len <= 16u64 ->
+            push_x86_alu_imm64_rows(inst, source, start, row_len, rows, row_events, carry_live, row_count),
         is_bswap && (row_len == 2u64 || row_len == 3u64) ->
             push_x86_row(
                 rows,
@@ -4260,6 +5332,8 @@ machine push_x86_inst_rows(
                 |flags|::FLAG_EVENT_WRITE,
                 make_carry_liveness(false, lhs_bit, dst_bit, false, true)
             ),
+        is_bit_op_base ->
+            push_x86_narrow_bit_op_rows(inst.auxiliary_kind, inst.shift_amount, dst, lhs, source, start, row_len, rows, row_events, carry_live, row_count),
         is_logic_ri && (row_len == 4u64 || row_len == 6u64 || row_len == 7u64) ->
             push_x86_row(
                 rows,
@@ -4332,6 +5406,23 @@ machine push_x86_inst_rows(
                 |flags|::FLAG_EVENT_NONE,
                 make_carry_liveness(false, lhs_bit, dst_bit, false, false)
             ),
+        operation == |machine_forms|::OP_MUL_RI && !inst.writes_flags && inst.immediate_value == 0u64 ->
+            push_x86_mov_imm64_rows(dst, source, start, row_len, rows, row_events, carry_live, row_count),
+        operation == |machine_forms|::OP_MUL_RI && !inst.writes_flags && inst.immediate_value == 1u64 && dst == lhs && row_len == 0u64 -> row_count,
+        operation == |machine_forms|::OP_MUL_RI && !inst.writes_flags && inst.immediate_value == 1u64 && dst != lhs && row_len == 3u64 && is_x86_copy_i64_row(dst, lhs, source, start, 3u64) ->
+            push_x86_row(
+                rows,
+                row_events,
+                carry_live,
+                row_count,
+                source,
+                start,
+                3u64,
+                |flags|::FLAG_EVENT_NONE,
+                make_carry_liveness(false, lhs_bit, dst_bit, false, false)
+            ),
+        operation == |machine_forms|::OP_MUL_RI && !is_imm_fits32 && row_len >= 7u64 && row_len <= 17u64 ->
+            push_x86_mul_imm64_rows(dst, lhs, source, start, row_len, rows, row_events, carry_live, row_count),
         is_mul_lea && (row_len == 4u64 || row_len == 5u64) ->
             push_x86_row(
                 rows,
@@ -4436,6 +5527,8 @@ machine push_x86_inst_rows(
                 |flags|::FLAG_EVENT_WRITE,
                 make_carry_liveness(false, lhs_bit | rhs_bit, 0u16, false, true)
             ),
+        operation == |machine_forms|::OP_CMP_RI && !is_imm_fits32 && row_len >= 6u64 && row_len <= 13u64 ->
+            push_x86_cmp_imm64_rows(lhs, source, start, row_len, rows, row_events, carry_live, row_count),
         (is_cmp_imm || is_test_imm) && row_len >= 2u64 && row_len <= 7u64 ->
             push_x86_row(
                 rows,
@@ -4655,6 +5748,582 @@ machine mark_carry_flag_readers(
             mark_carry_flag_readers(rows, row_events, count, index + 1u64)
         }
     };
+}
+
+data GprUseDef [copy] {
+    is_barrier: bool8;
+    reads: u16;
+    writes: u16;
+}
+
+machine x86_64_fill_all_u16(
+    dst: @mutable [u16],
+    value: u16,
+    index: u64
+)
+    requires index <= dst.length
+    terminates by dst.length - index
+{
+    match index == dst.length {
+        true -> {},
+        false -> {
+            dst[index] = value;
+            x86_64_fill_all_u16(dst, value, index + 1u64)
+        }
+    };
+}
+
+machine x86_64_cfg_saved_base(
+    profile: u8,
+    callee_saved_mask: u32
+) -> u16 {
+    let is_win64: bool8 = profile == |target_profile_mod|::PROFILE_WINDOWS_X64;
+    let known_profile: bool8 = is_win64 || profile == |target_profile_mod|::PROFILE_LINUX_X64 || profile == |target_profile_mod|::PROFILE_MACOS_X64;
+    let win_extra: u16 = match is_win64 {
+        true -> 0x00c0u16, // rsi (6) | rdi (7)
+        false -> 0u16
+    };
+    let outcome: u16 = match known_profile {
+        true -> 0xf038u16 | win_extra | ((callee_saved_mask & 0xffffu32) as u16),
+        false -> 0xffffu16
+    };
+    outcome
+}
+
+machine x86_64_find_block_slot(
+    blocks: @[|bound_ir|::BoundBlockEntry],
+    target_id: u64
+) -> u64 {
+    let outcome: u64 = match target_id == 0u64 || blocks.length == 0u64 {
+        true -> blocks.length,
+        false -> {
+            let first_id: u64 = blocks[0u64].block_id;
+            match target_id >= first_id {
+                true -> {
+                    let delta: u64 = target_id - first_id;
+                    match delta < blocks.length && blocks[delta].block_id == target_id {
+                        true -> delta,
+                        false -> scan_blocks(blocks, target_id, 0u64)
+                    }
+                },
+                false -> scan_blocks(blocks, target_id, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine scan_blocks(
+        blocks: @[|bound_ir|::BoundBlockEntry],
+        target_id: u64,
+        index: u64
+    ) -> u64
+        requires index <=
+        blocks.length
+        terminates by
+        blocks.length - index
+    {
+        transition {
+            index == blocks.length -> blocks.length,
+            blocks[index].block_id == target_id -> index,
+            _ -> scan_blocks(blocks, target_id, index + 1u64)
+        }
+    }
+}
+
+machine x86_64_inst_use_def(
+    inst: @|bound_ir|::BoundInstructionEntry
+) -> GprUseDef {
+    let barrier: GprUseDef = GprUseDef { is_barrier: true, reads: 0xffffu16, writes: 0u16 };
+    let op: u8 = inst.opcode;
+    let dst: u8 = inst.destination_preg;
+    let lhs: u8 = inst.source_left_preg;
+    let rhs: u8 = inst.source_right_preg;
+    let dst_bit: u16 = x86_carry_bit(dst);
+    let lhs_bit: u16 = x86_carry_bit(lhs);
+    let rhs_bit: u16 = x86_carry_bit(rhs);
+    let fits_imm32: bool8 = inst.immediate_value <= 2147483647u64 || inst.immediate_value >= 18446744071562067968u64;
+    let is_and_mask_u32: bool8 = (op == |machine_forms|::OP_AND_MASK || op == |machine_forms|::OP_AND_RI) && !inst.writes_flags && inst.immediate_value <= 4294967295u64;
+    let is_add_sub_wrap: bool8 = inst.auxiliary_kind == |machine_forms|::ARITH_WRAPPING;
+    let outcome: GprUseDef = match {
+        inst.high_result.present || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
+            barrier,
+        op == |machine_forms|::OP_NOP -> GprUseDef { is_barrier: false, reads: 0u16, writes: 0u16 },
+        op == |machine_forms|::OP_MOV_IMM64 || op == |machine_forms|::OP_MAT_BOOL ->
+            match dst < 16u8 {
+                true -> GprUseDef { is_barrier: false, reads: 0u16, writes: dst_bit },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_COPY_I64 || op == |machine_forms|::OP_NEG || op == |machine_forms|::OP_SHL_RI || op == |machine_forms|::OP_SHR_U_RI || op == |machine_forms|::OP_SHR_S_RI || op == |machine_forms|::OP_ROR_RI || |machine_forms|::is_extension(op) ->
+            match dst < 16u8 && lhs < 16u8 {
+                true -> GprUseDef { is_barrier: false, reads: lhs_bit, writes: dst_bit },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_BIT_OP ->
+            match dst < 16u8 && lhs < 16u8 && rhs == |bound_ir|::PHYS_REG_NONE {
+                true -> GprUseDef { is_barrier: false, reads: lhs_bit, writes: dst_bit },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_AND_RR || op == |machine_forms|::OP_OR_RR || op == |machine_forms|::OP_XOR_RR ->
+            match dst < 16u8 && lhs < 16u8 && rhs < 16u8 {
+                true -> GprUseDef { is_barrier: false, reads: lhs_bit | rhs_bit, writes: dst_bit },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_ADD_RR || op == |machine_forms|::OP_SUB_RR ->
+            match is_add_sub_wrap && dst < 16u8 && lhs < 16u8 && rhs < 16u8 {
+                true -> GprUseDef { is_barrier: false, reads: lhs_bit | rhs_bit, writes: dst_bit },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_ADD_RI || op == |machine_forms|::OP_SUB_RI ->
+            match is_add_sub_wrap && dst < 16u8 && lhs < 16u8 && fits_imm32 {
+                true -> GprUseDef { is_barrier: false, reads: lhs_bit, writes: dst_bit },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_AND_RI || op == |machine_forms|::OP_AND_MASK ->
+            match dst < 16u8 && lhs < 16u8 && (fits_imm32 || is_and_mask_u32) {
+                true ->
+                    match !inst.writes_flags && inst.immediate_value == 0u64 {
+                        true -> GprUseDef { is_barrier: false, reads: 0u16, writes: dst_bit },
+                        false -> GprUseDef { is_barrier: false, reads: lhs_bit, writes: dst_bit }
+                    },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_OR_RI || op == |machine_forms|::OP_XOR_RI ->
+            match dst < 16u8 && lhs < 16u8 && fits_imm32 {
+                true -> GprUseDef { is_barrier: false, reads: lhs_bit, writes: dst_bit },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_MUL_RI ->
+            match dst < 16u8 && lhs < 16u8 && fits_imm32 {
+                true ->
+                    match !inst.writes_flags && inst.immediate_value == 0u64 {
+                        true -> GprUseDef { is_barrier: false, reads: 0u16, writes: dst_bit },
+                        false -> GprUseDef { is_barrier: false, reads: lhs_bit, writes: dst_bit }
+                    },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_CSEL ->
+            match inst.shift_amount == |machine_forms|::CSEL_PLAIN && dst < 16u8 && lhs < 16u8 && rhs < 16u8 {
+                true -> GprUseDef { is_barrier: false, reads: lhs_bit | rhs_bit, writes: dst_bit },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_CMP_ZERO || op == |machine_forms|::OP_TEST_RI ->
+            match lhs < 16u8 {
+                true -> GprUseDef { is_barrier: false, reads: lhs_bit, writes: 0u16 },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_CMP_RI ->
+            match lhs < 16u8 && fits_imm32 {
+                true -> GprUseDef { is_barrier: false, reads: lhs_bit, writes: 0u16 },
+                false -> barrier
+            },
+        op == |machine_forms|::OP_CMP_RR || op == |machine_forms|::OP_TEST_RR ->
+            match lhs < 16u8 && rhs < 16u8 {
+                true -> GprUseDef { is_barrier: false, reads: lhs_bit | rhs_bit, writes: 0u16 },
+                false -> barrier
+            },
+        _ -> barrier
+    };
+    outcome
+}
+
+machine x86_64_block_use_def(
+    insts: @[|bound_ir|::BoundInstructionEntry],
+    remaining: u64,
+    cur_use: u16,
+    cur_kill: u16
+) -> GprUseDef
+    requires remaining <= insts.length
+    terminates by remaining
+{
+    let outcome: GprUseDef = match remaining == 0u64 {
+        true -> GprUseDef { is_barrier: false, reads: cur_use, writes: cur_kill },
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let info: GprUseDef = x86_64_inst_use_def(@insts[idx]);
+            match info.is_barrier {
+                true -> x86_64_block_use_def(insts, idx, 0xffffu16, 0u16),
+                false -> x86_64_block_use_def(insts, idx, (cur_use & ~info.writes) | info.reads, cur_kill | info.writes)
+            }
+        }
+    };
+    outcome
+}
+
+// Sound single-function backward CFG block-exit GPR liveness solver.
+// Any block with a back-edge (`succ <= local_idx`), out-of-range target,
+// spilled/invalid terminator operand, or unknown terminator fails strictly
+// closed to `0xffffu16`.
+machine compute_x86_64_cfg_live_out(
+    prog: @|bound_ir|::BoundFramedMachineProgram,
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    profile: u8,
+    callee_saved_mask: u32,
+    bstart: u64,
+    blen: u64,
+    live_out: @mutable [u16]
+)
+    requires blen <= 256u64
+        && live_out.length == blen
+        && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
+        && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
+        && bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+{
+    let saved_base: u16 = x86_64_cfg_saved_base(profile, callee_saved_mask);
+    match saved_base == 0xffffu16 {
+        true -> x86_64_fill_all_u16(live_out, 0xffffu16, 0u64),
+        false -> {
+            mutable block_use: [u16; 256];
+            mutable block_def: [u16; 256];
+            mutable term_read: [u16; 256];
+            mutable succ_count: [u8; 256];
+            mutable succ0: [u16; 256];
+            mutable succ1: [u16; 256];
+            mutable pinned_all: [bool8; 256];
+            mutable live_in: [u16; 256];
+            let blocks: @[|bound_ir|::BoundBlockEntry] = @bf_blocks[bstart..bstart + blen];
+            init_blocks(
+                prog,
+                blocks,
+                bf_instructions,
+                bf_terminators,
+                saved_base,
+                bstart,
+                blen,
+                0u64,
+                @mutable block_use[..blen],
+                @mutable block_def[..blen],
+                @mutable term_read[..blen],
+                @mutable succ_count[..blen],
+                @mutable succ0[..blen],
+                @mutable succ1[..blen],
+                @mutable pinned_all[..blen],
+                @mutable live_in[..blen],
+                live_out
+            );
+            let converged: bool8 = solve_fixpoint(
+                saved_base,
+                blen,
+                blen,
+                @block_use[..blen],
+                @block_def[..blen],
+                @term_read[..blen],
+                @succ_count[..blen],
+                @succ0[..blen],
+                @succ1[..blen],
+                @pinned_all[..blen],
+                @mutable live_in[..blen],
+                live_out
+            );
+            match converged {
+                true -> {},
+                false -> x86_64_fill_all_u16(live_out, 0xffffu16, 0u64)
+            };
+        }
+    };
+
+    machine init_blocks(
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        blocks: @[|bound_ir|::BoundBlockEntry],
+        bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        saved_base: u16,
+        bstart: u64,
+        blen: u64,
+        index: u64,
+        block_use: @mutable [u16],
+        block_def: @mutable [u16],
+        term_read: @mutable [u16],
+        succ_count: @mutable [u8],
+        succ0: @mutable [u16],
+        succ1: @mutable [u16],
+        pinned_all: @mutable [bool8],
+        live_in: @mutable [u16],
+        live_out: @mutable [u16]
+    )
+        requires index <= blen && blen <= 256u64 &&
+        blocks.length == blen
+            && block_use.length == blen
+            && block_def.length == blen
+            && term_read.length == blen
+            && succ_count.length == blen
+            && succ0.length == blen
+            && succ1.length == blen
+            && pinned_all.length == blen
+            && live_in.length == blen
+            && live_out.length == blen
+            && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
+            && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
+            && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+            && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        terminates by blen - index
+    {
+        match index == blen {
+            true -> {},
+            false -> {
+                let block: @|bound_ir|::BoundBlockEntry = @blocks[index];
+                let istart: u64 = block.instructions_start;
+                let ilen: u64 = block.instructions_len;
+                let term: @|bound_ir|::BoundTerminatorEntry = @bf_terminators[bstart + index];
+                let kind: u8 = term.terminator_kind;
+                let mut_tread: u16 = match {
+                    kind == |machine_forms|::TERM_CRASH -> saved_base,
+                    kind == |machine_forms|::TERM_RETURN_UNIT ->
+                        match term.high_result.present {
+                            true -> 0xffffu16,
+                            false -> saved_base
+                        },
+                    kind == |machine_forms|::TERM_RETURN_VALUE ->
+                        match term.condition_spill_slot != |bound_ir|::SPILL_SLOT_NONE || term.condition_preg >= 16u8 {
+                            true -> 0xffffu16,
+                            false -> {
+                                let low_bit: u16 = 1u16 <<% (term.condition_preg as u16);
+                                match term.high_result.present {
+                                    false -> saved_base | low_bit,
+                                    true ->
+                                        match term.high_result.spill_slot == |bound_ir|::SPILL_SLOT_NONE && term.high_result.preg < 16u8 {
+                                            true -> saved_base | low_bit | (1u16 <<% (term.high_result.preg as u16)),
+                                            false -> 0xffffu16
+                                        }
+                                }
+                            }
+                        },
+                    kind == |machine_forms|::TERM_JUMP || kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> 0u16,
+                    kind == |machine_forms|::TERM_COND_BRANCH || kind == |machine_forms|::TERM_TEST_BIT_BRANCH ->
+                        match term.condition_spill_slot == |bound_ir|::SPILL_SLOT_NONE && term.condition_preg < 16u8 {
+                            true -> 1u16 <<% (term.condition_preg as u16),
+                            false -> 0xffffu16
+                        },
+                    _ -> 0xffffu16
+                };
+                let t0: u64 = match kind == |machine_forms|::TERM_JUMP || kind == |machine_forms|::TERM_FUSED_CMP_BRANCH || kind == |machine_forms|::TERM_COND_BRANCH
+                        || kind == |machine_forms|::TERM_TEST_BIT_BRANCH {
+                    true -> x86_64_find_block_slot(blocks, term.taken_target_block),
+                    false -> blen
+                };
+                let t1: u64 = match kind == |machine_forms|::TERM_FUSED_CMP_BRANCH || kind == |machine_forms|::TERM_COND_BRANCH || kind == |machine_forms|::TERM_TEST_BIT_BRANCH {
+                    true -> x86_64_find_block_slot(blocks, term.fallthrough_target_block),
+                    false -> blen
+                };
+                let pin: bool8 = match kind == |machine_forms|::TERM_CRASH {
+                    true -> false,
+                    false ->
+                        match kind == |machine_forms|::TERM_RETURN_UNIT {
+                            true -> term.high_result.present,
+                            false ->
+                                match kind == |machine_forms|::TERM_RETURN_VALUE {
+                                    true -> mut_tread == 0xffffu16,
+                                    false ->
+                                        match kind == |machine_forms|::TERM_JUMP {
+                                            true -> t0 >= blen || t0 <= index,
+                                            false ->
+                                                match kind == |machine_forms|::TERM_FUSED_CMP_BRANCH {
+                                                    true -> t0 >= blen || t0 <= index || t1 >= blen || t1 <= index,
+                                                    false ->
+                                                        match kind == |machine_forms|::TERM_COND_BRANCH || kind == |machine_forms|::TERM_TEST_BIT_BRANCH {
+                                                            true -> mut_tread == 0xffffu16 || t0 >= blen || t0 <= index || t1 >= blen || t1 <= index,
+                                                            false -> true
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                };
+                let sc: u8 = match pin {
+                    true -> 0u8,
+                    false ->
+                        match kind == |machine_forms|::TERM_JUMP {
+                            true -> 1u8,
+                            false ->
+                                match kind == |machine_forms|::TERM_FUSED_CMP_BRANCH || kind == |machine_forms|::TERM_COND_BRANCH || kind == |machine_forms|::TERM_TEST_BIT_BRANCH {
+                                    true -> 2u8,
+                                    false -> 0u8
+                                }
+                        }
+                };
+                let span_ok: bool8 = istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart && istart <= prog.instruction_count
+                    && ilen <= prog.instruction_count - istart;
+                let summary: GprUseDef = match span_ok {
+                    true -> x86_64_block_use_def(@bf_instructions[istart..istart + ilen], ilen, 0u16, 0u16),
+                    false -> GprUseDef { is_barrier: true, reads: 0xffffu16, writes: 0u16 }
+                };
+                block_use[index] = summary.reads;
+                block_def[index] = summary.writes;
+                term_read[index] = mut_tread;
+                succ_count[index] = sc;
+                succ0[index] = match sc >= 1u8 && t0 < blen {
+                    true -> t0 as u16,
+                    false -> 0u16
+                };
+                succ1[index] = match sc == 2u8 && t1 < blen {
+                    true -> t1 as u16,
+                    false -> 0u16
+                };
+                pinned_all[index] = pin;
+                let init_out: u16 = match pin {
+                    true -> 0xffffu16,
+                    false -> saved_base | mut_tread
+                };
+                live_out[index] = init_out;
+                live_in[index] = summary.reads | (init_out & ~summary.writes);
+                init_blocks(
+                    prog,
+                    blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    saved_base,
+                    bstart,
+                    blen,
+                    index + 1u64,
+                    block_use,
+                    block_def,
+                    term_read,
+                    succ_count,
+                    succ0,
+                    succ1,
+                    pinned_all,
+                    live_in,
+                    live_out
+                )
+            }
+        };
+    }
+
+    machine sweep_backward(
+        saved_base: u16,
+        blen: u64,
+        remaining: u64,
+        block_use: @[u16],
+        block_def: @[u16],
+        term_read: @[u16],
+        succ_count: @[u8],
+        succ0: @[u16],
+        succ1: @[u16],
+        pinned_all: @[bool8],
+        live_in: @mutable [u16],
+        live_out: @mutable [u16],
+        changed: bool8
+    ) -> bool8
+        requires remaining <= blen
+            && block_use.length == blen
+            && block_def.length == blen
+            && term_read.length == blen
+            && succ_count.length == blen
+            && succ0.length == blen
+            && succ1.length == blen
+            && pinned_all.length == blen
+            && live_in.length == blen
+            && live_out.length == blen
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> changed,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let sc: u8 = succ_count[idx];
+                let s0: u64 = succ0[idx] as u64;
+                let s1: u64 = succ1[idx] as u64;
+                let succ_live: u16 = match {
+                    sc == 1u8 && s0 < blen -> live_in[s0],
+                    sc == 2u8 && s0 < blen && s1 < blen -> live_in[s0] | live_in[s1],
+                    _ -> 0u16
+                };
+                let new_out: u16 = match pinned_all[idx] {
+                    true -> 0xffffu16,
+                    false -> saved_base | term_read[idx] | succ_live
+                };
+                let new_in: u16 = block_use[idx] | (new_out & ~block_def[idx]);
+                let step_changed: bool8 = new_out != live_out[idx] || new_in != live_in[idx];
+                live_out[idx] = new_out;
+                live_in[idx] = new_in;
+                sweep_backward(
+                    saved_base,
+                    blen,
+                    idx,
+                    block_use,
+                    block_def,
+                    term_read,
+                    succ_count,
+                    succ0,
+                    succ1,
+                    pinned_all,
+                    live_in,
+                    live_out,
+                    changed || step_changed
+                )
+            }
+        };
+        outcome
+    }
+
+    machine solve_fixpoint(
+        saved_base: u16,
+        blen: u64,
+        iters_left: u64,
+        block_use: @[u16],
+        block_def: @[u16],
+        term_read: @[u16],
+        succ_count: @[u8],
+        succ0: @[u16],
+        succ1: @[u16],
+        pinned_all: @[bool8],
+        live_in: @mutable [u16],
+        live_out: @mutable [u16]
+    ) -> bool8
+        requires block_use.length == blen
+            && block_def.length == blen
+            && term_read.length == blen
+            && succ_count.length == blen
+            && succ0.length == blen
+            && succ1.length == blen
+            && pinned_all.length == blen
+            && live_in.length == blen
+            && live_out.length == blen
+        terminates by iters_left
+    {
+        let outcome: bool8 = match iters_left == 0u64 {
+            true -> false,
+            false -> {
+                let changed: bool8 = sweep_backward(
+                    saved_base,
+                    blen,
+                    blen,
+                    block_use,
+                    block_def,
+                    term_read,
+                    succ_count,
+                    succ0,
+                    succ1,
+                    pinned_all,
+                    live_in,
+                    live_out,
+                    false
+                );
+                match changed {
+                    false -> true,
+                    true ->
+                        solve_fixpoint(
+                            saved_base,
+                            blen,
+                            iters_left - 1u64,
+                            block_use,
+                            block_def,
+                            term_read,
+                            succ_count,
+                            succ0,
+                            succ1,
+                            pinned_all,
+                            live_in,
+                            live_out
+                        )
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Exact x86-64 block-exit GPR liveness mask for terminal return/crash blocks.
