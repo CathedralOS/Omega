@@ -1428,6 +1428,91 @@ public machine backing_needs_index_capture(
     }
 }
 
+machine origin_address_is_complete_step(
+    segment_pool: @[BackingSegment],
+    segment_offset: u64,
+    segment_count: u64,
+    has_captured_position: bool8,
+    step_index: u64
+) -> bool8
+    requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
+    requires step_index <= segment_count
+    terminates by segment_count - step_index {
+    match step_index < segment_count {
+        false -> true,
+        true -> {
+            let segment_kind: u64 = segment_pool[segment_offset + step_index].segment_kind;
+            let segment_allowed: bool8 = match segment_kind {
+                0u64 -> true,
+                1u64 -> true,
+                2u64 -> true,
+                3u64 -> has_captured_position,
+                4u64 -> true,
+                5u64 -> true,
+                6u64 -> false,
+                7u64 -> false,
+                _ -> false
+            };
+            match segment_allowed {
+                false -> false,
+                true -> origin_address_is_complete_step(segment_pool, segment_offset, segment_count, has_captured_position, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine origin_address_is_complete(
+    segment_pool: @[BackingSegment],
+    region: CapturedStorageRegion
+) -> bool8 {
+    let flags_ok: bool8 = !region.has_origin_window && !region.origin_within_region_enclosing;
+    let span_ok: bool8 = region.origin_address_segment_offset <= segment_pool.length && region.origin_address_segment_count <= segment_pool.length - region.origin_address_segment_offset;
+    match flags_ok && span_ok {
+        false -> false,
+        true ->
+            origin_address_is_complete_step(
+                segment_pool,
+                region.origin_address_segment_offset,
+                region.origin_address_segment_count,
+                region.has_origin_captured_position,
+                0u64
+            )
+    }
+}
+
+// Mirrors `projection_address.rs::captured_address_is_prefix_of`.
+machine captured_address_is_complete_prefix(
+    segment_pool: @[BackingSegment],
+    parent_region: CapturedStorageRegion,
+    child_region: CapturedStorageRegion
+) -> bool8 {
+    let complete_and_prefix: bool8 = origin_address_is_complete(segment_pool, parent_region) && origin_address_is_complete(segment_pool, child_region)
+        && segments_starts_with(
+        segment_pool,
+        child_region.origin_address_segment_offset,
+        child_region.origin_address_segment_count,
+        parent_region.origin_address_segment_offset,
+        parent_region.origin_address_segment_count
+    );
+    match complete_and_prefix {
+        false -> false,
+        true -> {
+            let parent_has_runtime: bool8 = segments_contains_kind(
+                segment_pool,
+                parent_region.origin_address_segment_offset,
+                parent_region.origin_address_segment_count,
+                SEGMENT_RUNTIME_INDEX
+            );
+            match parent_has_runtime {
+                false -> true,
+                true ->
+                    parent_region.has_origin_captured_position && child_region.has_origin_captured_position && parent_region.origin_captured_block_id == child_region.origin_captured_block_id
+                        && parent_region.origin_captured_ordinal == child_region.origin_captured_ordinal
+            }
+        }
+    }
+}
+
 // 1:1 port of `backing.rs::Backing::region_contains`.
 public machine captured_region_contains(
     segment_pool: @[BackingSegment],
@@ -1471,13 +1556,7 @@ public machine captured_region_contains(
                     ) && region_retains_runtime_indices(segment_pool, child_region),
                 parent_region.origin_kind == CALL_ORIGIN_ARGUMENT && child_region.origin_kind == CALL_ORIGIN_ARGUMENT ->
                     parent_region.origin_source_place == child_region.origin_source_place && region_retains_runtime_indices(segment_pool, parent_region)
-                        && segments_starts_with(
-                        segment_pool,
-                        child_region.origin_address_segment_offset,
-                        child_region.origin_address_segment_count,
-                        parent_region.origin_address_segment_offset,
-                        parent_region.origin_address_segment_count
-                    ),
+                        && captured_address_is_complete_prefix(segment_pool, parent_region, child_region),
                 _ -> false
             }
         }

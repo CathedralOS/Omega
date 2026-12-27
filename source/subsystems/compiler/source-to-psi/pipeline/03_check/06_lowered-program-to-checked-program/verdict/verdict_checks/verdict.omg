@@ -369,10 +369,18 @@ public machine conclude_verdict(
             let has_structural: bool8 = formations_count > 0u64 || violations_count > 0u64 || unestablished_count > 0u64 || conflicts_count > 0u64
                 || exceeded_count > 0u64;
             match has_structural {
-                true ->
+                true -> {
+                    let primary_structural_reason: u8 = match formations_count > 0u64 || violations_count > 0u64 || exceeded_count > 0u64 {
+                        true -> REASON_VIOLATION,
+                        false ->
+                            match unestablished_count > 0u64 {
+                                true -> REASON_UNESTABLISHED,
+                                false -> REASON_CONFLICT
+                            }
+                    };
                     VerdictSummary {
                         outcome: VERDICT_REJECTED,
-                        primary_reason: REASON_VIOLATION,
+                        primary_reason: primary_structural_reason,
                         primary_machine: 0u64,
                         formations_count: formations_count,
                         violations_count: violations_count,
@@ -380,7 +388,8 @@ public machine conclude_verdict(
                         unestablished_count: unestablished_count,
                         conflicts_count: conflicts_count,
                         exceeded_count: exceeded_count
-                    },
+                    }
+                },
                 false ->
                     match summary.total_kept == 0u64 {
                         true ->
