@@ -34,10 +34,10 @@ pub struct ObjectArtifact {
     pub(crate) entry: MachineId, // Active entry (may be switched via `select_hosted_cohort_entry`).
     pub(crate) cohort_primary_entry: Option<MachineId>, // Compiled root for every selected cohort member, including the root itself.
     // Placed object sections, symbols, relocations, and derived lookup indices.
-    pub(crate) object: ObjectPlan,
-    pub(crate) relocations: RelocationPlan,
-    pub(crate) text_bytes: Vec<u8>,
-    pub(crate) data_bytes: Vec<u8>,
+    pub(crate) object: std::sync::Arc<ObjectPlan>,
+    pub(crate) relocations: std::sync::Arc<RelocationPlan>,
+    pub(crate) text_bytes: std::sync::Arc<Vec<u8>>,
+    pub(crate) data_bytes: std::sync::Arc<Vec<u8>>,
     pub(crate) functions: std::sync::Arc<[ObjectFunction]>,
     pub(crate) private_functions: std::sync::Arc<[ObjectCompilerPrivateFunction]>,
     pub(crate) semantic_code_attribution: std::sync::Arc<[ObjectCodeAttribution]>,
@@ -46,11 +46,13 @@ pub struct ObjectArtifact {
     pub(crate) port_effects: std::sync::Arc<[ObjectPortEffect]>,
     pub(crate) boundary_settlements: std::sync::Arc<[ObjectBoundarySettlement]>,
     pub(crate) foreign_calls: std::sync::Arc<[ObjectForeignCall]>,
-    pub(crate) byte_literal_pool: Option<ObjectByteLiteralPool>,
-    pub(crate) native_code_layout_pool:
-        Option<crate::function_fragments::native_code_layouts::NativeCodeLayoutPool>,
-    pub(crate) code_descriptor_pool:
-        Option<crate::function_fragments::code_descriptors::ObjectCodeDescriptorPool>,
+    pub(crate) byte_literal_pool: Option<std::sync::Arc<ObjectByteLiteralPool>>,
+    pub(crate) native_code_layout_pool: Option<
+        std::sync::Arc<crate::function_fragments::native_code_layouts::NativeCodeLayoutPool>,
+    >,
+    pub(crate) code_descriptor_pool: Option<
+        std::sync::Arc<crate::function_fragments::code_descriptors::ObjectCodeDescriptorPool>,
+    >,
 }
 
 impl ObjectArtifact {
@@ -260,8 +262,8 @@ impl ObjectArtifact {
         self.physical_entry.as_ref()
     }
 
-    pub const fn byte_literal_pool(&self) -> Option<&ObjectByteLiteralPool> {
-        self.byte_literal_pool.as_ref()
+    pub fn byte_literal_pool(&self) -> Option<&ObjectByteLiteralPool> {
+        self.byte_literal_pool.as_deref()
     }
 
     pub const fn hosted_receiver_binding(&self) -> Option<&AdmittedHostedReceiver> {
@@ -364,11 +366,11 @@ impl ObjectArtifact {
         Ok(())
     }
 
-    pub const fn object(&self) -> &ObjectPlan {
+    pub fn object(&self) -> &ObjectPlan {
         &self.object
     }
 
-    pub const fn relocations(&self) -> &RelocationPlan {
+    pub fn relocations(&self) -> &RelocationPlan {
         &self.relocations
     }
 

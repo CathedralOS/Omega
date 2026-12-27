@@ -96,7 +96,7 @@ pub(super) fn validate(
     {
         return Err(invalid("loader stack, call, return or image entry changed"));
     }
-    let mut expected_object = artifact.object.clone();
+    let mut expected_object = (*artifact.object).clone();
     let exit =
         target_vocabulary::CompilerImport::process_exit_for_target(artifact.target).map(|import| {
             crate::hosted_program::install_import(&mut expected_object, import.locator())
@@ -130,7 +130,7 @@ pub(super) fn validate(
                 return Err(invalid("expected Windows process exit call"));
             }
         };
-        let mut expected = artifact.relocations.clone();
+        let mut expected = (*artifact.relocations).clone();
         expected.push_record(RelocationRecord {
             origin: RelocationOrigin::Materialization {
                 object_symbol_handle: symbol,
@@ -161,7 +161,7 @@ pub(super) fn validate(
             0,
             thunk.section_offset as u64,
         )?;
-    } else if *relocations != artifact.relocations || linked != bytes {
+    } else if *relocations != *artifact.relocations || linked != bytes {
         return Err(invalid("loader call or completion changed"));
     }
     if *shim != form.surface.shim(symbol, offset)

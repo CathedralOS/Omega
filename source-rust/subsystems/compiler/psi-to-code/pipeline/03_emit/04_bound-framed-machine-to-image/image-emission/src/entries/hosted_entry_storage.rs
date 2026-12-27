@@ -132,7 +132,7 @@ pub(crate) fn provision(
 > {
     use native_object::{SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection};
     let invalid = || invalid(artifact.target);
-    let mut object = artifact.object.clone();
+    let mut object = (*artifact.object).clone();
     let existing = artifact.original_bss()?;
     let existing_bss = existing.map_or(0, |(_, size, _)| size as u64);
     let symbol_at = |object: &mut native_object::ObjectPlan,

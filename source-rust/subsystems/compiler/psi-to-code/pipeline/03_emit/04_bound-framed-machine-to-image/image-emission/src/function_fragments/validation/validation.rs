@@ -154,16 +154,35 @@ fn validate(
         ));
     }
     let sections = source.sections();
+    fn arc_eq<T: ?Sized + PartialEq>(left: &std::sync::Arc<T>, right: &std::sync::Arc<T>) -> bool {
+        std::sync::Arc::ptr_eq(left, right) || **left == **right
+    }
+    fn opt_arc_eq<T: PartialEq>(
+        left: &Option<std::sync::Arc<T>>,
+        right: &Option<std::sync::Arc<T>>,
+    ) -> bool {
+        match (left, right) {
+            (Some(left), Some(right)) => arc_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        }
+    }
     if !artifact.private_functions.is_empty()
-        || artifact.object != sections.object
-        || artifact.relocations != sections.relocations
-        || artifact.text_bytes != sections.text_bytes
-        || artifact.data_bytes != sections.data_bytes
-        || &*artifact.foreign_calls != sections.foreign_calls.as_slice()
+        || !arc_eq(&artifact.object, &sections.object)
+        || !arc_eq(&artifact.relocations, &sections.relocations)
+        || !arc_eq(&artifact.text_bytes, &sections.text_bytes)
+        || !arc_eq(&artifact.data_bytes, &sections.data_bytes)
+        || !arc_eq(&artifact.foreign_calls, &sections.foreign_calls)
         || artifact.retained_entry_storage != sections.retained_entry_storage
-        || artifact.byte_literal_pool != sections.byte_literal_pool
-        || artifact.code_descriptor_pool != sections.code_descriptor_pool
-        || artifact.native_code_layout_pool != sections.native_code_layout_pool
+        || !opt_arc_eq(&artifact.byte_literal_pool, &sections.byte_literal_pool)
+        || !opt_arc_eq(
+            &artifact.code_descriptor_pool,
+            &sections.code_descriptor_pool,
+        )
+        || !opt_arc_eq(
+            &artifact.native_code_layout_pool,
+            &sections.native_code_layout_pool,
+        )
     {
         return Err(Error::Mismatch(
             "shared object sections differ from stage 14 publication",
@@ -212,7 +231,7 @@ fn validate(
         .functions
         .iter()
         .zip(artifact.functions.iter())
-        .zip(&sections.functions)
+        .zip(sections.functions.iter())
     {
         let original_machine = source
             .emission_facts()
