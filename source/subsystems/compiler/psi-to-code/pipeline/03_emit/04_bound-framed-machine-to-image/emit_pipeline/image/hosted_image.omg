@@ -3424,7 +3424,8 @@ machine is_x86_ext_row(
                                 2u64
                             ) == modrm,
                         false -> row_len == 2u64 && byte_at_u8(source, start, 0u64) == 0x89u8 && byte_at_u8(source, start, 1u64) == modrm
-                    }
+                    },
+                _ -> false
             }
         }
     };
