@@ -136,8 +136,29 @@ machine upper_contradicts_lower(
     }
 }
 
-machine same_immutable_value(
+// The first test belongs to an incoming edge, the second to a block
+// after the join. Compare the recorded effects at those reads. The
+// workspace's latest effect can belong to a different block here.
+machine same_branch_value(
     program: @|lpir|::LoweredProgram,
+    history: @|projection_bounds|::History,
+    first: u32,
+    second: u32
+) -> bool8 {
+    let earlier: u64 = first as u64;
+    let later: u64 = second as u64;
+    transition {
+        earlier <= history.inst_base || later <= history.inst_base -> false,
+        earlier - history.inst_base > history.inst_count || later - history.inst_base > history.inst_count -> false,
+        first == second -> true,
+        _ -> same_observation(program, history, |projection_bounds|::previous_at(history, later), first, second, 4u64)
+    }
+}
+
+machine same_observation(
+    program: @|lpir|::LoweredProgram,
+    history: @|projection_bounds|::History,
+    observation: u32,
     first_val: u32,
     second_val: u32,
     depth: u64
@@ -156,8 +177,24 @@ machine same_immutable_value(
             let ib: |lpir|::LoweredInst = |lpir|::insts_at(program, b - 1u64);
             transition {
                 la != 0u32 && la == lb -> true,
-                ia.op == |lpir|::OP_FIELD_READ && ib.op == |lpir|::OP_FIELD_READ && ia.arg_b == ib.arg_b && ia.imm_u64 == ib.imm_u64 ->
-                    same_immutable_value(program, ia.arg_a, ib.arg_a, depth - 1u64),
+                ia.op == |lpir|::OP_FIELD_READ && ib.op == |lpir|::OP_FIELD_READ && ia.type_id == ib.type_id && ia.arg_b == ib.arg_b && ia.imm_u64 == ib.imm_u64 -> {
+                    let root: u32 = |branch_bounds|::loaded_local(program, ia.arg_a);
+                    let receiver: u64 = ia.arg_a as u64;
+                    transition {
+                        receiver <= history.inst_base || receiver >= a || ib.arg_a >= second_val -> false,
+                        root != 0u32 && |branch_bounds|::stable_local(program, ia.arg_a) == 0u32 ->
+                            ia.imm_u64 == 0u64 && root == |branch_bounds|::loaded_local(program, ib.arg_a) && |projection_bounds|::unchanged(
+                                program,
+                                history,
+                                observation,
+                                |projection_bounds|::previous_at(history, receiver),
+                                root,
+                                (ia.arg_b as u64) + 1u64,
+                                |lpir|::MAX_LOWERED_INSTS
+                            ),
+                        _ -> same_observation(program, history, observation, ia.arg_a, ib.arg_a, depth - 1u64)
+                    }
+                },
                 _ -> false
             }
         }
@@ -166,19 +203,20 @@ machine same_immutable_value(
 
 machine branches_contradict(
     program: @|lpir|::LoweredProgram,
+    history: @|projection_bounds|::History,
     first: |branch_bounds|::Branch,
     first_pos: bool8,
     second: |branch_bounds|::Branch,
     second_pos: bool8
 ) -> bool8 {
     transition {
-        first.op == |lpir|::OP_CASE_TEST && second.op == |lpir|::OP_CASE_TEST && first.case_subject != 0u32 && same_immutable_value(program, first.case_subject, second.case_subject, 4u64) ->
+        first.op == |lpir|::OP_CASE_TEST && second.op == |lpir|::OP_CASE_TEST && first.case_subject != 0u32 && same_branch_value(program, history, first.case_subject, second.case_subject) ->
             (first.variant == second.variant && first_pos != second_pos) || (first_pos && second_pos && first.variant != second.variant),
         _ -> {
             let fa: ScalarBranchFact = extract_scalar_branch_fact(first, first_pos);
             let fb: ScalarBranchFact = extract_scalar_branch_fact(second, second_pos);
             let same_subject: bool8 = fa.valid && fb.valid && ((fa.local != 0u32 && fa.local == fb.local) || (fa.local == 0u32 && fb.local == 0u32
-                && same_immutable_value(program, fa.ssa_value, fb.ssa_value, 4u64)));
+                && same_branch_value(program, history, fa.ssa_value, fb.ssa_value)));
             match {
                 !same_subject -> false,
                 fa.op == |lpir|::OP_EQ -> eq_contradicts_fact(fa.value, fb),
@@ -206,8 +244,14 @@ machine edge_contradicts_branch(
         true -> false,
         false -> {
             let branch: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
-            let conflict: bool8 = (|branch_bounds|::has_block(pred_pos, slot) && branches_contradict(program, branch, true, target, target_pos))
-                || (|branch_bounds|::has_block(pred_neg, slot) && branches_contradict(program, branch, false, target, target_pos));
+            let conflict: bool8 = (|branch_bounds|::has_block(pred_pos, slot) && branches_contradict(
+                program,
+                @workspace.history,
+                branch,
+                true,
+                target,
+                target_pos
+            )) || (|branch_bounds|::has_block(pred_neg, slot) && branches_contradict(program, @workspace.history, branch, false, target, target_pos));
             transition conflict {
                 true -> true,
                 false -> edge_contradicts_branch(program, pred_pos, pred_neg, target, target_pos, workspace, slot + 1u64, limit)

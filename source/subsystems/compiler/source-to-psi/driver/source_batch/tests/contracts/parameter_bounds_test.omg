@@ -3106,6 +3106,101 @@ public machine test_parameter_order_on_the_call_edge()
     };
 }
 
+public machine test_subtraction_after_repeated_field_tests()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition wallet.limited && wallet.balance < units { true -> 0u64, false -> {  transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition wallet.limited && wallet.balance < units { true -> 0u64, false -> {  transition wallet.tracking { true -> wallet.balance - units, false -> 0u64 } } } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition !wallet.limited || wallet.balance >= units { true -> {  transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } }, false -> 0u64 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition !wallet.limited || wallet.balance >= units { true -> { wallet.balance = 0u64; transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } }, false -> 0u64 } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition !wallet.limited && wallet.balance < units { true -> 0u64, false -> { wallet.other = 5u64; transition !wallet.limited { true -> wallet.balance - units, false -> 0u64 } } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition !wallet.limited && wallet.balance < units { true -> 0u64, false -> {  transition wallet.tracking { true -> wallet.balance - units, false -> 0u64 } } } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition wallet.balance < units && wallet.limited { true -> 0u64, false -> {  transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition wallet.balance < units && wallet.limited { true -> 0u64, false -> { wallet.limited = true; transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } } } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition wallet.tracking && (!wallet.limited || wallet.balance >= units) { true -> {  transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } }, false -> 0u64 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition wallet.tracking && (!wallet.limited || wallet.balance >= units) { true -> { wallet.balance = 0u64; transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } }, false -> 0u64 } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(initial: Wallet, units: u64) -> u64 { mutable wallet: Wallet = initial; transition wallet.limited && wallet.balance < units { true -> 0u64, false -> {  transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(initial: Wallet, units: u64, next: Wallet) -> u64 { mutable wallet: Wallet = initial; transition wallet.limited && wallet.balance < units { true -> 0u64, false -> { wallet = next; transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } } } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine reset(item: @mutable Wallet) { item.limited = true; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition !wallet.limited || wallet.balance >= units { true -> { reset(wallet); transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } }, false -> 0u64 } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64, other: @Wallet) -> u64 { transition !wallet.limited || wallet.balance >= units { true -> {  transition other.limited { true -> wallet.balance - units, false -> 0u64 } }, false -> 0u64 } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } data Account [copy] { wallet: Wallet; } machine debit(account: @mutable Account, units: u64) -> u64 { transition account.wallet.limited && account.wallet.balance < units { true -> 0u64, false -> {  transition account.wallet.limited { true -> account.wallet.balance - units, false -> 0u64 } } } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Wallet [copy] { limited: bool8; tracking: bool8; balance: u64; other: u64; } machine debit(wallet: @mutable Wallet, units: u64) -> u64 { transition wallet.limited && wallet.balance < units { true -> 0u64, false -> { wallet.limited = wallet.tracking; transition wallet.limited { true -> wallet.balance - units, false -> 0u64 } } } }",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
 public machine test_subtraction_uses_its_own_parameter_order()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
