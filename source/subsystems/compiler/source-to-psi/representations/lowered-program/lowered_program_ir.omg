@@ -214,6 +214,7 @@ public const EMBED_ATOM_SELF: u8 = 3u8;
 public const EMBED_ATOM_SIZE_OF: u8 = 4u8;
 public const EMBED_ATOM_ALIGN_OF: u8 = 5u8;
 public const EMBED_ATOM_PARAM_LENGTH: u8 = 6u8;
+public const EMBED_ATOM_BIG_CONST: u8 = 7u8;
 
 public const EMBED_REL_EQ: u8 = 0u8;
 public const EMBED_REL_LE: u8 = 1u8;
@@ -287,6 +288,46 @@ public data EmbedAtom [copy] {
     local: u32;
     field: u32;
     type_id: u32;
+}
+
+public machine embed_atom_big_const(
+    value: i128
+) -> EmbedAtom
+    requires value >= 0i128 && value <= 18446744073709551616i128
+{
+    match value == 18446744073709551616i128 {
+        true -> EmbedAtom {
+                kind: EMBED_ATOM_BIG_CONST,
+                local: 0u32,
+                field: 0u32,
+                type_id: 1u32
+            },
+        false -> {
+            let word: u64 = value as u64;
+            let low_word: u32 = (word & 4294967295u64) as u32;
+            let high_word: u32 = (word >> 32u64) as u32;
+            EmbedAtom {
+                kind: EMBED_ATOM_BIG_CONST,
+                local: low_word,
+                field: high_word,
+                type_id: 0u32
+            }
+        }
+    }
+}
+
+public machine embed_atom_big_const_value(
+    atom: EmbedAtom
+) -> i128
+    requires atom.type_id <= 1u32
+{
+    match atom.type_id == 1u32 {
+        true -> 18446744073709551616i128,
+        false -> {
+            let combined: u64 = ((atom.field as u64) << 32u64) | (atom.local as u64);
+            combined as i128
+        }
+    }
 }
 
 public data EmbedMonomial [copy] {

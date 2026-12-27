@@ -47,8 +47,33 @@ machine natural_const(
         slot >= prepared.expr_const.length -> -1i128,
         |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_UINT -> |pside|::expr_const_get(prepared, slot).u64_val as i128,
         |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_INT -> |pside|::expr_const_get(prepared, slot).i64_val as i128,
+        |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_INTEGER128 -> {
+            let hi_val: i64 = |pside|::expr_const_get(prepared, slot).i64_val;
+            let lo_val: u64 = |pside|::expr_const_get(prepared, slot).u64_val;
+            match {
+                hi_val == 0i64 -> lo_val as i128,
+                hi_val == 1i64 && lo_val == 0u64 -> 18446744073709551616i128,
+                _ -> -1i128
+            }
+        },
         _ -> -1i128
     }
+}
+
+machine is_address_bound_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    slot: u64
+) -> bool8 {
+    let address_sym: u32 = |rside|::lookup_lexical(resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "address"), |rside|::NS_TYPE);
+    let bound_sym: u32 = |rside|::find_direct_child_in_namespace(
+        resolved,
+        address_sym,
+        |rside|::lookup_name_id(@resolved.names, "Bound"),
+        |rside|::NS_MATHEMATICAL
+    );
+    bound_sym != 0u32 && slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && |rside|::expr_syms_get(resolved, slot) == bound_sym
+        && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name)
 }
 
 machine atom_compare(
@@ -788,14 +813,23 @@ machine parse_embed_poly(
         slot: u64,
         program: @|ir|::LoweredProgram
     ) -> ParsedPoly {
-        let nat: i128 = natural_const(prepared, slot);
-        transition nat >= 0i128 && nat <= 4611686018427387904i128 {
-            true -> {
+        let nat: i128 = match is_address_bound_expr(tables, resolved, slot) {
+            true -> 18446744073709551616i128,
+            false -> natural_const(prepared, slot)
+        };
+        transition {
+            nat >= 0i128 && nat <= 4611686018427387904i128 -> {
                 let empty_atom: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
                 let mono: |ir|::EmbedMonomial = |ir|::EmbedMonomial { coeff: nat as i64, first: empty_atom, second: empty_atom };
                 poly_add_term(ParsedPoly { valid: true,.. }, mono)
             },
-            false -> {
+            nat > 4611686018427387904i128 && nat <= 18446744073709551616i128 -> {
+                let empty_atom: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+                let big_atom: |ir|::EmbedAtom = |ir|::embed_atom_big_const(nat);
+                let mono: |ir|::EmbedMonomial = canonical_monomial(1i64, empty_atom, big_atom);
+                poly_add_term(ParsedPoly { valid: true,.. }, mono)
+            },
+            _ -> {
                 let atom: |ir|::EmbedAtom = parse_embed_call_atom(
                     tables,
                     resolved,

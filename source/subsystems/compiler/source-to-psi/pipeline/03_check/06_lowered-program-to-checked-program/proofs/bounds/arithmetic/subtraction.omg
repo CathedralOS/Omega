@@ -321,7 +321,8 @@ public machine tighten_by_branch(
         fuel: u64
     ) -> |checks|::Interval
         requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition count == 0u64 || fuel == 0u64 {
             true -> cur,
             false -> {
@@ -380,7 +381,8 @@ public machine tighten_by_branch(
         cur: |checks|::Interval
     ) -> |checks|::Interval
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> cur,
             false -> {
@@ -509,7 +511,8 @@ machine scan_result_upper_bounds(
     limit: u64
 ) -> bool8
     requires index <= limit && limit <= program.result_upper_bounds.length
-    terminates by limit - index {
+    terminates by limit - index
+{
     transition index >= limit {
         true -> false,
         false -> {
@@ -653,7 +656,8 @@ machine scan_call_result_field_bounds(
     limit: u64
 ) -> bool8
     requires index <= limit && limit <= program.ensures_field_bounds.length
-    terminates by limit - index {
+    terminates by limit - index
+{
     transition index >= limit {
         true -> false,
         false -> {
@@ -786,7 +790,8 @@ machine sub_chain_at_most_upper(
     upper_local: u32,
     depth: u64
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     let init: u32 = |bounds|::unique_immutable_init(program, value);
     let id: u64 = init as u64;
     transition {
@@ -846,6 +851,151 @@ machine direct_value_at_most_upper(
                 upper_local,
                 upper_subject
             ) || call_result_field_at_most_upper(program, facts, carrier, init, upper_raw, upper_init, upper_local, upper_subject, branches, dominators)
+                || call_result_field_at_least_lower(program, facts, carrier, upper_init, value, init, branches, dominators)
+        }
+    }
+}
+
+machine scan_call_result_field_lower_bounds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    callee_slot: u64,
+    callee: |ir|::LoweredMachine,
+    call: |ir|::LoweredInst,
+    producer: u32,
+    upper_field_offset: u32,
+    lower_same_call: bool8,
+    lower_field_offset: u32,
+    lower_raw: u32,
+    lower_init: u32,
+    lower_local: u32,
+    lower_subject: Subject,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= program.ensures_field_bounds.length
+    terminates by limit - index
+{
+    transition index >= limit {
+        true -> false,
+        false -> {
+            let row: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(program, index);
+            let guard_ok: bool8 = row.guard_field == 0u32 || |records|::bool_field_branch_holds(
+                program,
+                branches,
+                @dominators.positive,
+                @dominators.negative,
+                producer,
+                row.guard_field,
+                true
+            );
+            let header_ok: bool8 = guard_ok && row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == upper_field_offset
+                && !row.has_index && row.suffix_depth == 0u64 && row.lower && (!row.upper || !row.strict) && row.endpoint == 0u64;
+            let via_param: bool8 = header_ok && row.result_peer == 0u32 && row.value_param != 0u32 && call_upper_param_matches(
+                program,
+                facts,
+                callee,
+                call,
+                row.value_param,
+                row.value_param_is_length,
+                lower_raw,
+                lower_init,
+                lower_local,
+                lower_subject
+            );
+            let via_peer: bool8 = header_ok && lower_same_call && row.value_param == 0u32 && !row.upper && row.result_peer != 0u32 && row.result_peer - 1u32 == lower_field_offset;
+            transition via_param || via_peer {
+                true -> true,
+                false ->
+                    scan_call_result_field_lower_bounds(
+                        program,
+                        facts,
+                        callee_slot,
+                        callee,
+                        call,
+                        producer,
+                        upper_field_offset,
+                        lower_same_call,
+                        lower_field_offset,
+                        lower_raw,
+                        lower_init,
+                        lower_local,
+                        lower_subject,
+                        branches,
+                        dominators,
+                        index + 1u64,
+                        limit
+                    )
+            }
+        }
+    }
+}
+
+machine call_result_field_at_least_lower(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    carrier: u32,
+    upper_field_val: u32,
+    lower_raw: u32,
+    lower_init: u32,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    let producer: u32 = field_call_producer(program, upper_field_val, carrier);
+    let pid: u64 = producer as u64;
+    let fid: u64 = upper_field_val as u64;
+    transition producer == 0u32 || pid > program.insts.length || fid == 0u64 || fid > program.insts.length {
+        true -> false,
+        false -> {
+            let call: |ir|::LoweredInst = |ir|::insts_at(program, pid - 1u64);
+            let upper_field_offset: u32 = |ir|::insts_at(program, fid - 1u64).arg_b;
+            let cid: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
+            transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.machine_meta.length
+                    || |ir|::residual_ensures_at(program, cid - 1u64) {
+                true -> false,
+                false -> {
+                    let callee_slot: u64 = cid - 1u64;
+                    let callee: |ir|::LoweredMachine = |ir|::machines_at(program, callee_slot);
+                    transition callee.return_type != call.type_id {
+                        true -> false,
+                        false -> {
+                            let lid: u64 = lower_init as u64;
+                            let lower_same_call: bool8 = lid > 0u64 && lid <= program.insts.length && field_call_producer(program, lower_init, carrier) == producer;
+                            let lower_field_offset: u32 = match lower_same_call {
+                                true -> |ir|::insts_at(program, lid - 1u64).arg_b,
+                                false -> 0u32
+                            };
+                            let lower_local: u32 = |bounds|::stable_local(program, lower_raw);
+                            let lower_subject: Subject = subject(program, facts, lower_init, lower_local);
+                            let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                                true -> program.ensures_field_bound_count,
+                                false -> program.ensures_field_bounds.length
+                            };
+                            scan_call_result_field_lower_bounds(
+                                program,
+                                facts,
+                                callee_slot,
+                                callee,
+                                call,
+                                producer,
+                                upper_field_offset,
+                                lower_same_call,
+                                lower_field_offset,
+                                lower_raw,
+                                lower_init,
+                                lower_local,
+                                lower_subject,
+                                branches,
+                                dominators,
+                                0u64,
+                                limit
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -869,7 +1019,8 @@ machine push_sub_phi_arms(
     pushed_any: bool8
 ) -> u64
     requires edge <= end && end <= workspace.pred_sources.length && count <= stack.length
-    terminates by end - edge {
+    terminates by end - edge
+{
     transition edge == end {
         true ->
             match pushed_any {
@@ -909,7 +1060,8 @@ machine expand_sub_phi(
     stack: @mutable [SubPhiWork; 16],
     top_slot: u64
 ) -> u64
-    requires top_slot <= stack.length {
+    requires top_slot <= stack.length
+{
     transition init_id == 0u64 || init_id > program.insts.length || !|check_workspace|::inst_slot_in_window(workspace, init_id - 1u64) || init_id >(program.inst_count as u64)
             || |ir|::insts_at(program, init_id - 1u64).op != |ir|::OP_BLOCK_PARAM || |ir|::insts_at(program, init_id - 1u64).type_id != carrier {
         true -> 0u64,
@@ -1034,7 +1186,8 @@ machine block_param_at_most_upper(
         budget: u64
     ) -> bool8
         requires count <= stack.length
-        terminates by budget {
+        terminates by budget
+    {
         transition {
             count == 0u64 -> true,
             budget == 0u64 -> false,
@@ -1244,7 +1397,8 @@ machine scan_comparisons_for_strict_peer(
     limit: u64
 ) -> bool8
     requires slot <= limit && limit <= program.comparisons.length
-    terminates by limit - slot {
+    terminates by limit - slot
+{
     transition slot == limit {
         true -> false,
         false -> {
@@ -1274,7 +1428,8 @@ machine scan_guards_for_strict_peer(
     limit: u64
 ) -> bool8
     requires slot <= limit && limit <= program.guards.length
-    terminates by limit - slot {
+    terminates by limit - slot
+{
     transition slot == limit {
         true -> false,
         false -> {
@@ -1383,7 +1538,8 @@ machine same_expr_worklist(
     fuel: u64
 ) -> bool8
     requires count <= 8u64
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         count == 0u64 -> true,
         fuel == 0u64 -> false,
@@ -1541,7 +1697,8 @@ machine structural_le_worklist(
     fuel: u64
 ) -> bool8
     requires count <= 16u64
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         count == 0u64 || fuel == 0u64 -> false,
         _ -> {
@@ -1580,7 +1737,8 @@ machine scan_structural_le_branches(
     slot: u64
 ) -> bool8
     requires slot <= branches.length
-    terminates by branches.length - slot {
+    terminates by branches.length - slot
+{
     transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
         true -> false,
         false -> {
@@ -1650,7 +1808,8 @@ machine structural_lt_worklist(
     fuel: u64
 ) -> bool8
     requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
-    terminates by fuel {
+    terminates by fuel
+{
     transition count == 0u64 || fuel == 0u64 {
         true -> false,
         false -> {
@@ -1696,7 +1855,8 @@ machine scan_structural_lt_branches(
     slot: u64
 ) -> bool8
     requires slot <= branches.length
-    terminates by branches.length - slot {
+    terminates by branches.length - slot
+{
     transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
         true -> false,
         false -> {
@@ -2061,7 +2221,8 @@ machine diff_sum_proves_min_const(
         fuel: u64
     ) -> bool8
         requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition count == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
@@ -2123,7 +2284,8 @@ machine diff_sum_proves_min_const(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {

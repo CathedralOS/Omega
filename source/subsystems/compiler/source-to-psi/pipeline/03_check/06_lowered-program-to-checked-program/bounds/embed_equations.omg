@@ -1165,6 +1165,7 @@ machine instantiate_atom(
 ) -> ValPoly {
     match {
         atom.kind == |ir|::EMBED_ATOM_NONE -> val_poly_const(1i128),
+        atom.kind == |ir|::EMBED_ATOM_BIG_CONST && atom.type_id <= 1u32 -> val_poly_const(|ir|::embed_atom_big_const_value(atom)),
         atom.kind == |ir|::EMBED_ATOM_SIZE_OF -> {
             let q_ty: u32 = match {
                 mode == 2u8 -> substitute_generic_record_type(facts, init_inst.type_id as u32, atom.type_id),
@@ -2643,7 +2644,51 @@ machine proves_poly_le(
             guard_first,
             guard_budget,
             active
-        )
+        ) || scan_ordered_guards(program, facts, machine_idx, diff, guard_indexed, guard_first, guard_budget, active)
+    }
+
+    machine scan_ordered_guards(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        machine_idx: u32,
+        diff: ValPoly,
+        indexed: bool8,
+        slot: u64,
+        remaining: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        terminates by remaining
+    {
+        transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+            true -> false,
+            false -> {
+                let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1u64);
+                let hit: bool8 = match guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 {
+                    false -> false,
+                    true ->
+                        match guard.predicate {
+                            |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
+                                let lo_p: ValPoly = guard_subject_to_poly(lower);
+                                let hi_p: ValPoly = guard_subject_to_poly(upper);
+                                let guard_diff: ValPoly = match upper_prefix == 0u32 && lo_p.valid && hi_p.valid {
+                                    true -> val_poly_combine(lo_p, hi_p, -1i128),
+                                    false -> ValPoly { valid: false, .. }
+                                };
+                                guard_diff.valid && residual_le_zero(program, facts, val_poly_combine(diff, guard_diff, -1i128), active)
+                            },
+                            _ -> false
+                        }
+                };
+                let next_slot: u64 = match indexed {
+                    true -> |ir|::next_guard_for_machine(program, slot),
+                    false -> slot - 1u64
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_ordered_guards(program, facts, machine_idx, diff, indexed, next_slot, remaining - 1u64, active)
+                }
+            }
+        }
     }
 
     machine scan_req_le(
@@ -6211,6 +6256,168 @@ public machine proves_u64_mul_fits(
                 }
             }
         }
+    }
+}
+
+// Prove exact unsigned 64-bit addition `embed(lhs) + embed(rhs) <= 2^64 - 1`
+// from active `EmbedEquation`s and entry/branch facts.
+public machine proves_u64_add_fits(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
+    lhs_val: u32,
+    rhs_val: u32
+) -> bool8 {
+    transition program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 {
+        true -> false,
+        false -> {
+            let lhs: ValPoly = value_to_poly(program, facts, verdict, machine_idx, lhs_val, 5u64);
+            let rhs: ValPoly = value_to_poly(program, facts, verdict, machine_idx, rhs_val, 5u64);
+            let sum: ValPoly = val_poly_combine(lhs, rhs, 1i128);
+            let diff: ValPoly = val_poly_combine(sum, val_poly_const(18446744073709551615i128), -1i128);
+            mutable active: ActivePolySet;
+            collect_active_polys(program, facts, verdict, workspace, machine_idx, block_local_slot, @mutable active);
+            diff.valid && proves_poly_le(program, facts, verdict, workspace, machine_idx, block_local_slot, diff, @mutable active)
+        }
+    }
+}
+
+data ExactMulFactors [copy] {
+    valid: bool8;
+    left: u32;
+    right: u32;
+}
+
+// Prove exact unsigned 64-bit subtraction `embed(rhs) <= embed(lhs)` from
+// active `EmbedEquation`s, entry/branch orderings, or common nonnegative
+// multiplicative factors (`cut * stride <= count * stride` when `cut <= count`).
+public machine proves_u64_sub_fits(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
+    lhs_val: u32,
+    rhs_val: u32
+) -> bool8 {
+    transition program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 && program.guard_count == 0u64 {
+        true -> false,
+        false -> {
+            let lhs: ValPoly = value_to_poly(program, facts, verdict, machine_idx, lhs_val, 5u64);
+            let rhs: ValPoly = value_to_poly(program, facts, verdict, machine_idx, rhs_val, 5u64);
+            let diff: ValPoly = val_poly_combine(rhs, lhs, -1i128);
+            mutable active: ActivePolySet;
+            collect_active_polys(program, facts, verdict, workspace, machine_idx, block_local_slot, @mutable active);
+            transition diff.valid && proves_poly_le(program, facts, verdict, workspace, machine_idx, block_local_slot, diff, @mutable active) {
+                true -> true,
+                false -> {
+                    let lf: ExactMulFactors = peel_exact_u64_mul(program, verdict, lhs_val);
+                    let rf: ExactMulFactors = peel_exact_u64_mul(program, verdict, rhs_val);
+                    lf.valid && rf.valid && (common_factor_le(
+                        program,
+                        facts,
+                        verdict,
+                        workspace,
+                        machine_idx,
+                        block_local_slot,
+                        lf.left,
+                        lf.right,
+                        rf.left,
+                        rf.right,
+                        @mutable active
+                    ) || common_factor_le(
+                        program,
+                        facts,
+                        verdict,
+                        workspace,
+                        machine_idx,
+                        block_local_slot,
+                        lf.left,
+                        lf.right,
+                        rf.right,
+                        rf.left,
+                        @mutable active
+                    ) || common_factor_le(
+                        program,
+                        facts,
+                        verdict,
+                        workspace,
+                        machine_idx,
+                        block_local_slot,
+                        lf.right,
+                        lf.left,
+                        rf.left,
+                        rf.right,
+                        @mutable active
+                    ) || common_factor_le(
+                        program,
+                        facts,
+                        verdict,
+                        workspace,
+                        machine_idx,
+                        block_local_slot,
+                        lf.right,
+                        lf.left,
+                        rf.right,
+                        rf.left,
+                        @mutable active
+                    ))
+                }
+            }
+        }
+    }
+
+    machine peel_exact_u64_mul(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        val_id: u32
+    ) -> ExactMulFactors {
+        let u: u32 = |bounds|::unique_immutable_init(program, val_id);
+        let slot: u64 = (u as u64) -| 1u64;
+        match u != 0u32 && slot < program.insts.length && slot < |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(
+                verdict,
+                slot
+            ) && |ir|::insts_at(program, slot).op == |ir|::OP_MUL && |ir|::insts_at(program, slot).imm_u64 == 0u64 && |ir|::insts_at(program, slot).type_id == |types|::TYPE_U64 {
+            true -> ExactMulFactors {
+                    valid: true,
+                    left: |ir|::insts_at(program, slot).arg_a,
+                    right: |ir|::insts_at(program, slot).arg_b
+                },
+            false -> ExactMulFactors { .. }
+        }
+    }
+
+    machine common_factor_le(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_local_slot: u64,
+        lhs_main: u32,
+        lhs_shared: u32,
+        rhs_main: u32,
+        rhs_shared: u32,
+        active: @mutable ActivePolySet
+    ) -> bool8 {
+        let s_l: ValPoly = value_to_poly(program, facts, verdict, machine_idx, lhs_shared, 5u64);
+        let s_r: ValPoly = value_to_poly(program, facts, verdict, machine_idx, rhs_shared, 5u64);
+        let m_l: ValPoly = value_to_poly(program, facts, verdict, machine_idx, lhs_main, 5u64);
+        let m_r: ValPoly = value_to_poly(program, facts, verdict, machine_idx, rhs_main, 5u64);
+        s_l.valid && s_r.valid && m_l.valid && m_r.valid && proves_poly_zero(val_poly_combine(s_l, s_r, -1i128), active) && proves_poly_le(
+            program,
+            facts,
+            verdict,
+            workspace,
+            machine_idx,
+            block_local_slot,
+            val_poly_combine(m_r, m_l, -1i128),
+            active
+        )
     }
 }
 
