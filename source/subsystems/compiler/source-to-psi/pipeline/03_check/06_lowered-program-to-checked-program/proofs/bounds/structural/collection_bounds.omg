@@ -32,7 +32,8 @@ machine same_window_endpoint(
     right: u32,
     depth: u64
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     let l_u: u32 = |bounds|::unique_immutable_init(program, left);
     let r_u: u32 = |bounds|::unique_immutable_init(program, right);
     let left_bound: u32 = |bounds|::before_widening(program, facts, l_u);
@@ -127,7 +128,8 @@ machine branch_window_upper_bound(
     slot: u64
 ) -> u64
     requires slot <= branches.length
-    terminates by branches.length - slot {
+    terminates by branches.length - slot
+{
     transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
         false -> current_max,
         true -> {
@@ -295,7 +297,8 @@ machine branch_stop_at_most_length(
     slot: u64
 ) -> bool8
     requires slot <= branches.length
-    terminates by branches.length - slot {
+    terminates by branches.length - slot
+{
     transition slot < branches.length && (slot < positive.limit || slot < negative.limit) && stop_val != 0u32 {
         false -> false,
         true -> {
@@ -391,7 +394,8 @@ machine branch_find_upper_val(
     slot: u64
 ) -> u32
     requires slot <= branches.length
-    terminates by branches.length - slot {
+    terminates by branches.length - slot
+{
     transition slot < branches.length && (slot < positive.limit || slot < negative.limit) && target_val != 0u32 {
         false -> 0u32,
         true -> {
@@ -495,7 +499,8 @@ machine branch_find_upper_val(
         fuel: u64
     ) -> u32
         requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition count == 0u64 || fuel == 0u64 {
             true -> 0u32,
             false -> {
@@ -575,7 +580,8 @@ machine branch_stop_at_most_length_transitive(
     negative: @|bounds|::BlockSet,
     depth: u64
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     transition depth == 0u64 || stop_val == 0u32 {
         true -> false,
         false -> {
@@ -634,7 +640,8 @@ machine stop_le_len_worklist(
     fuel: u64
 ) -> bool8
     requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
-    terminates by fuel {
+    terminates by fuel
+{
     transition count == 0u64 || fuel == 0u64 {
         true -> false,
         false -> {
@@ -712,7 +719,8 @@ machine start_le_stop_worklist(
     fuel: u64
 ) -> bool8
     requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
-    terminates by fuel {
+    terminates by fuel
+{
     transition count == 0u64 || fuel == 0u64 {
         true -> false,
         false -> {
@@ -759,7 +767,8 @@ machine branch_start_at_most_stop(
     slot: u64
 ) -> bool8
     requires slot <= branches.length
-    terminates by branches.length - slot {
+    terminates by branches.length - slot
+{
     transition slot < branches.length && (slot < positive.limit || slot < negative.limit) && start_val != 0u32 && stop_val != 0u32 {
         false -> false,
         true -> {
@@ -869,7 +878,8 @@ machine record_ordered_field_stop_bounded(
         value: u32,
         depth: u64
     ) -> u32
-        terminates by depth {
+        terminates by depth
+    {
         let unit_value: u32 = |bounds|::unique_immutable_init(program, value);
         let slot: u64 = (unit_value as u64) -| 1u64;
         transition depth == 0u64 || unit_value == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
@@ -924,7 +934,7 @@ machine record_ordered_field_stop_bounded(
             imm_base && (left == right || (ll != 0u32 && ll == rl)) -> true,
             imm_base && |projection|::same_path_with_types(program, facts, history, left, right, 0u64, program.insts.length) -> true,
             raw_ll != 0u32 && raw_ll == raw_rl && stop_u > 0u32 && col_u > stop_u && (col_u as u64) <= program.insts.length ->
-                no_mutation_between(program, stop_u as u64, (col_u as u64) - 1u64) && callee_preserves_direct_field(
+                no_mutation_between(program, raw_ll, stop_u as u64, (col_u as u64) - 1u64) && callee_preserves_direct_field(
                     program,
                     facts,
                     callee_slot,
@@ -955,20 +965,23 @@ machine record_ordered_field_stop_bounded(
 
     machine no_mutation_between(
         program: @|ir|::LoweredProgram,
+        base_local: u32,
         cursor: u64,
         end_excl: u64
     ) -> bool8
         requires cursor <= end_excl && end_excl <= program.insts.length
-        terminates by end_excl - cursor {
+        terminates by end_excl - cursor
+    {
         transition cursor >= end_excl {
             true -> true,
             false -> {
                 let row: |ir|::LoweredInst = |ir|::insts_at(program, cursor);
-                let bad: bool8 = row.op == |ir|::OP_STORE_LOCAL || row.op == |ir|::OP_FIELD_WRITE || row.op == |ir|::OP_INDEX_WRITE || row.op == |ir|::OP_BYTE_WORD_WRITE
-                    || row.op == |ir|::OP_CALL || row.op == |ir|::OP_BOUNDARY_CALL || row.op == |ir|::OP_INDIRECT_CALL || row.op == |ir|::OP_ATOMIC_OP;
+                let bad: bool8 = (row.op == |ir|::OP_STORE_LOCAL && row.arg_a == base_local) || row.op == |ir|::OP_FIELD_WRITE || row.op == |ir|::OP_INDEX_WRITE
+                    || row.op == |ir|::OP_BYTE_WORD_WRITE || row.op == |ir|::OP_CALL || row.op == |ir|::OP_BOUNDARY_CALL || row.op == |ir|::OP_INDIRECT_CALL
+                    || row.op == |ir|::OP_ATOMIC_OP;
                 transition bad {
                     true -> false,
-                    false -> no_mutation_between(program, cursor + 1u64, end_excl)
+                    false -> no_mutation_between(program, base_local, cursor + 1u64, end_excl)
                 }
             }
         }
@@ -1038,7 +1051,8 @@ machine record_ordered_field_stop_bounded(
             count: u64
         ) -> bool8
             requires offset <= count
-            terminates by count - offset {
+            terminates by count - offset
+        {
             transition offset >= count {
                 true -> false,
                 false -> {
@@ -1066,7 +1080,8 @@ machine record_ordered_field_stop_bounded(
         ) -> bool8
             requires b_idx <= b_end && b_end <= program.
             blocks.length
-            terminates by b_end - b_idx {
+            terminates by b_end - b_idx
+        {
             transition b_idx >= b_end {
                 true -> true,
                 false -> {
@@ -1094,7 +1109,8 @@ machine record_ordered_field_stop_bounded(
             end: u64
         ) -> bool8
             requires cursor <= end && end <= program.insts.length
-            terminates by end - cursor {
+            terminates by end - cursor
+        {
             transition cursor >= end {
                 true -> true,
                 false -> {
@@ -1144,7 +1160,8 @@ machine record_ordered_field_stop_bounded(
         budget: u64
     ) -> bool8
         requires pending_len <= 16u64
-        terminates by budget {
+        terminates by budget
+    {
         transition budget == 0u64 {
             true -> false,
             false -> {
@@ -1218,7 +1235,8 @@ machine record_ordered_field_stop_bounded(
         budget: u64
     ) -> bool8
         requires index <= limit && limit <= program.field_bounds.length && pending_len <= 16u64
-        terminates by budget {
+        terminates by budget
+    {
         transition budget == 0u64 {
             true -> false,
             false -> {
@@ -1421,7 +1439,8 @@ machine record_ordered_field_stop_bounded(
         limit: u64
     ) -> bool8
         requires index <= limit && limit <= program.result_field_identities.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> false,
             false -> {
@@ -1574,7 +1593,8 @@ machine branch_peer_fixed_extent_bound(
         want: |checks|::Interval,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition count == 0u64 || count > ids.length || remaining == 0u64 {
             true -> false,
             false -> {
@@ -1614,7 +1634,8 @@ machine branch_peer_fixed_extent_bound(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= positive.limit && slot >= negative.limit) {
             true -> false,
             false -> {
@@ -1703,7 +1724,8 @@ machine branch_peer_fixed_extent_bound(
         negative: @|bounds|::BlockSet,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition count == 0u64 || count > ids.length || remaining == 0u64 {
             true -> false,
             false -> {
@@ -1758,7 +1780,8 @@ machine branch_peer_fixed_extent_bound(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= positive.limit && slot >= negative.limit) {
             true -> false,
             false -> {
@@ -2035,8 +2058,61 @@ public machine window(
         positive,
         negative
     )) || branch_start_at_most_stop(program, facts, history, stop_unwrapped as u32, col_prefix_end, branches, positive, negative, 0u64));
+    let stop_le_suffix_parent: bool8 = match col_init_id > 0u64 && col_init_id <= program.insts.length && |ir|::insts_at(program, col_init_id - 1u64).op == |ir|::OP_COLLECTION_WINDOW
+            && stop_unwrapped > 0u64 && stop_unwrapped <= 4294967295u64 {
+        false -> false,
+        true -> {
+            let parent_win: |ir|::LoweredInst = |ir|::insts_at(program, col_init_id - 1u64);
+            let parent_col_local: u32 = |bounds|::stable_collection_local(program, facts, parent_win.arg_a);
+            let parent_stop_id: u64 = match parent_win.imm_u64 > 0u64 && parent_win.imm_u64 <= program.insts.length && parent_win.imm_u64 <= 4294967295u64 {
+                true -> |bounds|::unique_immutable_init(program, parent_win.imm_u64 as u32) as u64,
+                false -> 0u64
+            };
+            let parent_runs_to_end: bool8 = parent_win.imm_u64 == 0u64 || (parent_stop_id > 0u64 && parent_stop_id <= program.insts.length && |ir|::insts_at(
+                program,
+                parent_stop_id - 1u64
+            ).op == |ir|::OP_COLLECTION_LENGTH && ((parent_col_local != 0u32 && |bounds|::stable_collection_local(
+                program,
+                facts,
+                |ir|::insts_at(program, parent_stop_id - 1u64).arg_a
+            ) == parent_col_local) || |projection|::same_path_with_types(
+                program,
+                facts,
+                history,
+                |ir|::insts_at(program, parent_stop_id - 1u64).arg_a,
+                parent_win.arg_a,
+                0u64,
+                program.insts.length
+            )));
+            match parent_runs_to_end && parent_win.arg_b != 0u32 && parent_col_local != 0u32 {
+                false -> false,
+                true -> {
+                    let suffix_upper: |ir|::GuardSubject = difference_bound_upper(program, facts, machine_idx, stop_unwrapped as u32, parent_win.arg_b);
+                    let entry_suffix_ok: bool8 = suffix_upper.local != 0u32 && ((suffix_upper.is_length && suffix_upper.local == parent_col_local)
+                        || ordered(parameter_order(program, machine_idx, suffix_upper.local, suffix_upper.is_length, parent_col_local, true)));
+                    let branch_suffix_ok: bool8 = !entry_suffix_ok && |difference|::branch_difference_bound(
+                        program,
+                        facts,
+                        verdict,
+                        history,
+                        |types|::TYPE_U64,
+                        machine_idx,
+                        branches,
+                        positive,
+                        negative,
+                        stop_unwrapped as u32,
+                        parent_win.arg_b,
+                        false,
+                        parent_col_local,
+                        true
+                    ).proved;
+                    entry_suffix_ok || branch_suffix_ok
+                }
+            }
+        }
+    };
     let returned: ReturnedOrder = result_order(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32, length.local);
-    let stop_le_length: bool8 = instruction.imm_u64 == 0 || stop_le_prefix || stop_sub_at_most_length(
+    let stop_le_length: bool8 = instruction.imm_u64 == 0 || stop_le_prefix || stop_le_suffix_parent || stop_sub_at_most_length(
         program,
         facts,
         history,
@@ -2327,7 +2403,8 @@ machine call_result_field_relates_to_arg(
         limit: u64
     ) -> bool8
         requires index <= limit && limit <= program.ensures_field_bounds.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> false,
             false -> {
@@ -2392,7 +2469,8 @@ public machine start_le_call_result_lower_bound(
         limit: u64
     ) -> bool8
         requires index <= limit && limit <= program.result_lower_bounds.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> false,
             false -> {
@@ -2568,7 +2646,8 @@ machine scan_scalar_result_bounds(
     remaining: u64
 ) -> bool8
     requires remaining <= program.result_upper_bounds.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0u64 {
         true -> false,
         false -> {
@@ -2617,7 +2696,8 @@ machine scalar_result_bounded(
         count: u64
     ) -> u64
         requires count <= 8u64
-        ensures result <= 8u64 {
+        ensures result <= 8u64
+    {
         let act_init: u32 = |bounds|::unique_immutable_init(program, actual);
         let act_inst: |ir|::LoweredInst = |records|::instruction(program, act_init);
         transition act_init != 0u32 && act_inst.op == |ir|::OP_CALL && count < 8u64 {
@@ -2639,7 +2719,8 @@ machine scalar_result_bounded(
         count: u64
     ) -> u64
         requires count <= 8u64
-        ensures result <= 8u64 {
+        ensures result <= 8u64
+    {
         let p_start: u64 = callee_row.param_start as u64;
         let p_loc: u64 = param_local as u64;
         transition is_length || param_local == 0u32 || p_loc <= p_start {
@@ -2666,7 +2747,8 @@ machine scalar_result_bounded(
     ) -> u64
         requires count <= 8u64 && remaining <= program.result_upper_bounds.length
         ensures result <= 8u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || count >= 8u64 {
             true -> count,
             false -> {
@@ -2690,7 +2772,8 @@ machine scalar_result_bounded(
         fuel: u64
     ) -> bool8
         requires count <= 8u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition count == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
@@ -2789,7 +2872,8 @@ machine result_order_for_call(
         remaining: u64
     ) -> ReturnedOrder
         requires remaining <= program.ensures_field_bounds.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 || (proof.ordered && (proof.bounded || collection == 0)) {
             true -> proof,
             false -> {
@@ -2832,7 +2916,8 @@ machine find_record_join_block(
     join_inst_id: u32,
     offset: u64
 ) -> u32
-    terminates by block_count -| offset {
+    terminates by block_count -| offset
+{
     transition offset >= block_count || block_start +| offset >= program.blocks.length {
         true -> 0u32,
         false -> {
@@ -2892,7 +2977,8 @@ machine scan_record_join_preds(
     offset: u64,
     seen: u64
 ) -> bool8
-    terminates by block_count -| offset {
+    terminates by block_count -| offset
+{
     transition offset >= block_count || block_start +| offset >= program.blocks.length {
         true -> seen > 0u64,
         false -> {
@@ -3045,7 +3131,8 @@ machine peer_length_bound(
         remaining: u64
     ) -> bool8
         requires remaining <= program.comparisons.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> false,
             false -> {
@@ -3113,7 +3200,8 @@ machine measures_length(
         id: u64,
         depth: u64
     ) -> bool8
-        terminates by depth {
+        terminates by depth
+    {
         transition depth == 0u64 || id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) || id > 4294967295u64 {
             true -> false,
             false -> {
@@ -3204,7 +3292,8 @@ machine parameter_order(
         remaining: u64
     ) -> |bounds|::Order
         requires remaining <= program.comparisons.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> |bounds|::Order { less: true, equal: true, greater: true },
             false -> {
@@ -3359,7 +3448,8 @@ machine difference_bound_upper(
         remaining: u64
     ) -> |ir|::GuardSubject
         requires remaining <= program.guards.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> |ir|::GuardSubject { .. },
             false -> {
@@ -3425,7 +3515,8 @@ machine covers(
         slot: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || slot == 0 || slot > program.guard_count || slot > program.guards.length -> false,
             _ -> {
@@ -3534,7 +3625,8 @@ machine peel_collection_borrow(
     value: u32,
     depth: u64
 ) -> u32
-    terminates by depth {
+    terminates by depth
+{
     let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
     let slot: u64 = (unwrapped as u64) -| 1u64;
     transition depth == 0u64 || unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
@@ -3666,7 +3758,8 @@ machine guard_subject_le_1(
         slot: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
             true -> false,
             false -> {
@@ -3718,7 +3811,8 @@ machine guard_subject_le_2(
         slot: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
             true -> false,
             false -> {
@@ -3770,7 +3864,8 @@ machine guard_subject_le_3(
         slot: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
             true -> false,
             false -> {
@@ -3853,7 +3948,8 @@ machine guard_bounds_stop_length(
         slot: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || slot == 0u64 || slot > program.param_field_bound_count || slot > program.param_field_bounds.length {
             true -> false,
             false -> {
@@ -3890,7 +3986,8 @@ machine guard_bounds_stop_length(
         slot: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
             true -> false,
             false -> {
@@ -3970,7 +4067,8 @@ public machine window_field_bound_sum(
         limit: u64
     ) -> u32
         requires index <= limit && limit <= program.ensures_field_bounds.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> 0u32,
             false -> {
@@ -4076,7 +4174,8 @@ machine scalar_join_stop_bounded(
         found_slot: u64,
         found_any: bool8
     ) -> u64
-        terminates by b_count -| offset {
+        terminates by b_count -| offset
+    {
         transition offset >= b_count || b_start +| offset >= program.blocks.length {
             true ->
                 match found_any {
@@ -4154,7 +4253,8 @@ machine scalar_join_stop_bounded(
         offset: u64,
         seen: u64
     ) -> bool8
-        terminates by b_count -| offset {
+        terminates by b_count -| offset
+    {
         transition offset >= b_count || b_start +| offset >= program.blocks.length {
             true -> seen > 0u64,
             false -> {
