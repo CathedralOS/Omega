@@ -36,7 +36,7 @@ use std::sync::Arc;
 
 /// Placed text carries its code and selections. Only an audit can retain the working layout.
 /// ```compile_fail,E0599
-/// fn recover_layout<C>(text: &placed_body::PlacedFunctionText<C>) {
+/// fn recover_layout<C>(text: &published_object::placed_body::PlacedFunctionText<C>) {
 ///     let _ = text.source();
 /// }
 /// ```
@@ -80,7 +80,7 @@ impl<Contracts> PlacedFunctionText<Contracts> {
 
     /// Placement transports a body's contracts without inspecting the semantic record.
     /// ```compile_fail,E0609
-    /// fn read_earlier_facts<C>(text: &placed_body::PlacedFunctionText<C>) {
+    /// fn read_earlier_facts<C>(text: &published_object::placed_body::PlacedFunctionText<C>) {
     ///     let _ = &text.contracts().facts;
     /// }
     /// ```
