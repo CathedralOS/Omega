@@ -121,7 +121,7 @@ impl crate::package::PackageCompilationInputs {
     > {
         let mut verified_sources =
             crate::package::provider_selections::VerifiedSourceTable::default();
-        self.product_native_bindings_with_table(&mut verified_sources)
+        self.admit_product_native_bindings(&mut verified_sources)
     }
 
     pub fn admitted_product_providers_and_native_bindings(
@@ -135,15 +135,15 @@ impl crate::package::PackageCompilationInputs {
     > {
         let mut verified_sources =
             crate::package::provider_selections::VerifiedSourceTable::default();
-        let defaults = self.admitted_package_provider_selections_with_table(
+        let defaults = self.admit_package_provider_selections(
             crate::build_declarations::DependencyPurpose::Product,
             &mut verified_sources,
         )?;
-        let native = self.product_native_bindings_with_table(&mut verified_sources)?;
+        let native = self.admit_product_native_bindings(&mut verified_sources)?;
         Ok((defaults, native))
     }
 
-    pub(in crate::package) fn product_native_bindings_with_table(
+    fn admit_product_native_bindings(
         &self,
         verified_sources: &mut crate::package::provider_selections::VerifiedSourceTable,
     ) -> Result<
@@ -178,7 +178,7 @@ impl crate::package::PackageCompilationInputs {
             .iter()
             .map(|declaration| {
                 let mut admitted = declaration.clone();
-                let requirement_index = self.verify_retained_product_declaration_indexed(
+                let requirement_index = self.verify_retained_product_declaration(
                     handoff,
                     &declaration.requirement,
                     verified_sources,
@@ -186,26 +186,25 @@ impl crate::package::PackageCompilationInputs {
                 if !verified_sources
                     .is_identity_entry(requirement_index, declaration.requirement.source())
                 {
-                    admitted.requirement = self.admit_retained_product_declaration_indexed(
+                    admitted.requirement = self.admit_retained_product_declaration(
                         handoff,
                         &declaration.requirement,
                         verified_sources,
                     )?;
                 }
                 if let Some(application) = declaration.application.as_ref() {
-                    let all_identity = self.verify_retained_product_application_identity(
+                    let all_identity = self.verify_retained_product_application(
                         handoff,
                         application,
                         verified_sources,
                         &mut needed_sources,
                     )?;
                     if !all_identity {
-                        admitted.application =
-                            Some(self.admit_retained_product_application_indexed(
-                                handoff,
-                                application,
-                                verified_sources,
-                            )?);
+                        admitted.application = Some(self.admit_retained_product_application(
+                            handoff,
+                            application,
+                            verified_sources,
+                        )?);
                     }
                 }
                 Ok(admitted)
