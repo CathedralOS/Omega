@@ -68,6 +68,7 @@ symbols = { path = "../foundation/declaration-identity" }
 syntax-trees = { path = "representations/syntax-trees" }
 terminal-check-tables = { path = "representations/lowered-program" }
 terminal-codec = { path = "../psi/artifact/codec" }
+psi-publication-records = { path = "../psi/artifact/publication" }
 terminal-interpreter = { path = "../../interpreter" }
 terminal-psi = { path = "../psi" }
 terminal-semantics = { path = "../psi/semantics" }

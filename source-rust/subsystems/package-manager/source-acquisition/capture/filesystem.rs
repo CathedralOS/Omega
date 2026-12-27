@@ -405,6 +405,10 @@ impl SourceFileSystem {
         canonical_root.is_absolute() && self.deepest_capture_for(canonical_root).is_some()
     }
 
+    pub fn captured_tree(&self, canonical_root: &Path) -> Option<&Arc<CapturedSourceTree>> {
+        self.get_capture(canonical_root).map(|(_, tree)| tree)
+    }
+
     pub fn hash_structural(
         &self,
         encoder: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder,

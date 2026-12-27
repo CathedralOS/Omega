@@ -14,6 +14,10 @@ name = "omega"
 path = "src/main.rs"
 test = true
 
+[[example]]
+name = "emit_stdlib_psi"
+path = "examples/emit_stdlib_psi.rs"
+
 [features]
 allocation-stats = []
 compile-page-faults = []
@@ -28,6 +32,7 @@ terminal-runtime = { path = "../subsystems/interpreter/host" }
 libmimalloc-sys = "0.1.49"
 mimalloc = { version = "0.1", default-features = false }
 compiler = { path = "../subsystems/compiler", default-features = false }
+source-compiler = { path = "../subsystems/compiler/source-to-psi", default-features = false }
 project-build = { path = "../subsystems/compiler/build", default-features = false }
 artifacts = { path = "../subsystems/compiler/foundation/measurements" }
 compiler-identity = { path = "../subsystems/compiler/foundation/compiler-identity" }
@@ -99,6 +104,10 @@ path = "tests/build/inputs/main.rs"
 [[test]]
 name = "prechecked_dependency"
 path = "tests/build/inputs/prechecked_dependency.rs"
+
+[[test]]
+name = "stdlib_psi_bundle"
+path = "tests/build/inputs/stdlib_psi_bundle.rs"
 
 [[test]]
 name = "entry_rows_every_target"

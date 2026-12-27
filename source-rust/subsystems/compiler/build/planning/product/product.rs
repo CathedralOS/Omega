@@ -58,6 +58,7 @@ pub struct ProductStage<'a> {
     proof_index_expansion_terms: u64, // Upper bound inherited (never raised) by independent dependency suppliers.
     automatic_discharge: source_compiler::AutomaticDischargeMode,
     owned_syntax: std::cell::RefCell<Option<source_compiler::SourceSyntax>>, // Moved out of `PlannedProduct` for single-use builds so deferred parse pages drop after Psi.
+    skip_stdlib_proofs: bool, // Set for `--verify`; shipped stdlib `.psi` proof ledgers are never consulted.
 }
 
 /// Shared source publication and the Build that supplied its target rows.
@@ -226,6 +227,7 @@ impl PlannedProduct {
             proof_index_expansion_terms: configuration.settings.proof_index_expansion_terms,
             automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
             owned_syntax: std::cell::RefCell::new(None),
+            skip_stdlib_proofs: false,
         })
     }
 
@@ -343,6 +345,7 @@ impl PlannedProduct {
                 .proof_index_expansion_terms,
             automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
             owned_syntax: std::cell::RefCell::new(None),
+            skip_stdlib_proofs: false,
         })
     }
 }
@@ -420,6 +423,7 @@ impl<'a> ProductStage<'a> {
                 timings,
                 false,
                 consume_syntax,
+                true,
             )?;
             advisories.extend(publication.compiled().advisories.iter().cloned());
             publications.push(publication);
@@ -483,6 +487,7 @@ impl<'a> ProductStage<'a> {
         timings: &mut source_compiler::CompileTimings,
         skip_optimizations: bool,
         consume_syntax: bool,
+        allow_stdlib_proofs: bool,
     ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
         let mut source = self.source_with_mode(consume_syntax);
         source.product.calling_targets = calling;
@@ -490,7 +495,131 @@ impl<'a> ProductStage<'a> {
         if skip_optimizations {
             source.product.optimizations = Default::default();
         }
-        source.compile_deployments(usage, timings)
+        let stdlib_session = if allow_stdlib_proofs {
+            let mut candidate_targets: Vec<&str> = Vec::with_capacity(calling.len() + 1);
+            for &target in &self.deployments {
+                if calling.contains(&target) || calling.is_empty() {
+                    candidate_targets.push(target);
+                }
+            }
+            for &target in calling {
+                if !candidate_targets.contains(&target) {
+                    candidate_targets.push(target);
+                }
+            }
+            let mut ledgers = Vec::new();
+            for target in candidate_targets {
+                ledgers.extend(self.stdlib_proof_ledgers(target));
+            }
+            (!ledgers.is_empty()).then(|| {
+                source_compiler::ProofSession::for_stdlib_reuse(
+                    compiler_identity::compiler_identity(),
+                    ledgers,
+                )
+            })
+        } else {
+            None
+        };
+        source.compile_deployments_with_proof_session(stdlib_session.as_ref(), usage, timings)
+    }
+
+    /// Loads verified zero-copy `mmap` Format 330 proof ledgers for any bundled
+    /// `omega::` packages present in this Product's live source graph.
+    /// Returns empty when `--verify`, `--floor-only`, or absent/mismatched.
+    pub fn stdlib_proof_ledgers(
+        &self,
+        target_name: &str,
+    ) -> Vec<Arc<terminal_codec::proof_ledger::MappedStdlibLedger>> {
+        if self.skip_stdlib_proofs
+            || self.automatic_discharge == source_compiler::AutomaticDischargeMode::FloorOnly
+            || package_compilation::stdlib_bundle::shipped_stdlib_dir().is_none()
+        {
+            return Vec::new();
+        }
+        let Ok(library_root) = package_compilation::toolchain_library::root() else {
+            return Vec::new();
+        };
+        let Ok(core_root) = package_compilation::toolchain_library::core_root() else {
+            return Vec::new();
+        };
+        let Ok(catalog) =
+            package_compilation::stdlib_bundle::bundled_package_entries(&library_root)
+        else {
+            return Vec::new();
+        };
+        let core_capture = match self
+            .product
+            .package_inputs()
+            .and_then(|inputs| inputs.captured_source_tree(&core_root))
+            .map(Arc::clone)
+        {
+            Some(tree) => tree,
+            None => {
+                match package_compilation::toolchain_library::capture_member(
+                    &library_root,
+                    "core",
+                    Default::default(),
+                ) {
+                    Ok(captured) => Arc::clone(captured.tree()),
+                    Err(_) => return Vec::new(),
+                }
+            }
+        };
+
+        let mut selected_bundled: Vec<(
+            String,
+            Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+        )> = Vec::new();
+        if let Some(inputs) = self.product.package_inputs() {
+            for (_, package_root) in inputs.packages() {
+                let Ok(relative) = package_root.strip_prefix(&library_root) else {
+                    continue;
+                };
+                let Some(dir_name) = relative.to_str() else {
+                    continue;
+                };
+                let Some((pkg_name, _)) = catalog.iter().find(|(_, dir)| dir == dir_name) else {
+                    continue;
+                };
+                if selected_bundled
+                    .iter()
+                    .any(|(existing, _)| existing == pkg_name)
+                {
+                    continue;
+                }
+                if let Some(tree) = inputs.captured_source_tree(package_root) {
+                    selected_bundled.push((pkg_name.clone(), Arc::clone(tree)));
+                }
+            }
+        }
+        // Standalone programs that import only `core` can still benefit from
+        // `system`'s verified stdlib ledger if present (contains proved `core`
+        // machines), verified against the live `source/library/system` tree.
+        if selected_bundled.is_empty()
+            && let Some((pkg_name, dir_name)) = catalog.iter().find(|(name, _)| name == "system")
+            && let Ok(captured) = package_compilation::toolchain_library::capture_member(
+                &library_root,
+                dir_name,
+                Default::default(),
+            )
+        {
+            selected_bundled.push((pkg_name.clone(), Arc::clone(captured.tree())));
+        }
+
+        let mut ledgers = Vec::with_capacity(selected_bundled.len());
+        for (pkg_name, pkg_tree) in selected_bundled {
+            if let Some(ledger) =
+                package_compilation::stdlib_bundle::load_verified_stdlib_product_ledger(
+                    &pkg_name,
+                    target_name,
+                    &pkg_tree,
+                    &core_capture,
+                )
+            {
+                ledgers.push(ledger);
+            }
+        }
+        ledgers
     }
 
     pub(super) fn program_for_deployment(
@@ -549,6 +678,10 @@ impl<'a> ProductStage<'a> {
 
     pub fn set_automatic_discharge(&mut self, mode: source_compiler::AutomaticDischargeMode) {
         self.automatic_discharge = mode;
+    }
+
+    pub fn set_skip_stdlib_proofs(&mut self, skip: bool) {
+        self.skip_stdlib_proofs = skip;
     }
 
     pub fn artifact_only(&self) -> bool {

@@ -25,6 +25,54 @@ pub struct ProducedTerminalProgram {
 }
 
 impl ProducedTerminalProgram {
+    /// Reconstructs a Build-stage [`ProducedTerminalProgram`] from a
+    /// cryptographically verified shipped stdlib Build `.psi` artifact, binding
+    /// every Build companion table to the freshly opened invocation's exact
+    /// custody identity.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_verified_stdlib_build(
+        program: terminal_codec::TerminalProgramProduct,
+        bindings_calls: Vec<crate::TerminalBuildBindingCall>,
+        bindings_declarations: Vec<
+            Arc<source_declarations::declaration_selection::ProductDeclarationRequest>,
+        >,
+        bindings_queries: Vec<crate::TerminalBuildQueryCall>,
+        bindings_native_formations: Vec<
+            source_declarations::declaration_selection::NativeBindingFormation,
+        >,
+        build_requests: Vec<crate::TerminalBuildRequestCall>,
+        build_filesystem: Vec<crate::TerminalBuildFilesystemCall>,
+        provenance: psi_publication_records::TerminalMachineProvenance,
+    ) -> Self {
+        let view = program.view();
+        let build_bindings = TerminalBuildBindings::new(
+            view,
+            bindings_calls,
+            bindings_declarations,
+            bindings_queries,
+            bindings_native_formations,
+        );
+        let build_requests = TerminalBuildRequests::new(view, build_requests);
+        let build_filesystem = TerminalBuildFilesystem::new(view, build_filesystem);
+        Self {
+            program,
+            evidence: None,
+            semantic_facts: None,
+            build_bindings,
+            build_requests,
+            build_filesystem,
+            provenance,
+            calling_locations: Vec::new(),
+            exported_data: Vec::new(),
+            exported_machines: Vec::new(),
+            source_selections: None,
+        }
+    }
+
+    pub fn provenance(&self) -> &psi_publication_records::TerminalMachineProvenance {
+        &self.provenance
+    }
+
     pub fn evidence(&self) -> Option<&Arc<terminal_codec::EvidenceSeals>> {
         self.evidence
             .as_ref()

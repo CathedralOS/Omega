@@ -276,6 +276,7 @@ impl ProductStage<'_> {
                 timings,
                 source_only,
                 partition_index + 1 == partition_count,
+                !require_all_consents,
             )?;
             if partition_index == 0 {
                 source_advisories = published.compiled().advisories.clone();

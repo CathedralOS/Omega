@@ -4,19 +4,19 @@ mod native_locator {
     use semantic_vocabulary::{ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId};
     use std::sync::Arc;
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
     pub struct TerminalBuildNativeLocator {
         pub structural_type: StructuralTypeId,
         pub kind: TerminalBuildNativeLocatorKind,
         pub shape: Arc<TerminalBuildValueShape>,
     }
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
     pub enum TerminalBuildNativeLocatorKind {
         ForeignBinding { widths: [u64; 3] },
         ForeignExport { widths: [u64; 3] },
         FunctionFieldBinding,
     }
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
     pub enum TerminalBuildValueShape {
         Scalar(ScalarType),
         Array {
@@ -31,13 +31,13 @@ mod native_locator {
             fields: Vec<TerminalBuildValueField>,
         },
     }
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
     pub struct TerminalBuildValueCase {
         pub id: StructuralCaseId,
         pub name: Arc<str>,
         pub fields: Vec<TerminalBuildValueField>,
     }
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
     pub struct TerminalBuildValueField {
         pub id: StructuralFieldId,
         pub name: Arc<str>,
@@ -59,7 +59,7 @@ use semantic_vocabulary::source_selections::BuildCallSite;
 use std::sync::Arc;
 use terminal_codec::TerminalExecutionView;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct TerminalBuildProviderRequirement {
     pub declaration: terminal_psi::NominalDeclarationIdentity,
     pub application: terminal_psi::TerminalIdentityIndex,
@@ -68,7 +68,7 @@ pub struct TerminalBuildProviderRequirement {
 
 pub type TerminalBuildSelectionRequest = BuildSelectionRequest<TerminalBuildProviderRequirement>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum TerminalBuildBindingOperation {
     AwaitProvider,
     DescribeService,
@@ -85,13 +85,13 @@ pub enum TerminalBuildBindingOperation {
     Exclude,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum ProviderSelectionOption {
     Target(semantic_vocabulary::source_selections::ProductTarget),
     Mode(semantic_vocabulary::source_selections::CompositionMode),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TerminalBuildBindingOperand {
     NativeLocator(TerminalBuildNativeLocator),
     ProviderOption {
@@ -107,7 +107,7 @@ pub enum TerminalBuildBindingOperand {
     },
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct TerminalBuildBindingCall {
     pub site: BuildCallSite,
     pub action: TerminalBuildBindingOperation,
@@ -200,7 +200,7 @@ impl<Call> BuildProtocolCalls<Call> {
 pub(crate) mod build_filesystem {
     pub use terminal_check_tables::program::TerminalBuildFilesystemOperation;
 
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
     pub struct TerminalBuildFilesystemCall {
         pub site: semantic_vocabulary::source_selections::BuildCallSite,
         pub action: TerminalBuildFilesystemOperation,
@@ -280,7 +280,7 @@ pub(crate) mod build_provider {
 pub(crate) mod build_queries {
     pub use terminal_check_tables::program::TerminalBuildQueryOperation;
 
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
     pub struct TerminalBuildQueryCall {
         pub site: semantic_vocabulary::source_selections::BuildCallSite,
         pub action: TerminalBuildQueryOperation,
@@ -303,7 +303,7 @@ pub(crate) mod build_requests {
 
     pub use terminal_check_tables::program::BuildRequestOperation as TerminalBuildRequestOperation;
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
     pub struct TerminalBuildRequestCall {
         pub site: BuildCallSite,
         pub action: TerminalBuildRequestOperation,

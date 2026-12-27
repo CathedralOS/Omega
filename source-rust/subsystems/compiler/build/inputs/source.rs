@@ -39,6 +39,7 @@ pub(crate) mod source_consumption;
 pub mod source_imports;
 #[path = "source/source_snapshot/source_snapshot.rs"]
 pub(crate) mod source_snapshot;
+pub mod stdlib_bundle;
 pub mod toolchain_library;
 
 mod source_loading;

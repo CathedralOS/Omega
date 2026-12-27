@@ -189,6 +189,23 @@ pub fn decode_closed_parts(
     decode_closed_parts_within(bytes, &mut account, &[])
 }
 
+/// Decodes a canonical Format 330 `PSITERM\0` body and validates its scalar
+/// qualifications, canonical table ordering, and callable catalog without
+/// re-running untrusted-wire structural foundation replay. Callers must first
+/// cryptographically verify whole-file BLAKE3, exact current compiler binary
+/// identity, and exact live source digest.
+pub fn decode_verified_body_within(
+    bytes: &[u8],
+    account: &mut crate::LoadAccount,
+) -> Result<(TerminalModule, crate::ClosedTypeCatalog), CodecError> {
+    MODULE_DECODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (module, mut types) = decode_module_body(bytes, account)?;
+    scalar_qualification_wire::validate(&module.types.scalar_qualifications)?;
+    validate_canonical_order(&module)?;
+    types.record_callables(&module);
+    Ok((module, types))
+}
+
 /// [`decode_closed_parts`] under the receiving host's load account. Parsing
 /// pays for every input byte before it reads one, and validation pays for
 /// every decoded position before it walks them.

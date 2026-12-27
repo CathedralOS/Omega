@@ -37,6 +37,7 @@ pub use source::assembly as source_assembly;
 pub use source::assembly::BuildSourceSelection;
 pub use source::diagnostic_locations::attribute_diagnostics;
 pub use source::source_imports;
+pub use source::stdlib_bundle;
 pub use source::toolchain_library;
 pub use source_compiler::InterpretedProviderSelections;
 #[path = "package/package.rs"]

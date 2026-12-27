@@ -21,6 +21,7 @@ use semantic_vocabulary::PackageKeyIdentity;
 pub(super) mod imports;
 mod prelude;
 mod session;
+pub mod stdlib_build;
 mod storage;
 pub(super) use session::BuildPrelude;
 use source_text::{SourceId, Span};
@@ -346,7 +347,20 @@ impl SideTableBuildInterval {
         publication: terminal_codec::TerminalPublication,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
-        self.judge_entry(entry, publication, None, timings)
+        self.judge_entry(entry, publication, None, None, timings)
+    }
+
+    /// Select the Build entry and run Stages 04–07 with an explicit
+    /// [`crate::ProofSession`] (used when emitting explicit shipped stdlib
+    /// Format 330 Build `.psi` artifacts).
+    pub fn judge_and_publish_with_proof_session(
+        self,
+        entry: BuildEntry<'_>,
+        publication: terminal_codec::TerminalPublication,
+        proof_session: &crate::ProofSession,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
+        self.judge_entry(entry, publication, None, Some(proof_session), timings)
     }
 
     /// A whole-subject recheck and its retained activation have identical
@@ -359,7 +373,7 @@ impl SideTableBuildInterval {
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
         let prepared = self.prepare_bodies(timings)?;
         self.lower_subject(&prepared, timings)?.check(timings)?;
-        self.judge_entry(entry, publication, Some(prepared), timings)
+        self.judge_entry(entry, publication, Some(prepared), None, timings)
     }
 
     fn judge_entry(
@@ -367,6 +381,7 @@ impl SideTableBuildInterval {
         entry: BuildEntry<'_>,
         publication: terminal_codec::TerminalPublication,
         prepared: Option<prepared_source::side_table::PreparedSideTable>,
+        proof_session: Option<&crate::ProofSession>,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
         use diagnostics::DiagnosticStage;
@@ -767,6 +782,7 @@ impl SideTableBuildInterval {
                         lowered,
                         PublicationJudgmentRequest {
                             verified_prelude,
+                            proof_session,
                             ..Default::default()
                         },
                     )
@@ -1073,7 +1089,7 @@ fn collect_evaluated_constant_reads(
 /// Source-free provider backing identity resolved from a Build's authored
 /// `Build::await_provider::<Requirement, Backing>(builder)` call before the
 /// Stage 05 AST cliff.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 pub struct ResolvedBuildProviderBacking {
     pub operand_path: Box<str>,
     pub package: PackageKeyIdentity,

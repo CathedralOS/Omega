@@ -72,20 +72,47 @@ fn decode(
     path: &std::path::Path,
     max_input_bytes: Option<u64>,
 ) -> Result<terminal_codec::CanonicalTerminalArtifact, Vec<Diagnostic>> {
-    let bytes = read_artifact(path, max_input_bytes).map_err(|error| {
-        vec![
-            Diagnostic::error(format!(
-                "cannot read Psi artifact {}: {error}",
-                path.display()
-            ))
-            .with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid),
-        ]
-    })?;
+    let mapped = match terminal_codec::MappedPsiFile::open_within(path, max_input_bytes) {
+        Ok(file) => Some(file),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData
+            ) =>
+        {
+            None
+        }
+        Err(error) => {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "cannot read Psi artifact {}: {error}",
+                    path.display()
+                ))
+                .with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid),
+            ]);
+        }
+    };
+    let owned_bytes;
+    let bytes: &[u8] = match &mapped {
+        Some(file) => file.as_bytes(),
+        None => {
+            owned_bytes = read_artifact(path, max_input_bytes).map_err(|error| {
+                vec![
+                    Diagnostic::error(format!(
+                        "cannot read Psi artifact {}: {error}",
+                        path.display()
+                    ))
+                    .with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid),
+                ]
+            })?;
+            &owned_bytes
+        }
+    };
     let limits = terminal_codec::PsiLoadLimits {
         max_input_bytes,
         ..Default::default()
     };
-    terminal_codec::CanonicalTerminalArtifact::from_bytes_within(&bytes, limits).map_err(|error| {
+    terminal_codec::CanonicalTerminalArtifact::from_bytes_within(bytes, limits).map_err(|error| {
         let reason = if error.is_resource_refusal() {
             "saved Psi exceeds the host's load limits"
         } else {

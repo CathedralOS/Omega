@@ -1772,6 +1772,104 @@ fn open_products_with_scoped(
     Ok(products)
 }
 
+/// Opens a bundled `omega::` package (`Source::Bundled { name }`) as a full
+/// Product with its canonical bundled `PackageKeyIdentity` and `capture_member`
+/// source tree, matching every downstream consumer that imports that bundled
+/// package. Used exclusively by explicit Format 330 stdlib `.psi` emission.
+pub fn open_bundled_package_whole_product(
+    package_name: &str,
+    target: TargetProfile,
+    scratch: &Path,
+) -> Result<project_build::PlannedProduct, Vec<Diagnostic>> {
+    use crate::resolution::graph::PackageRootSourceRequest;
+    let wrapper_dir = scratch.join(format!(
+        "bundled-wrapper-{package_name}-{}",
+        target.target_name()
+    ));
+    let session_dir = scratch.join(format!(
+        "bundled-session-{package_name}-{}",
+        target.target_name()
+    ));
+    std::fs::create_dir_all(&wrapper_dir).map_err(|error| {
+        vec![Diagnostic::error(format!(
+            "cannot create bundled emitter wrapper {}: {error}",
+            wrapper_dir.display()
+        ))]
+    })?;
+    std::fs::create_dir_all(&session_dir).map_err(|error| {
+        vec![Diagnostic::error(format!(
+            "cannot create bundled emitter session {}: {error}",
+            session_dir.display()
+        ))]
+    })?;
+    std::fs::write(
+        wrapper_dir.join("build.omg"),
+        format!(
+            "use {{omega}}/build/dependency.omg;\n\
+             machine build(builder: @mutable BuildPlan) {{\n\
+                 builder.product = BuildProduct::Package {{ name: \"stdlib_emitter_host\" }};\n\
+                 _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled {{ name: \"{package_name}\" }}));\n\
+             }}\n"
+        ),
+    )
+    .map_err(|error| vec![Diagnostic::error(format!("cannot write wrapper build.omg: {error}"))])?;
+    std::fs::write(
+        wrapper_dir.join("main.omg"),
+        "public machine stdlib_emitter_anchor() -> u64 reaches none { 0 }\n",
+    )
+    .map_err(|error| {
+        vec![Diagnostic::error(format!(
+            "cannot write wrapper main.omg: {error}"
+        ))]
+    })?;
+
+    let mut session = PackageBuildSession::create(&session_dir).map_err(|error| {
+        vec![Diagnostic::error(format!(
+            "cannot open build session: {error}"
+        ))]
+    })?;
+    let opened = (|| -> Result<project_build::PlannedProduct, PackageCommandError> {
+        let preparation = crate::operations::begin_local_project_preparation(
+            &wrapper_dir.join("main.omg"),
+            &[target],
+            true,
+        )?;
+        let resolved = resolve_build_sources(
+            &mut session,
+            preparation.acquire_root()?,
+            &mut preparation.source_acquisitions()?,
+            Default::default(),
+        )?;
+        let entry = resolved
+            .builds
+            .0
+            .iter()
+            .find(|entry| {
+                entry.bundled_context.as_ref().is_some_and(|context| {
+                    matches!(
+                        context.source.root_request(),
+                        PackageRootSourceRequest::Bundled { name } if name.as_str() == package_name
+                    )
+                })
+            })
+            .ok_or_else(|| {
+                PackageCommandError::from(format!(
+                    "bundled package `{package_name}` did not resolve in wrapper host"
+                ))
+            })?;
+        let inputs = entry
+            .build
+            .lock()
+            .expect("bundled package build lock poisoned")
+            .inputs()
+            .clone();
+        Ok(resolved.builds.product(&inputs, &mut session)?)
+    })();
+    session
+        .dispose(opened)
+        .map_err(|failure| vec![Diagnostic::error(failure.to_string())])
+}
+
 fn search_sorted_by<T>(
     entries: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,

@@ -36,6 +36,8 @@ pub mod contract_forms;
 #[path = "foundation_validation/foundation_validation.rs"]
 mod foundation_validation;
 pub mod loading;
+#[allow(unsafe_code)]
+mod mapped_file;
 #[path = "observation_profile/observation_profile.rs"]
 mod observation_profile;
 mod packed;
@@ -52,6 +54,7 @@ pub(crate) use codecs::{
     wire_fields,
 };
 pub use loading::{DEFAULT_LOAD_WORK_UNITS, LoadAccount, PsiLoadLimits};
+pub use mapped_file::MappedPsiFile;
 pub use module_wire::{EncodedPsiTables, encode_module_declarations_for_digest};
 pub use packed::EncodedPsiTable;
 pub use psi_declaration_encoding::invocations::{
@@ -94,8 +97,9 @@ pub mod sealing {
     pub use crate::sections::artifact_manifest::manifest_for_semantic;
     pub use crate::semantic_module::{
         close_execution_module, decode_closed_parts, decode_closed_parts_within,
-        decode_verified_module_bytes, encode_closed_execution_module, encoded_fingerprint,
-        portable_semantic_identity, prepare_received_execution, prepare_received_execution_within,
+        decode_verified_body_within, decode_verified_module_bytes, encode_closed_execution_module,
+        encoded_fingerprint, portable_semantic_identity, prepare_received_execution,
+        prepare_received_execution_within,
     };
 }
 

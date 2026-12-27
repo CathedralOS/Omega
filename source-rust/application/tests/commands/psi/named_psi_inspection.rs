@@ -1371,6 +1371,8 @@ fn modular_proofs_recheck_edits_and_reject_damaged_or_incompatible_products() {
             .env("TEMP", &scratch)
             .env("TMP", &scratch)
             .env("TMPDIR", &scratch)
+            // Isolate prior-artifact (`out.psi`) reuse from any shipped stdlib bundle on disk.
+            .env("OMEGA_STDLIB_PSI_DIR", "off")
             .args(args)
             .arg("--timings")
             .arg("main.omg")
@@ -1480,6 +1482,8 @@ fn modular_proofs_pass_two_reuses_certificates_and_rejects_tampered_publication_
 
     let emit = || {
         let result = omega(root)
+            // Isolate prior-artifact (`out.psi`) reuse from any shipped stdlib bundle on disk.
+            .env("OMEGA_STDLIB_PSI_DIR", "off")
             .args(["--emit-psi", "out.psi", "--timings", "main.omg"])
             .output()
             .unwrap();
