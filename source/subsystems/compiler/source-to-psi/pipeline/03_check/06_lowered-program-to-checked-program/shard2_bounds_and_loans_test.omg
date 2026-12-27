@@ -8,7 +8,8 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine s06_test_make_program(
 ) -> |ir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine s06_test_make_program(
 machine s06_test_make_verdict(
 ) -> |checks|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |checks|::verdict_create() {
         |checks|::VerdictCreateOutcome::Failed -> {
             crash Trap;
@@ -41,7 +43,8 @@ public trait Shard2BoundsAndLoansTests {
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -53,7 +56,8 @@ machine require_ok(
 machine init_bytes_slice_type(
     facts: @mutable |types|::LoweredTypes
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(facts);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable facts.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     |fixture_types|::intern_type(@mutable facts.pool, |types|::TY_KIND_REFERENCE, slice_ty, |types|::REF_ACCESS_SHARED, 0u32)
@@ -71,7 +75,8 @@ machine build_equal_length_peer_program(
     width: u64
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let stored_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -158,7 +163,8 @@ machine build_div_of_length_program(
     divisor: u64
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let stored_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -244,7 +250,8 @@ machine build_base_le_len_sub_const_program(
     sub_const: u64,
     include_len_ge: bool8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let buf_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -314,7 +321,8 @@ machine build_base_le_len_sub_const_program(
 public machine test_equal_length_peer_const_and_tail_word_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -349,7 +357,8 @@ public machine test_equal_length_peer_const_and_tail_word_twins()
 public machine test_div_of_length_below_length_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -384,7 +393,8 @@ public machine test_div_of_length_below_length_twins()
 public machine test_base_le_len_sub_const_word_read_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -413,7 +423,8 @@ machine build_mutable_local_guard_program(
     program: @mutable |ir|::LoweredProgram,
     mutate_before_index: bool8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let stack_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -476,7 +487,8 @@ machine build_bit_and_mask_program(
     use_guard_param: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let slots_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -556,7 +568,8 @@ machine build_ne_cursor_len_program(
     const_idx: u64
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let decls_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -624,7 +637,8 @@ machine build_transitive_diff_bound_program(
     strict_idx: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let pool_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -713,7 +727,8 @@ machine build_transitive_diff_bound_program(
 public machine test_mutable_local_guard_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -733,7 +748,8 @@ public machine test_mutable_local_guard_twins()
 public machine test_bit_and_mask_below_length_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -763,7 +779,8 @@ public machine test_bit_and_mask_below_length_twins()
 public machine test_ne_cursor_len_implies_zero_in_bounds_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -788,7 +805,8 @@ public machine test_ne_cursor_len_implies_zero_in_bounds_twins()
 public machine test_transitive_diff_bound_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -819,7 +837,8 @@ machine build_i128_field_cast_program(
     mutate_between: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let i128_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_INT, 1u32, 128u32, 0u32);
@@ -881,7 +900,8 @@ machine build_i128_field_cast_program(
 public machine test_i128_field_read_cast_narrowing_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -910,7 +930,8 @@ machine build_unsigned_sub_quotient_program(
     divisor: u64
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let x_loc: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
@@ -949,7 +970,8 @@ machine build_unsigned_sub_quotient_program(
 public machine test_unsigned_sub_quotient_no_underflow_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -981,7 +1003,8 @@ machine build_chained_call_window_program(
     add_inner_bound: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
 
@@ -1086,7 +1109,8 @@ machine build_chained_call_index_program(
     strict_inner: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
 
@@ -1217,7 +1241,8 @@ machine build_chained_call_index_program(
 public machine test_chained_call_window_pos()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_chained_call_window_program(@mutable program, true, true);
@@ -1230,7 +1255,8 @@ public machine test_chained_call_window_pos()
 public machine test_chained_call_window_neg_outer()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_chained_call_window_program(@mutable program, false, true);
@@ -1243,7 +1269,8 @@ public machine test_chained_call_window_neg_outer()
 public machine test_chained_call_window_neg_inner()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_chained_call_window_program(@mutable program, true, false);
@@ -1256,7 +1283,8 @@ public machine test_chained_call_window_neg_inner()
 public machine test_chained_call_index_pos()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_chained_call_index_program(@mutable program, true);
@@ -1269,7 +1297,8 @@ public machine test_chained_call_index_pos()
 public machine test_chained_call_index_neg_nonstrict()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_chained_call_index_program(@mutable program, false);
@@ -1286,7 +1315,8 @@ machine build_embed_param_length_word_read_program(
     width_bound: i64
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let left_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -1359,7 +1389,8 @@ machine build_embed_param_length_word_read_program(
 public machine test_embed_param_length_word_read_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -1384,7 +1415,8 @@ public machine test_embed_param_length_word_read_twins()
 machine test_type_u16(
     value: u32
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     value
 }
 
@@ -1393,7 +1425,8 @@ machine build_static_ref_callee_binder_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let shared_bytes_ty: u32 = init_bytes_slice_type(@mutable program.types);
     |ir|::init_lowered_program(program);
@@ -1514,7 +1547,8 @@ machine build_static_ref_callee_binder_program(
 public machine test_static_ref_callee_satisfies_lifetime_binder_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -1538,7 +1572,8 @@ machine build_multi_block_dead_call_loan_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 85u32, 0u32, 0u32);
     let mut_box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -1725,7 +1760,8 @@ machine build_multi_block_dead_call_loan_program(
 public machine test_multi_block_dead_call_loan_pos()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_multi_block_dead_call_loan_program(@mutable program, 0u8);
@@ -1738,7 +1774,8 @@ public machine test_multi_block_dead_call_loan_pos()
 public machine test_multi_block_dead_call_loan_neg_reused()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_multi_block_dead_call_loan_program(@mutable program, 1u8);
@@ -1751,7 +1788,8 @@ public machine test_multi_block_dead_call_loan_neg_reused()
 public machine test_multi_block_dead_call_loan_neg_reachable_after()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_multi_block_dead_call_loan_program(@mutable program, 2u8);
@@ -1764,7 +1802,8 @@ public machine test_multi_block_dead_call_loan_neg_reachable_after()
 public machine test_multi_block_dead_call_loan_neg_escaping_return()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_multi_block_dead_call_loan_program(@mutable program, 3u8);
@@ -1784,7 +1823,8 @@ machine build_readonly_aggregate_temp_loan_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 85u32, 0u32, 0u32);
     let mut_box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -1905,7 +1945,8 @@ machine build_readonly_aggregate_temp_loan_program(
 public machine test_readonly_aggregate_temp_loan_pos()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_readonly_aggregate_temp_loan_program(@mutable program, 0u8);
@@ -1918,7 +1959,8 @@ public machine test_readonly_aggregate_temp_loan_pos()
 public machine test_readonly_aggregate_temp_loan_neg_mutable_field()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_readonly_aggregate_temp_loan_program(@mutable program, 1u8);
@@ -1931,7 +1973,8 @@ public machine test_readonly_aggregate_temp_loan_neg_mutable_field()
 public machine test_readonly_aggregate_temp_loan_neg_local_borrow()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_readonly_aggregate_temp_loan_program(@mutable program, 2u8);
@@ -1952,7 +1995,8 @@ machine build_transitive_branch_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let shared_bytes_ty: u32 = init_bytes_slice_type(@mutable program.types);
     |ir|::init_lowered_program(program);
@@ -2049,7 +2093,8 @@ machine build_transitive_branch_window_program(
 public machine test_transitive_branch_window_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -2072,7 +2117,8 @@ public machine test_transitive_branch_window_twins()
 public machine test_sync_termination_lang08_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let blocks: [u32; 3] = [10u32, 20u32, 30u32];
     mutable in_deg: [u64; 3];
     mutable queue: [u64; 3];
@@ -2356,7 +2402,8 @@ public machine test_sync_termination_lang08_twins()
 public machine test_aud3_07_boundary_contract_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let decl_struct_domains: [u32; 2] = [1u32, 2u32];
     let decl_scalar_domains: [u32; 1] = [10u32];
     let decl_struct_types: [u32; 2] = [100u32, 200u32];
@@ -2479,7 +2526,8 @@ public machine test_aud3_07_boundary_contract_twins()
 public machine test_aud3_09_static_termination_premises_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let decl_domains: [u32; 2] = [1u32, 2u32];
     let formals_structural: [bool8; 2] = [true, false];
     let valid_premises: [|s6_calls|::StaticTerminationPremise; 2] = [
@@ -2514,7 +2562,8 @@ machine build_guarded_exact_inst_program(
     use_ge_guard: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let slice_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let buf_loc: u32 = |ir|::append_local(program, 10u32, slice_ty, true, false);
@@ -2570,7 +2619,8 @@ machine build_guarded_exact_inst_program(
 public machine test_guarded_exact_inst_below_length_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_exact_inst_program(@mutable position, true);
     mutable v_pos: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -2593,7 +2643,8 @@ machine build_guarded_sum_lt_len_sub_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // mode 0: positive (`if a >= len { ret 0 } else if b >= len - a { ret 0 } else { buf[a + b] }`)
     // mode 1: negative (`if a >= len { ret 0 } else if b > len - a { ret 0 } else { buf[a + b] }`)
     // mode 2: negative (`if b >= len - a { ret 0 } else { buf[a + b] }` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â missing `a < len`)
@@ -2668,7 +2719,8 @@ machine build_guarded_sum_lt_len_sub_program(
 public machine test_guarded_sum_lt_len_sub_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_sum_lt_len_sub_program(@mutable position, 0u8);
     mutable v_pos: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -2701,7 +2753,8 @@ machine build_param_offset_program(
     add_one: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let slice_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let buf_loc: u32 = |ir|::append_local(program, 10u32, slice_ty, true, false);
@@ -2771,7 +2824,8 @@ machine build_param_offset_program(
 public machine test_param_offset_below_length_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable second_param: |ir|::LoweredProgram = s06_test_make_program();
     build_param_offset_program(@mutable second_param, false, true, true);
     mutable second_value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -2810,7 +2864,8 @@ machine build_ordered_field_init_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Inner { count: u64 } (sym 100), Outer { run: Inner, len: u64, hw: u64 } (sym 101)
     // mode 0: positive depth-1 (`len=0 <= hw=0`) & depth-2 (`hw=0 <= run.count`)
     // mode 1: positive depth-2 with dominating branch (`old_len <= run.count`)
@@ -2917,7 +2972,8 @@ machine build_ordered_field_init_program(
 public machine test_field_restoration_ordered_p0_zero()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable first_param: |ir|::LoweredProgram = s06_test_make_program();
     build_ordered_field_init_program(@mutable first_param, 0u8);
     mutable first_value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -2930,7 +2986,8 @@ public machine test_field_restoration_ordered_p0_zero()
 public machine test_field_restoration_ordered_p1_branch()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable second_param: |ir|::LoweredProgram = s06_test_make_program();
     build_ordered_field_init_program(@mutable second_param, 1u8);
     mutable second_value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -2943,7 +3000,8 @@ public machine test_field_restoration_ordered_p1_branch()
 public machine test_field_restoration_ordered_p2_neg_d1()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable p2: |ir|::LoweredProgram = s06_test_make_program();
     build_ordered_field_init_program(@mutable p2, 2u8);
     mutable third_value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -2956,7 +3014,8 @@ public machine test_field_restoration_ordered_p2_neg_d1()
 public machine test_field_restoration_ordered_p3_neg_d2()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable p3: |ir|::LoweredProgram = s06_test_make_program();
     build_ordered_field_init_program(@mutable p3, 3u8);
     mutable v3: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -2977,7 +3036,8 @@ machine build_ordered_field_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let ref_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8_ty, |types|::REF_ACCESS_SHARED, 0u32);
@@ -3144,7 +3204,8 @@ machine run_ordered_field_window_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_ordered_field_window_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -3161,7 +3222,8 @@ machine run_ordered_field_window_mode(
 public machine test_ordered_field_window_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_ordered_field_window_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_ordered_field_window_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_ordered_field_window_mode(2u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -3176,7 +3238,8 @@ machine build_peer_fixed_extent_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let arr8_ty: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8u64 });
     let arr4_ty: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 4u64 });
@@ -3268,7 +3331,8 @@ machine run_peer_fixed_extent_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_peer_fixed_extent_window_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -3285,7 +3349,8 @@ machine run_peer_fixed_extent_mode(
 public machine test_peer_fixed_extent_window_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_peer_fixed_extent_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_peer_fixed_extent_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_peer_fixed_extent_mode(2u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -3300,7 +3365,8 @@ machine build_struct_init_binder_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let ref_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8_ty, |types|::REF_ACCESS_SHARED, 0u32);
@@ -3377,7 +3443,8 @@ machine run_struct_init_binder_mode(
     mode: u8
 ) -> bool8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_struct_init_binder_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -3391,7 +3458,8 @@ machine run_struct_init_binder_mode(
 public machine test_struct_init_lifetime_binder_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_struct_init_binder_mode(0u8));
     require_ok(!run_struct_init_binder_mode(1u8));
     require_ok(!run_struct_init_binder_mode(2u8));
@@ -3406,7 +3474,8 @@ machine build_contains_args_field_diff_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u32_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U32, 0u32, 0u32);
     let ref_slice_ty: u32 = |fixture_types|::intern_type(
@@ -3538,7 +3607,8 @@ machine run_contains_args_field_diff_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_contains_args_field_diff_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -3555,7 +3625,8 @@ machine run_contains_args_field_diff_mode(
 public machine test_contains_args_field_diff_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_contains_args_field_diff_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_contains_args_field_diff_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -3568,7 +3639,8 @@ machine build_word_eq_literal_length_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let ref_slice_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let lit_len: u32 = match mode == 1u8 {
         true -> 3u32,
@@ -3626,7 +3698,8 @@ machine run_word_eq_literal_length_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_word_eq_literal_length_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -3643,7 +3716,8 @@ machine run_word_eq_literal_length_mode(
 public machine test_word_eq_literal_length_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_word_eq_literal_length_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_word_eq_literal_length_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -3658,7 +3732,8 @@ machine build_split_at_space_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let ref_slice_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let split_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 140u32, 0u32, 0u32);
     _ = |types|::set_sym_type_at(@mutable program.types, 139, test_type_u16(split_ty));
@@ -3845,7 +3920,8 @@ machine run_split_at_space_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_split_at_space_window_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -3862,7 +3938,8 @@ machine run_split_at_space_mode(
 public machine test_call_result_field_window_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_split_at_space_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_split_at_space_mode(1u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_split_at_space_mode(2u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -3879,7 +3956,8 @@ machine build_bsearch_mid_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let buf_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -3957,7 +4035,8 @@ machine run_bsearch_mid_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_bsearch_mid_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -3974,7 +4053,8 @@ machine run_bsearch_mid_mode(
 public machine test_bsearch_mid_below_length_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_bsearch_mid_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_bsearch_mid_mode(1u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_bsearch_mid_mode(2u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -3990,7 +4070,8 @@ machine build_sub_const_param_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let buf_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -4072,7 +4153,8 @@ machine run_sub_const_param_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_sub_const_param_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -4089,7 +4171,8 @@ machine run_sub_const_param_mode(
 public machine test_sub_const_below_param_len_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_sub_const_param_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_sub_const_param_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_sub_const_param_mode(2u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -4108,7 +4191,8 @@ machine build_correlated_addend_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let buf_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -4197,7 +4281,8 @@ machine run_correlated_addend_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_addend_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -4214,7 +4299,8 @@ machine run_correlated_addend_mode(
 public machine test_correlated_addend_below_len_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_correlated_addend_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_correlated_addend_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_correlated_addend_mode(2u8) == |checks|::CHECK_REFUSAL_NONE);
@@ -4229,7 +4315,8 @@ machine build_sub_const_width_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let buf_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -4295,7 +4382,8 @@ machine run_sub_const_width_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_sub_const_width_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -4312,7 +4400,8 @@ machine run_sub_const_width_mode(
 public machine test_sub_const_width_soundness_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_sub_const_width_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_sub_const_width_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -4327,7 +4416,8 @@ machine build_temp_loan_plain_read_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let ref_u8_ty: u32 = |fixture_types|::intern_type(
@@ -4381,7 +4471,8 @@ machine run_temp_loan_plain_read_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_temp_loan_plain_read_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -4398,7 +4489,8 @@ machine run_temp_loan_plain_read_mode(
 public machine test_temp_loan_plain_read_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_temp_loan_plain_read_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_temp_loan_plain_read_mode(1u8) == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
@@ -4412,7 +4504,8 @@ machine build_switch_len_word_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let word_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -4464,7 +4557,8 @@ machine run_switch_len_word_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_switch_len_word_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -4481,7 +4575,8 @@ machine run_switch_len_word_mode(
 public machine test_switch_len_word_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_switch_len_word_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_switch_len_word_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -4495,7 +4590,8 @@ machine build_sat_mul_add_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let out_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -4557,7 +4653,8 @@ machine run_sat_mul_add_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_sat_mul_add_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -4574,7 +4671,8 @@ machine run_sat_mul_add_mode(
 public machine test_sat_mul_add_index_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_sat_mul_add_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_sat_mul_add_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_sat_mul_add_mode(2u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -4588,7 +4686,8 @@ machine build_dedup_add1_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let arr_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -4670,7 +4769,8 @@ machine run_dedup_add1_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_dedup_add1_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -4687,7 +4787,8 @@ machine run_dedup_add1_mode(
 public machine test_dedup_add1_below_len_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_dedup_add1_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_dedup_add1_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -4702,7 +4803,8 @@ machine build_dynamic_buffer_restore_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 300u32, 0u32, 0u32);
     let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 301u32, 0u32, 0u32);
@@ -4813,7 +4915,8 @@ machine run_dynamic_buffer_restore_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_dynamic_buffer_restore_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -4830,7 +4933,8 @@ machine run_dynamic_buffer_restore_mode(
 public machine test_dynamic_buffer_restore_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_dynamic_buffer_restore_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_dynamic_buffer_restore_mode(1u8) == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
     require_ok(run_dynamic_buffer_restore_mode(2u8) == |checks|::CHECK_REFUSAL_NONE);
@@ -4846,7 +4950,8 @@ machine build_full_window_sub_const_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let buf_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -4910,7 +5015,8 @@ machine run_full_window_sub_const_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_full_window_sub_const_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -4927,7 +5033,8 @@ machine run_full_window_sub_const_mode(
 public machine test_full_window_sub_const_word_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_full_window_sub_const_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_full_window_sub_const_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -4941,7 +5048,8 @@ machine build_word_matches_eq_len_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let left_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -5022,7 +5130,8 @@ machine run_word_matches_eq_len_mode(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable position: |ir|::LoweredProgram = s06_test_make_program();
     build_word_matches_eq_len_program(@mutable position, mode);
     mutable value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -5039,7 +5148,8 @@ machine run_word_matches_eq_len_mode(
 public machine test_word_matches_equal_length_embed_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(run_word_matches_eq_len_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_word_matches_eq_len_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -5050,7 +5160,8 @@ machine build_fixed_sum_chain_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |types|::set_pool_length_at(@mutable program.types.pool, 0, |types|::FixedArrayLength::Literal { value: 64u64 });
     program.types.pool.length_count = 1u32;
@@ -5148,7 +5259,8 @@ machine build_fixed_sum_chain_program(
 public machine test_fixed_sum_chain_below_cap_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable first_param: |ir|::LoweredProgram = s06_test_make_program();
     build_fixed_sum_chain_program(@mutable first_param, 0u8);
     mutable first_value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -5171,7 +5283,8 @@ machine build_ssa_transitive_len_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let s_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -5228,7 +5341,8 @@ machine build_ssa_transitive_len_program(
 public machine test_ssa_transitive_len_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable first_param: |ir|::LoweredProgram = s06_test_make_program();
     build_ssa_transitive_len_program(@mutable first_param, 0u8);
     mutable first_value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -5258,7 +5372,8 @@ machine build_nested_sub_slice_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
     let sites_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
@@ -5316,7 +5431,8 @@ machine build_nested_sub_slice_program(
 public machine test_nested_sub_slice_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable first_param: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_sub_slice_program(@mutable first_param, 0u8);
     mutable first_value: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -5340,7 +5456,8 @@ machine check_returned_condition_window(
     guarantees_truth: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |ir|::init_lowered_program(@mutable program);
@@ -5469,7 +5586,8 @@ machine check_returned_condition_window(
 public machine test_returned_condition_window_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(check_returned_condition_window(84, true) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(check_returned_condition_window(97, true) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(check_returned_condition_window(84, false) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);

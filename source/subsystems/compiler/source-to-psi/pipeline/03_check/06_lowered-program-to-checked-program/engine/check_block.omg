@@ -90,7 +90,8 @@ machine check_block(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires block_slot < 4294967294u64 && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_slot < 4294967294u64 && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let block_id: u32 = (block_slot + 1u64) as u32;
     let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block_slot);
     let ibase: u64 = block.inst_start as u64;
@@ -339,7 +340,8 @@ machine check_block(
     )
         requires offset <= icount && ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase
         requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
-        terminates by icount - offset {
+        terminates by icount - offset
+    {
         transition offset < icount && |cverdict|::is_ok(verdict) {
             true -> {
                 let operation: u8 = |lpir|::insts_at(program, ibase + offset).op;

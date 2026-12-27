@@ -270,7 +270,8 @@ machine step_upper_from_guards(
     base: u32,
     evidence: @[|guard_facts|::Fact]
 ) -> bool8
-    terminates by evidence.length {
+    terminates by evidence.length
+{
     transition evidence.length == 0u64 {
         true -> false,
         false -> {
@@ -331,7 +332,8 @@ machine le_and_ne_proves_strict_upper(
         bound: u32,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -357,7 +359,8 @@ machine le_and_ne_proves_strict_upper(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -398,7 +401,8 @@ machine le_and_ne_proves_strict_upper(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -433,7 +437,8 @@ machine scan_step_strict_upper(
     slot: u64
 ) -> bool8
     requires slot <= branches.length
-    terminates by branches.length - slot {
+    terminates by branches.length - slot
+{
     transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
         true -> false,
         false -> {
@@ -510,7 +515,8 @@ machine sub_const_margin_of(
         best: u64
     ) -> u64
         requires slot <= limit && limit <= program.guards.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> best,
             false -> {
@@ -661,7 +667,8 @@ machine step_margin_from_guards(
     add_max: u64,
     evidence: @[|guard_facts|::Fact]
 ) -> bool8
-    terminates by evidence.length {
+    terminates by evidence.length
+{
     transition evidence.length == 0u64 {
         true -> false,
         false -> {
@@ -688,7 +695,8 @@ machine scan_step_const_margin(
     slot: u64
 ) -> bool8
     requires slot <= branches.length
-    terminates by branches.length - slot {
+    terminates by branches.length - slot
+{
     transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
         true -> false,
         false -> {
@@ -832,7 +840,8 @@ machine sub_gap_from_guards(
     add_max: u64,
     evidence: @[|guard_facts|::Fact]
 ) -> bool8
-    terminates by evidence.length {
+    terminates by evidence.length
+{
     transition evidence.length == 0u64 {
         true -> false,
         false -> {
@@ -931,7 +940,8 @@ machine exact_sub_gap_fits_sum(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -975,7 +985,8 @@ machine sub_gap_fits_sum(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -1076,7 +1087,8 @@ machine scan_value_sub_gap(
     slot: u64
 ) -> bool8
     requires slot <= branches.length
-    terminates by branches.length - slot {
+    terminates by branches.length - slot
+{
     transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
         true -> false,
         false -> {
@@ -1113,7 +1125,8 @@ machine scan_value_sub_gap(
         val: u32,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -1337,7 +1350,8 @@ machine transitive_sub_gap_fits_sum(
         dominators: @|check_workspace|::Dominators,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -1365,7 +1379,8 @@ machine transitive_sub_gap_fits_sum(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -1428,7 +1443,8 @@ machine sub_or_field_guard_proves_cast_fits(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let s06_dom_block_local_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let source: u32 = inst.arg_a;
     let src_raw: u32 = |branch_bounds|::unique_immutable_init(program, source);
@@ -1617,7 +1633,8 @@ machine sub_or_field_guard_proves_cast_fits(
         slot: u64
     ) -> OptCastUpper
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> OptCastUpper { .. },
             false -> {
@@ -1673,7 +1690,8 @@ machine sub_or_field_guard_proves_cast_fits(
                 flag_val: u32,
                 evidence: @[|guard_facts|::Fact]
             ) -> bool8
-                terminates by evidence.length {
+                terminates by evidence.length
+            {
                 transition evidence.length == 0u64 {
                     true -> false,
                     false -> {
@@ -1695,7 +1713,8 @@ machine sub_or_field_guard_proves_cast_fits(
             slot: u64
         ) -> bool8
             requires slot <= branches.length
-            terminates by branches.length - slot {
+            terminates by branches.length - slot
+        {
             transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
                 true -> false,
                 false -> {
@@ -1742,7 +1761,8 @@ machine sub_or_field_guard_proves_cast_fits(
                 target_max: u64,
                 evidence: @[|guard_facts|::Fact]
             ) -> OptCastUpper
-                terminates by evidence.length {
+                terminates by evidence.length
+            {
                 transition evidence.length == 0u64 {
                     true -> OptCastUpper { .. },
                     false -> {
@@ -1791,7 +1811,8 @@ machine sub_or_field_guard_proves_cast_fits(
         target_max: u64,
         remaining: u64
     ) -> OptCastUpper
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 {
             true -> OptCastUpper { .. },
             false -> {
@@ -1844,7 +1865,8 @@ machine sub_or_field_guard_proves_cast_fits(
             acc: OptCastUpper
         ) -> OptCastUpper
             requires slot <= branches.length
-            terminates by branches.length - slot {
+            terminates by branches.length - slot
+        {
             transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
                 true -> acc,
                 false -> {
@@ -1935,7 +1957,8 @@ machine sub_or_field_guard_proves_cast_fits(
             evidence: @[|guard_facts|::Fact],
             acc: OptCastUpper
         ) -> OptCastUpper
-            terminates by evidence.length {
+            terminates by evidence.length
+        {
             transition evidence.length == 0u64 {
                 true -> acc,
                 false -> {
@@ -2009,7 +2032,8 @@ machine sub_or_field_guard_proves_cast_fits(
         slot: u64
     ) -> OptCastUpper
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> OptCastUpper { .. },
             false -> {
@@ -2061,7 +2085,8 @@ machine sub_or_field_guard_proves_cast_fits(
             target_max: u64,
             evidence: @[|guard_facts|::Fact]
         ) -> OptCastUpper
-            terminates by evidence.length {
+            terminates by evidence.length
+        {
             transition evidence.length == 0u64 {
                 true -> OptCastUpper { .. },
                 false -> {
@@ -2088,7 +2113,8 @@ machine sub_or_field_guard_proves_cast_fits(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -2144,7 +2170,8 @@ machine sub_or_field_guard_proves_cast_fits(
             slot: u64
         ) -> bool8
             requires slot <= branches.length
-            terminates by branches.length - slot {
+            terminates by branches.length - slot
+        {
             transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
                 true -> false,
                 false -> {
@@ -2178,7 +2205,8 @@ machine sub_or_field_guard_proves_cast_fits(
             dominators: @|check_workspace|::Dominators,
             remaining: u64
         ) -> OptCastUpper
-            terminates by remaining {
+            terminates by remaining
+        {
             transition remaining == 0u64 || remaining > program.guards.length {
                 true -> OptCastUpper { .. },
                 false -> {
@@ -2298,7 +2326,8 @@ machine sub_or_field_guard_proves_cast_fits(
             dominators: @|check_workspace|::Dominators,
             evidence: @[|guard_facts|::Fact]
         ) -> OptCastUpper
-            terminates by evidence.length {
+            terminates by evidence.length
+        {
             transition evidence.length == 0u64 {
                 true -> OptCastUpper { .. },
                 false -> {
@@ -2339,7 +2368,8 @@ machine sub_or_field_guard_proves_cast_fits(
             slot: u64
         ) -> OptCastUpper
             requires slot <= branches.length
-            terminates by branches.length - slot {
+            terminates by branches.length - slot
+        {
             transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
                 true -> OptCastUpper { .. },
                 false -> {
@@ -2485,7 +2515,8 @@ machine sub_or_field_guard_proves_cast_fits(
             acc: OptCastUpper
         ) -> OptCastUpper
             requires remaining <= program.param_field_bounds.length
-            terminates by remaining {
+            terminates by remaining
+        {
             transition remaining == 0u64 {
                 true -> acc,
                 false -> {
@@ -2521,7 +2552,8 @@ machine sub_or_field_guard_proves_cast_fits(
             limit: u64
         ) -> OptCastUpper
             requires slot <= limit
-            terminates by limit - slot {
+            terminates by limit - slot
+        {
             transition slot >= limit || slot >= program.insts.length || slot >= 4294967294u64 {
                 true -> OptCastUpper { .. },
                 false -> {
@@ -2571,7 +2603,8 @@ machine sub_or_field_guard_proves_cast_fits(
             slot: u64
         ) -> OptCastUpper
             requires slot <= branches.length
-            terminates by branches.length - slot {
+            terminates by branches.length - slot
+        {
             transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
                 true -> OptCastUpper { .. },
                 false -> {
@@ -2638,7 +2671,8 @@ machine sub_or_field_guard_proves_cast_fits(
             dominators: @|check_workspace|::Dominators,
             remaining: u64
         ) -> OptCastUpper
-            terminates by remaining {
+            terminates by remaining
+        {
             transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 {
                 true -> OptCastUpper { .. },
                 false -> {
@@ -2709,7 +2743,8 @@ machine sub_or_field_guard_proves_cast_fits(
             slot: u64
         ) -> bool8
             requires slot <= branches.length
-            terminates by branches.length - slot {
+            terminates by branches.length - slot
+        {
             transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
                 true -> false,
                 false -> {
@@ -2778,7 +2813,8 @@ machine sub_or_field_guard_proves_cast_fits(
                 target: |lpir|::GuardSubject,
                 evidence: @[|guard_facts|::Fact]
             ) -> bool8
-                terminates by evidence.length {
+                terminates by evidence.length
+            {
                 transition evidence.length == 0u64 {
                     true -> false,
                     false -> {
@@ -2866,7 +2902,8 @@ machine branch_proves_unsigned_ge_rhs(
         rhs_max: i128,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -2891,7 +2928,8 @@ machine branch_proves_unsigned_ge_rhs(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -3043,7 +3081,8 @@ machine conj_true_upper_bound(
         evidence: @[|guard_facts|::Fact],
         best: OptUpperBound
     ) -> OptUpperBound
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> best,
             false -> {
@@ -3084,7 +3123,8 @@ machine expr_true_upper_bound(
         evidence: @[|guard_facts|::Fact],
         acc: OptUpperBound
     ) -> OptUpperBound
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> acc,
             false -> {
@@ -3157,7 +3197,8 @@ machine tighten_interval_with_disj_upper(
         evidence: @[|guard_facts|::Fact],
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> acc,
             false -> {
@@ -3182,7 +3223,8 @@ machine tighten_interval_with_disj_upper(
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || slot >= dominators.positive.limit {
             true -> acc,
             false -> {
@@ -3292,7 +3334,8 @@ machine direct_nonzero_guard(
         val_id: u32,
         fuel: u32
     ) -> u32
-        terminates by fuel {
+        terminates by fuel
+    {
         let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val_id);
         let uid: u64 = unwrapped as u64;
         transition fuel == 0u32 || uid == 0u64 || uid > program.insts.length {
@@ -3331,7 +3374,8 @@ machine direct_nonzero_guard(
         divisor_val: u32,
         limit: u64
     ) -> bool8
-        requires limit <= program.guards.length {
+        requires limit <= program.guards.length
+    {
         let peeled: u32 = peel_same_carrier_cast(program, facts, divisor_val, 4u32);
         let pid: u64 = peeled as u64;
         transition pid == 0u64 || pid > program.insts.length || |lpir|::insts_at(program, pid - 1u64).op != |lpir|::OP_FIELD_READ || |lpir|::insts_at(
@@ -3370,7 +3414,8 @@ machine direct_nonzero_guard(
         limit: u64
     ) -> bool8
         requires slot <= limit && limit <= program.guards.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> false,
             false -> {
@@ -3487,7 +3532,8 @@ machine direct_nonzero_guard(
         is_signed: bool8,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -3513,7 +3559,8 @@ machine direct_nonzero_guard(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -3550,7 +3597,8 @@ machine direct_nonzero_guard(
         limit: u64
     ) -> bool8
         requires slot <= limit && limit <= program.guards.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> false,
             false -> {
@@ -3576,7 +3624,8 @@ machine direct_nonzero_guard(
         branches: @[|branch_bounds|::Branch],
         dominators: @|check_workspace|::Dominators
     ) -> bool8
-        requires limit <= program.guards.length {
+        requires limit <= program.guards.length
+    {
         let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, divisor_val);
         let did: u64 = unwrapped as u64;
         transition did == 0u64 || did > program.insts.length || |lpir|::insts_at(program, did - 1u64).op != |lpir|::OP_COLLECTION_LENGTH {
@@ -3611,7 +3660,8 @@ machine direct_nonzero_guard(
             dominators: @|check_workspace|::Dominators,
             slot: u64
         ) -> bool8
-            terminates by branches.length -| slot {
+            terminates by branches.length -| slot
+        {
             transition slot >= branches.length {
                 true -> false,
                 false -> {
@@ -3639,7 +3689,8 @@ machine direct_nonzero_guard(
             clim: u64
         ) -> bool8
             requires glimit <= program.guards.length && slot <= clim && clim <= |lpir|::MAX_RESULT_BOOL_GUARDS
-            terminates by clim - slot {
+            terminates by clim - slot
+        {
             transition slot >= clim || machine_idx == 0u32 {
                 true -> false,
                 false -> {
@@ -3668,7 +3719,8 @@ machine direct_nonzero_guard(
             limit: u64
         ) -> bool8
             requires slot <= limit && limit <= program.guards.length
-            terminates by limit - slot {
+            terminates by limit - slot
+        {
             let tslot: u64 = (target_local as u64) -| 1u64;
             let by_entry: bool8 = target_local != 0u32 && tslot < program.locals.length && match |lpir|::local_entry_range_at(program, tslot) {
                 |lpir|::EntryRange::Bounded { minimum,.. } -> minimum >= 1i128,
@@ -3714,7 +3766,8 @@ machine direct_nonzero_guard(
             limit: u64
         ) -> bool8
             requires idx <= limit
-            terminates by limit - idx {
+            terminates by limit - idx
+        {
             transition idx >= limit || idx >= program.comparisons.length {
                 true -> false,
                 false -> {
@@ -3737,7 +3790,8 @@ machine direct_nonzero_guard(
             limit: u64
         ) -> bool8
             requires slot <= limit && limit <= program.guards.length
-            terminates by limit - slot {
+            terminates by limit - slot
+        {
             transition slot == limit {
                 true -> false,
                 false -> {
@@ -3779,7 +3833,8 @@ machine branch_proves_field_cast_fits(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let s06_dom_block_local_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let source: u32 = inst.arg_a;
     let src_id: u64 = source as u64;
@@ -4268,7 +4323,8 @@ machine branch_proves_field_cast_fits(
         evidence: @[|guard_facts|::Fact],
         acc: FieldCastBounds
     ) -> FieldCastBounds
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> acc,
             false -> {
@@ -4292,7 +4348,8 @@ machine branch_proves_field_cast_fits(
         acc: FieldCastBounds
     ) -> FieldCastBounds
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> acc,
             false -> {
@@ -4419,7 +4476,8 @@ machine check_instruction(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let inst_id: u32 = (inst_slot + 1u64) as u32;
     let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, inst_slot);
     let op: u8 = inst.op;
@@ -7461,7 +7519,8 @@ machine tighten_param_from_record_field_guard(
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
         requires slot <= limit && limit <= program.field_bounds.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> acc,
             false -> {
@@ -7495,7 +7554,8 @@ machine tighten_param_from_record_field_guard(
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
         requires slot <= limit && limit <= program.param_field_bounds.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> acc,
             false -> {
@@ -7548,7 +7608,8 @@ machine tighten_param_from_record_field_guard(
         pfblim: u64,
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        requires fblim <= program.field_bounds.length && pfblim <= program.param_field_bounds.length {
+        requires fblim <= program.field_bounds.length && pfblim <= program.param_field_bounds.length
+    {
         let u_slot: u64 = (upper.local as u64) -| 1u64;
         transition upper.is_length || upper.local == 0u32 || upper.field == 0u32 || u_slot >= program.locals.length {
             true -> acc,
@@ -7578,7 +7639,8 @@ machine tighten_param_from_record_field_guard(
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
         requires slot <= limit && limit <= program.guards.length && fblim <= program.field_bounds.length && pfblim <= program.param_field_bounds.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> acc,
             false -> {
@@ -7612,7 +7674,8 @@ machine propagate_same_carrier_cast_metadata(
     inst_slot: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
-    requires inst_slot < |lpir|::MAX_LOWERED_INSTS {
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS
+{
     let source: u64 = inst.arg_a as u64;
     match inst.selection == 0u32 && source > 0u64 && source <= program.insts.length && |check_workspace|::inst_slot_in_window(workspace, source - 1u64)
             && |lpir|::insts_at(program, source - 1u64).type_id == inst.type_id {
@@ -7643,7 +7706,8 @@ machine propagate_boundary_result_length(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict
 )
-    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && app_slot < facts.boundary_applications.length {
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && app_slot < facts.boundary_applications.length
+{
     let member: u32 = |lowered_types|::boundary_application_at(facts, app_slot).symbol;
     let promise: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(program, member);
     let position: u64 = promise.parameter as u64;
@@ -7796,7 +7860,8 @@ machine param_field_diff_fits_sum(
             target: |lpir|::GuardSubject,
             evidence: @[|guard_facts|::Fact]
         ) -> bool8
-            terminates by evidence.length {
+            terminates by evidence.length
+        {
             transition evidence.length == 0u64 {
                 true -> false,
                 false -> {
@@ -7820,7 +7885,8 @@ machine param_field_diff_fits_sum(
             slot: u64
         ) -> bool8
             requires slot <= branches.length
-            terminates by branches.length - slot {
+            terminates by branches.length - slot
+        {
             transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
                 true -> false,
                 false -> {
@@ -7858,7 +7924,8 @@ machine param_field_diff_fits_sum(
         target: |lpir|::GuardSubject,
         glim: u64
     ) -> bool8
-        requires glim <= program.guards.length {
+        requires glim <= program.guards.length
+    {
         scan_le(program, facts, machine_idx, addend, target, glim)
 
         machine same_subj(
@@ -7877,7 +7944,8 @@ machine param_field_diff_fits_sum(
             remaining: u64
         ) -> bool8
             requires remaining <= program.guards.length
-            terminates by remaining {
+            terminates by remaining
+        {
             transition remaining == 0u64 {
                 true -> false,
                 false -> {
@@ -7911,7 +7979,8 @@ machine param_field_diff_fits_sum(
         remaining: u64
     ) -> bool8
         requires glim <= program.guards.length && remaining <= program.guards.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> false,
             false -> {
@@ -8023,7 +8092,8 @@ machine callee_sub_bound_fits_sum(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -8113,7 +8183,8 @@ machine callee_sub_bound_fits_sum(
             upper_is_length: bool8,
             evidence: @[|guard_facts|::Fact]
         ) -> bool8
-            terminates by evidence.length {
+            terminates by evidence.length
+        {
             transition evidence.length == 0u64 {
                 true -> false,
                 false -> {
@@ -8144,7 +8215,8 @@ machine callee_sub_bound_fits_sum(
         limit: u64
     ) -> bool8
         requires index <= limit && limit <= program.result_upper_bounds.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> false,
             false -> {
@@ -8248,7 +8320,8 @@ machine window_field_peer_bound_sum(
         limit: u64
     ) -> u32
         requires index <= limit && limit <= program.ensures_field_bounds.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> 0u32,
             false -> {
@@ -8280,7 +8353,8 @@ machine window_field_peer_bound_sum(
         limit: u64
     ) -> u32
         requires index <= limit && limit <= program.ensures_field_bounds.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> 0u32,
             false -> {
@@ -8439,7 +8513,8 @@ machine same_operand_or_field_cast(
         b: u32,
         fuel: u64
     ) -> bool8
-        terminates by fuel {
+        terminates by fuel
+    {
         match same_step_base(program, facts, verdict, a, b) {
             true -> true,
             false -> {
@@ -8605,7 +8680,8 @@ machine sub_upper_fits_sum(
         addend: u32,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -8632,7 +8708,8 @@ machine sub_upper_fits_sum(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -8814,7 +8891,8 @@ machine phi_nonzero_by_edge(
         saw_arm: bool8
     ) -> bool8
         requires edge <= end && end <= workspace.pred_sources.length
-        terminates by end - edge {
+        terminates by end - edge
+    {
         transition edge >= end {
             true -> saw_arm,
             false -> {
@@ -8902,7 +8980,8 @@ machine branch_excludes_signed_div_overflow(
     carrier_min: i128,
     workspace: @|check_workspace|::MachineCheckWorkspace
 ) -> bool8
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let s06_dom_block_local_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     scan_exc(program, facts, verdict, dividend, divisor, carrier_min, |check_workspace|::branches_slice(workspace), @s06_dom_block_local_slot, 0u64)
         || all_preds_exclude(program, facts, verdict, machine_idx, block_idx, block_local_slot, dividend, divisor, carrier_min, workspace)
@@ -8949,7 +9028,8 @@ machine branch_excludes_signed_div_overflow(
         saw_live: bool8
     ) -> bool8
         requires edge <= edge_hi && edge_hi <= workspace.pred_sources.length
-        terminates by edge_hi - edge {
+        terminates by edge_hi - edge
+    {
         transition edge >= edge_hi {
             true -> saw_live,
             false -> {
@@ -9112,7 +9192,8 @@ machine branch_excludes_signed_div_overflow(
         carrier_min: i128,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -9138,7 +9219,8 @@ machine branch_excludes_signed_div_overflow(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -9306,7 +9388,8 @@ machine i128_mul_fits(
             evidence: @[|guard_facts|::Fact],
             acc: FieldCastBounds
         ) -> FieldCastBounds
-            terminates by evidence.length {
+            terminates by evidence.length
+        {
             transition evidence.length == 0u64 {
                 true -> acc,
                 false -> {
@@ -9335,7 +9418,8 @@ machine i128_mul_fits(
             acc: FieldCastBounds
         ) -> FieldCastBounds
             requires slot <= branches.length
-            terminates by branches.length - slot {
+            terminates by branches.length - slot
+        {
             transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
                 true -> acc,
                 false -> {
@@ -9412,7 +9496,8 @@ machine scan_window_cast_upper(
         limit: u64
     ) -> OptCastUpper
         requires slot <= limit && limit <= program.guards.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot >= limit {
             true -> OptCastUpper { .. },
             false -> {
@@ -9624,7 +9709,8 @@ machine shift_cast_sub_interval(
         acc: FieldCastBounds
     ) -> FieldCastBounds
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> acc,
             false -> {
@@ -9660,7 +9746,8 @@ machine shift_cast_sub_interval(
             evidence: @[|guard_facts|::Fact],
             acc: FieldCastBounds
         ) -> FieldCastBounds
-            terminates by evidence.length {
+            terminates by evidence.length
+        {
             transition evidence.length == 0u64 {
                 true -> acc,
                 false -> {
@@ -9837,7 +9924,8 @@ machine shift_sub_from_width_ok(
         evidence: @[|guard_facts|::Fact],
         acc: FieldCastBounds
     ) -> FieldCastBounds
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> acc,
             false -> {
@@ -9859,7 +9947,8 @@ machine shift_sub_from_width_ok(
         acc: FieldCastBounds
     ) -> FieldCastBounds
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> acc,
             false -> {
@@ -10014,7 +10103,8 @@ machine phi_shift_below_width(
         saw_arm: bool8
     ) -> bool8
         requires edge <= end && end <= workspace.pred_sources.length
-        terminates by end - edge {
+        terminates by end - edge
+    {
         transition edge >= end {
             true -> saw_arm,
             false -> {
@@ -10052,7 +10142,8 @@ machine same_unsigned_cast_base(
     candidate: u32,
     fuel: u64
 ) -> bool8
-    terminates by fuel {
+    terminates by fuel
+{
     match same_step_base(program, facts, verdict, value_id, candidate) {
         true -> true,
         false -> {
@@ -10193,7 +10284,8 @@ machine exact_add_sub_upper_cast(
         limit: u64
     ) -> bool8
         requires slot <= limit && limit <= program.guards.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot >= limit {
             true -> false,
             false -> {
@@ -10244,7 +10336,8 @@ machine exact_add_sub_upper_cast(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -10318,7 +10411,8 @@ machine exact_add_sub_upper_cast(
         target_max: u64,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -10415,7 +10509,8 @@ machine exact_add_sub_upper_cast(
         dominators: @|check_workspace|::Dominators,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -10444,7 +10539,8 @@ machine exact_add_sub_upper_cast(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -10541,7 +10637,8 @@ machine exact_add_sub_upper_cast(
         dominators: @|check_workspace|::Dominators,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -10571,7 +10668,8 @@ machine exact_add_sub_upper_cast(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -10639,7 +10737,8 @@ machine signed_transitivity_cast_fits(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let s06_dom_block_local_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let source: u32 = inst.arg_a;
     let src_raw: u32 = |branch_bounds|::unique_immutable_init(program, source);
@@ -10807,7 +10906,8 @@ machine signed_transitivity_cast_fits(
         min_allowed: i128,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -10832,7 +10932,8 @@ machine signed_transitivity_cast_fits(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -10906,7 +11007,8 @@ machine signed_transitivity_cast_fits(
         dominators: @|check_workspace|::Dominators,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -10949,7 +11051,8 @@ machine signed_transitivity_cast_fits(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -11030,7 +11133,8 @@ machine signed_transitivity_cast_fits(
         max_allowed: i128,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -11055,7 +11159,8 @@ machine signed_transitivity_cast_fits(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -11129,7 +11234,8 @@ machine signed_transitivity_cast_fits(
         dominators: @|check_workspace|::Dominators,
         evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        terminates by evidence.length {
+        terminates by evidence.length
+    {
         transition evidence.length == 0u64 {
             true -> false,
             false -> {
@@ -11175,7 +11281,8 @@ machine signed_transitivity_cast_fits(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -11378,7 +11485,8 @@ machine strict_lt_plus_one_le(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -11456,7 +11564,8 @@ machine field_strict_upper_guard(
         limit: u64
     ) -> bool8
         requires slot <= limit && limit <= program.guards.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> false,
             false -> {
@@ -11508,7 +11617,8 @@ machine u128_exact_fits(
         direct_iv: |cverdict|::Interval,
         depth: u32
     ) -> U128Upper
-        terminates by depth {
+        terminates by depth
+    {
         let max_u128: u128 = 340282366920938463463374607431768211455u128;
         transition direct_iv.known && direct_iv.minimum >= 0i128 && direct_iv.minimum <= direct_iv.maximum {
             true -> U128Upper { known: true, maximum: direct_iv.maximum as u128 },
@@ -11619,7 +11729,8 @@ machine strict_lt_minus_one_ge(
         slot: u64
     ) -> bool8
         requires slot <= branches.length
-        terminates by branches.length - slot {
+        terminates by branches.length - slot
+    {
         transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
@@ -11703,7 +11814,8 @@ machine guard_field_ge_param_unmodified(
         limit: u64
     ) -> bool8
         requires slot <= limit && limit <= program.guards.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> false,
             false -> {
@@ -11753,7 +11865,8 @@ machine disjunctive_u64_add_fits(
     lhs_iv: |cverdict|::Interval,
     rhs_iv: |cverdict|::Interval
 ) -> bool8
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let left_term: ScaledAddTerm = peel_scaled_term(program, verdict, lhs_val, lhs_iv);
     let right_term: ScaledAddTerm = peel_scaled_term(program, verdict, rhs_val, rhs_iv);
     let forward: bool8 = left_term.valid && rhs_iv.known && rhs_iv.minimum >= 0i128 && rhs_iv.maximum <= 18446744073709551615i128 && check_oriented(
@@ -12052,7 +12165,8 @@ machine disjunctive_u64_add_fits(
         slot: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
             true -> false,
             false -> {
@@ -12102,7 +12216,8 @@ machine disjunctive_u64_add_fits(
         slot: u64
     ) -> bool8
         requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
-        terminates by workspace.branches.length - slot {
+        terminates by workspace.branches.length - slot
+    {
         let doms_val: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
         let doms: @|check_workspace|::Dominators = @doms_val;
         transition slot >= workspace.branches.length || (slot >= doms.positive.limit && slot >= doms.negative.limit) {
@@ -12149,7 +12264,8 @@ machine disjunctive_u64_add_fits(
         addend_val: u32,
         addend_max: i128
     ) -> bool8
-        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    {
         let indexed: bool8 = |lpir|::guard_index_ready(program);
         let first: u64 = match indexed {
             true -> |lpir|::first_guard_for_machine(program, machine_idx),

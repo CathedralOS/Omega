@@ -142,7 +142,8 @@ machine same_immutable_value(
     second_val: u32,
     depth: u64
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     let a: u64 = first_val as u64;
     let b: u64 = second_val as u64;
     transition {
@@ -201,7 +202,8 @@ machine edge_contradicts_branch(
     limit: u64
 ) -> bool8
     requires limit <= workspace.branches.length
-    terminates by limit -| slot {
+    terminates by limit -| slot
+{
     transition slot >= limit {
         true -> false,
         false -> {
@@ -284,7 +286,8 @@ machine find_phi_def_join(
     entry_local_slot: u64,
     workspace: @|check_workspace|::MachineCheckWorkspace
 ) -> u64
-    requires mid < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires mid < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let fact: ScalarBranchFact = extract_scalar_branch_fact(target, target_pos);
     let param_id: u64 = match fact.valid && fact.ssa_value != 0u32 {
         true -> |branch_bounds|::unique_immutable_init(program, fact.ssa_value) as u64,
@@ -322,7 +325,8 @@ machine find_correlated_join(
     steps: u64
 ) -> u64
     requires slot < |check_workspace|::MAX_MACHINE_BLOCKS
-    terminates by steps {
+    terminates by steps
+{
     let begin: u64 = |check_workspace|::pred_offsets_at(workspace, slot);
     let end: u64 = |check_workspace|::pred_offsets_at(workspace, slot + 1u64);
     transition {
@@ -358,7 +362,8 @@ machine intersect_feasible_grandparents_into(
 ) -> CorrelatedFacts
     requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
     requires join_dest > 0u64 && join_dest <= |check_workspace|::MAX_MACHINE_BLOCKS
-    terminates by pred_end - edge_index {
+    terminates by pred_end - edge_index
+{
     transition edge_index >= pred_end {
         true -> state,
         false -> {
@@ -440,7 +445,8 @@ machine include_branch_chain_in_place(
     steps: u64
 ) -> bool8
     requires slot < |check_workspace|::MAX_MACHINE_BLOCKS
-    terminates by steps {
+    terminates by steps
+{
     let begin: u64 = |check_workspace|::pred_offsets_at(workspace, slot);
     let end: u64 = |check_workspace|::pred_offsets_at(workspace, slot + 1u64);
     transition {
@@ -482,7 +488,8 @@ machine apply_correlated_join_in_place(
     common: @mutable |dominance|::Scratch,
     workspace: @|check_workspace|::MachineCheckWorkspace
 )
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && join_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && join_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let j_begin: u64 = |check_workspace|::pred_offsets_at(workspace, join_slot);
     let j_end: u64 = |check_workspace|::pred_offsets_at(workspace, join_slot + 1u64);
     transition j_begin >= j_end || j_end > |check_workspace|::MAX_MACHINE_EDGES {
@@ -541,7 +548,8 @@ machine apply_dominating_phi_join_in_place(
     common: @mutable |dominance|::Scratch,
     workspace: @|check_workspace|::MachineCheckWorkspace
 )
-    requires join_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires join_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let j_begin: u64 = |check_workspace|::pred_offsets_at(workspace, join_slot);
     let j_end: u64 = |check_workspace|::pred_offsets_at(workspace, join_slot + 1u64);
     transition j_begin >= j_end || j_end > |check_workspace|::MAX_MACHINE_EDGES {
@@ -589,7 +597,8 @@ machine refine_correlated_dominators_in_place(
     common: @mutable |dominance|::Scratch,
     workspace: @|check_workspace|::MachineCheckWorkspace
 )
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     transition block_local_slot == entry_local_slot || begin >= end || end - begin != 1u64 || begin >= workspace.pred_sources.length || end > |check_workspace|::MAX_MACHINE_EDGES {
         true -> {},
         false -> {
@@ -694,7 +703,8 @@ machine narrow_correlated_locals_step(
     limit: u64
 )
     requires limit <= workspace.branches.length
-    terminates by limit -| slot {
+    terminates by limit -| slot
+{
     transition slot >= limit {
         true -> {},
         false -> {
@@ -781,7 +791,8 @@ machine narrow_phi_local_from_edge(
 ) -> PhiNarrowRange
     requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
     requires join_dest > 0u64 && join_dest <= |check_workspace|::MAX_MACHINE_BLOCKS
-    terminates by pred_end - edge_index {
+    terminates by pred_end - edge_index
+{
     transition edge_index >= pred_end || !acc.ok {
         true -> acc,
         false -> {
@@ -893,7 +904,8 @@ machine narrow_correlated_phi_values(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     states: @mutable |check_workspace|::LocalStateTable
 )
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let begin: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot);
     let end: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot + 1u64);
     transition block_local_slot == entry_local_slot || begin >= end || end - begin != 1u64 || begin >= workspace.pred_sources.length || end > |check_workspace|::MAX_MACHINE_EDGES {
@@ -948,7 +960,8 @@ machine narrow_correlated_phi_values(
         workspace: @|check_workspace|::MachineCheckWorkspace,
         states: @mutable |check_workspace|::LocalStateTable
     )
-        requires mid < |check_workspace|::MAX_MACHINE_BLOCKS && slot < 4294967295u64 {
+        requires mid < |check_workspace|::MAX_MACHINE_BLOCKS && slot < 4294967295u64
+    {
         let rhs: u64 = |value_origins|::unique_store(program, (slot + 1u64) as u32) as u64;
         transition rhs == 0u64 || rhs >(program.inst_count as u64) || rhs > program.insts.length || !|check_workspace|::inst_slot_in_window(
                 workspace,
@@ -1018,7 +1031,8 @@ machine narrow_correlated_phi_values(
         states: @mutable |check_workspace|::LocalStateTable
     )
         requires mid < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= local_end
-        terminates by local_end - slot {
+        terminates by local_end - slot
+    {
         transition slot >= local_end || slot >= program.locals.length {
             true -> {},
             false -> {
@@ -1073,7 +1087,8 @@ machine phi_input(
     param_type: u32,
     edge: u64
 ) -> PhiInput
-    requires join_slot < |check_workspace|::MAX_MACHINE_BLOCKS && edge < |check_workspace|::MAX_MACHINE_EDGES {
+    requires join_slot < |check_workspace|::MAX_MACHINE_BLOCKS && edge < |check_workspace|::MAX_MACHINE_EDGES
+{
     let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
     let global_slot: u64 = block_start +| source;
     transition {
@@ -1138,7 +1153,8 @@ machine collect_bool_phi_leaves(
     pruned: bool8,
     remaining: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0u64 || join_slot >= rows.length || join_slot >= |check_workspace|::MAX_MACHINE_BLOCKS -> 0u64,
         _ -> {
@@ -1261,7 +1277,8 @@ machine narrow_local_by_leaf(
     seed: |cverdict|::Interval,
     workspace: @|check_workspace|::MachineCheckWorkspace
 ) -> |cverdict|::Interval
-    requires leaf_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires leaf_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let pos_lim: u64 = |check_workspace|::dominators_at(workspace, leaf_slot).positive.limit;
     let neg_lim: u64 = |check_workspace|::dominators_at(workspace, leaf_slot).negative.limit;
     let raw_lim: u64 = match pos_lim > neg_lim {
@@ -1292,7 +1309,8 @@ machine narrow_local_by_leaf(
         limit: u64
     ) -> |cverdict|::Interval
         requires leaf_slot < |check_workspace|::MAX_MACHINE_BLOCKS && b_slot <= limit && limit <= workspace.branches.length
-        terminates by limit - b_slot {
+        terminates by limit - b_slot
+    {
         transition b_slot >= limit {
             true -> cur,
             false -> {
@@ -1320,7 +1338,8 @@ machine apply_bool_phi_leaves_to_locals(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     states: @mutable |check_workspace|::LocalStateTable
 )
-    requires local_start <= local_end {
+    requires local_start <= local_end
+{
     scan_locals(program, facts, local_start, local_end, leaves, workspace, states)
 
     machine join_over_leaves(
@@ -1332,7 +1351,8 @@ machine apply_bool_phi_leaves_to_locals(
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
         requires k <= leaves.length
-        terminates by leaves.length - k {
+        terminates by leaves.length - k
+    {
         transition k >= leaves.length {
             true -> acc,
             false -> {
@@ -1362,7 +1382,8 @@ machine apply_bool_phi_leaves_to_locals(
         states: @mutable |check_workspace|::LocalStateTable
     )
         requires slot <= local_end
-        terminates by local_end - slot {
+        terminates by local_end - slot
+    {
         transition slot >= local_end || slot >= program.locals.length {
             true -> {},
             false -> {
@@ -1418,7 +1439,8 @@ machine apply_bool_phi_branch_narrowing(
     states: @mutable |check_workspace|::LocalStateTable
 )
     reaches |vm|::OsPageMemory
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && local_start <= local_end {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && local_start <= local_end
+{
     let fact: ScalarBranchFact = extract_scalar_branch_fact(branch, is_pos);
     let bool_fact: bool8 = fact.valid && fact.op == |lpir|::OP_EQ && (fact.value == 0i128 || fact.value == 1i128) && fact.ssa_value != 0u32;
     let param_id: u64 = match bool_fact {
@@ -1497,7 +1519,8 @@ machine narrow_nested_bool_phi_locals(
     states: @mutable |check_workspace|::LocalStateTable
 )
     reaches |vm|::OsPageMemory
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && local_start <= local_end {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && local_start <= local_end
+{
     transition |check_workspace|::dominators_at(workspace, block_local_slot).correlated {
         true -> {
             let pos_limit: u64 = |check_workspace|::dominators_at(workspace, block_local_slot).positive.limit;
@@ -1583,7 +1606,8 @@ machine narrow_nested_bool_phi_locals(
     )
         reaches |vm|::OsPageMemory
         requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && local_start <= local_end && limit <= workspace.branches.length
-        terminates by limit -| slot {
+        terminates by limit -| slot
+    {
         transition slot >= limit {
             true -> {},
             false -> {
@@ -1642,7 +1666,8 @@ machine narrow_correlated_locals(
     states: @mutable |check_workspace|::LocalStateTable
 )
     reaches |vm|::OsPageMemory
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let s06_dom_block_local_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let local_end: u64 = local_start +| local_count;
     match |check_workspace|::dominators_at(workspace, block_local_slot).correlated {
@@ -1712,7 +1737,8 @@ machine compute_block_dominators_large(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 ) -> bool8
     reaches |vm|::OsPageMemory
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     |dominance|::reset(common);
     compute_block_dominators(program, verdict, block_start, block_local_slot, entry_local_slot, common, workspace);
     publish_dominators(workspace, block_local_slot, common)
@@ -1723,7 +1749,8 @@ machine publish_dominators(
     block_local_slot: u64,
     common: @|dominance|::Scratch
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let current: |check_workspace|::Dominators = |check_workspace|::current_dominators(common);
     !|dominance|::failed(common) && |dominance|::publish(
         @mutable workspace.dominators,
@@ -1766,7 +1793,8 @@ machine compute_block_dominators_into(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 ) -> bool8
     reaches |vm|::OsPageMemory
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     transition block_count > FAST_DOM_BLOCKS || block_local_slot >= FAST_DOM_BLOCKS || entry_local_slot >= FAST_DOM_BLOCKS {
         true -> compute_block_dominators_large(program, verdict, block_start, block_local_slot, entry_local_slot, common, workspace),
         false -> {
@@ -1818,7 +1846,8 @@ machine compute_block_dominators_into(
         end: u64,
         workspace: @|check_workspace|::MachineCheckWorkspace
     ) -> bool8
-        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    {
         transition block_local_slot == entry_local_slot || begin >= end || end - begin != 1u64 || begin >= workspace.pred_sources.length || end > |check_workspace|::MAX_MACHINE_EDGES {
             true -> false,
             false -> {
@@ -1861,7 +1890,8 @@ machine compute_block_dominators_into(
     ) -> FastDom
         requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
         requires destination > 0u64 && destination <= FAST_DOM_BLOCKS
-        terminates by pred_end - edge_index {
+        terminates by pred_end - edge_index
+    {
         transition edge_index < pred_end {
             false -> acc,
             true -> {
@@ -1928,7 +1958,8 @@ machine compute_block_dominators(
     common: @mutable |dominance|::Scratch,
     workspace: @|check_workspace|::MachineCheckWorkspace
 )
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let begin: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot);
     let end: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot + 1u64);
     match block_local_slot != entry_local_slot && begin <= end && end <= |check_workspace|::MAX_MACHINE_EDGES {
@@ -1948,7 +1979,8 @@ machine compute_block_dominators(
     )
         requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
         requires destination > 0 && destination <= |check_workspace|::MAX_MACHINE_BLOCKS
-        terminates by pred_end - edge_index {
+        terminates by pred_end - edge_index
+    {
         transition edge_index < pred_end {
             false -> {},
             true -> {
@@ -2009,7 +2041,8 @@ machine visible_definition(
     slot: u64,
     block_id: u32
 ) -> u32
-    requires slot < |lpir|::MAX_LOWERED_INSTS {
+    requires slot < |lpir|::MAX_LOWERED_INSTS
+{
     match |check_workspace|::val_retired_in_at(workspace, slot) == block_id {
         true -> 0,
         false -> |check_workspace|::val_def_block_at(workspace, slot)
@@ -2026,7 +2059,8 @@ machine check_ssa_use(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires current_block_local < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires current_block_local < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let value: u64 = value_id as u64;
     match workspace.loan_count != 0 && value > 0 && value <= |lpir|::MAX_LOWERED_INSTS && |check_workspace|::inst_slot_in_window(workspace, value - 1)
             && |check_workspace|::first_use_at(workspace, value - 1) == 0 {
@@ -2080,7 +2114,8 @@ machine check_ssa_use_at_terminator(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires current_block_local < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires current_block_local < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let value: u64 = value_id as u64;
     match value > 0 && |check_workspace|::val_write_only_at(workspace, value - 1) {
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, 0, value_id),
@@ -2120,7 +2155,8 @@ machine record_block_join_history(
     order: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let expected: u32 = (|lpir|::MAX_LOWERED_INSTS + block_local_slot + 1u64) as u32;
     let begin: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot);
     let end: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot + 1u64);
@@ -2138,7 +2174,8 @@ machine record_block_join_history(
         end: u64
     ) -> bool8
         requires edge <= end
-        terminates by end - edge {
+        terminates by end - edge
+    {
         transition edge == end {
             true -> true,
             false -> {
@@ -2178,7 +2215,8 @@ machine push_reach_preds(
     requires tail <= queue.length && edge <= end && end <= workspace.pred_sources.length
     requires visited.length == queue.length && queue.length <= |check_workspace|::MAX_MACHINE_BLOCKS
     ensures result >= tail
-    terminates by end - edge {
+    terminates by end - edge
+{
     transition edge == end {
         true -> tail,
         false -> {
@@ -2208,7 +2246,8 @@ machine walk_block_reaches(
     tail: u64
 ) -> u8
     requires head <= tail && tail <= queue.length && visited.length == queue.length && queue.length <= |check_workspace|::MAX_MACHINE_BLOCKS
-    terminates by queue.length - head {
+    terminates by queue.length - head
+{
     transition head == tail {
         true -> 0u8,
         false -> {
@@ -2245,7 +2284,8 @@ machine block_reaches_large(
     enter: u8
 ) -> bool8
     requires target_block < |check_workspace|::MAX_MACHINE_BLOCKS && start_block < |check_workspace|::MAX_MACHINE_BLOCKS && enter <= 1u8
-    terminates by 1u8 - enter {
+    terminates by 1u8 - enter
+{
     transition enter == 0u8 {
         true -> block_reaches_large(workspace, target_block, start_block, 1u8),
         false -> {
@@ -2299,7 +2339,8 @@ machine block_reaches(
     target_block: u64,
     start_block: u64
 ) -> bool8
-    requires target_block < |check_workspace|::MAX_MACHINE_BLOCKS && start_block < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires target_block < |check_workspace|::MAX_MACHINE_BLOCKS && start_block < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     transition target_block < SMALL_REACH_BLOCKS && start_block < SMALL_REACH_BLOCKS {
         false -> block_reaches_large(workspace, target_block, start_block, 0u8),
         true -> {
@@ -2322,7 +2363,8 @@ machine moved_on_path(
     slot: u64,
     current_block_local: u64
 ) -> bool8
-    requires slot < |lpir|::MAX_LOWERED_INSTS && current_block_local < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires slot < |lpir|::MAX_LOWERED_INSTS && current_block_local < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let moved: bool8 = |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32;
     transition moved {
         false -> false,
