@@ -6784,3 +6784,60 @@ public machine test_zero_subrange_field_no_wrap_source_twins()
         }
     };
 }
+
+public machine test_alpha_entry_and_line_span_source_twins()
+    satisfies Stage0506PreconditionAndZeroLocalTests::run
+    crashes? Trap
+{
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage06Workspace = move work_init;
+
+            // 1. Positive: `collect_anonymous_package_in` shape - immutable local `@mutable [u64]` slice,
+            //    dominating `||` guard, mutable copy updating unrelated fields, untouched field passed to callee.
+            let positive_alpha_entry: @[u8] = "public data CollectState [copy] { cursor: u64; file_count: u64; member_count: u64; } machine borrow_slice(seed: @mutable [u64]) -> @mutable [u64] reaches none { seed } machine collect_snapshots(catalog: @mutable [u64], members: @mutable [u64], state: CollectState) -> u64 requires state.file_count <= catalog.length && state.member_count <= members.length reaches none { state.cursor } public machine driver(seed_catalog: @mutable [u64], seed_members: @mutable [u64], current: CollectState, next_cursor: u64) -> u64 reaches none { let catalog_slice: @mutable [u64] = borrow_slice(seed_catalog); let members_slice: @mutable [u64] = borrow_slice(seed_members); let outcome: u64 = match current.file_count > catalog_slice.length || current.member_count > members_slice.length { true -> current.cursor, false -> { mutable initial: CollectState = current; initial.cursor = next_cursor; collect_snapshots(catalog_slice, members_slice, initial) } }; outcome }";
+            check(|envelope|::parse_through_check_text(positive_alpha_entry, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+            // Negative twin 1: omit `current.file_count > catalog_slice.length` from the guard -> refused PRECONDITION.
+            let negative_alpha_missing_guard: @[u8] = "public data CollectState [copy] { cursor: u64; file_count: u64; member_count: u64; } machine borrow_slice(seed: @mutable [u64]) -> @mutable [u64] reaches none { seed } machine collect_snapshots(catalog: @mutable [u64], members: @mutable [u64], state: CollectState) -> u64 requires state.file_count <= catalog.length && state.member_count <= members.length reaches none { state.cursor } public machine driver(seed_catalog: @mutable [u64], seed_members: @mutable [u64], current: CollectState, next_cursor: u64) -> u64 reaches none { let catalog_slice: @mutable [u64] = borrow_slice(seed_catalog); let members_slice: @mutable [u64] = borrow_slice(seed_members); let outcome: u64 = match current.member_count > members_slice.length { true -> current.cursor, false -> { mutable initial: CollectState = current; initial.cursor = next_cursor; collect_snapshots(catalog_slice, members_slice, initial) } }; outcome }";
+            check(|envelope|::parse_through_check_text(negative_alpha_missing_guard, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+            // Negative twin 2: overwrite `initial.file_count` after copying -> refused PRECONDITION.
+            let negative_alpha_overwritten_field: @[u8] = "public data CollectState [copy] { cursor: u64; file_count: u64; member_count: u64; } machine borrow_slice(seed: @mutable [u64]) -> @mutable [u64] reaches none { seed } machine collect_snapshots(catalog: @mutable [u64], members: @mutable [u64], state: CollectState) -> u64 requires state.file_count <= catalog.length && state.member_count <= members.length reaches none { state.cursor } public machine driver(seed_catalog: @mutable [u64], seed_members: @mutable [u64], current: CollectState, next_cursor: u64) -> u64 reaches none { let catalog_slice: @mutable [u64] = borrow_slice(seed_catalog); let members_slice: @mutable [u64] = borrow_slice(seed_members); let outcome: u64 = match current.file_count > catalog_slice.length || current.member_count > members_slice.length { true -> current.cursor, false -> { mutable initial: CollectState = current; initial.file_count = next_cursor; collect_snapshots(catalog_slice, members_slice, initial) } }; outcome }";
+            check(|envelope|::parse_through_check_text(negative_alpha_overwritten_field, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+            // 2. Positive: `find_line_span` shape (`raw_end >= start && raw_end <= text.length`) and reversed operand order.
+            let positive_line_span: @[u8] = "public machine find_line_span(text: @[u8], start: u64, raw_end: u64) -> u64 requires start <= text.length reaches none { let line_end: u64 = match raw_end >= start && raw_end <= text.length { true -> raw_end, false -> text.length }; let raw_line: @[u8] = @text[start..line_end]; raw_line.length }";
+            check(|envelope|::parse_through_check_text(positive_line_span, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+            let positive_line_span_reversed: @[u8] = "public machine find_line_span_rev(text: @[u8], start: u64, raw_end: u64) -> u64 requires start <= text.length reaches none { let line_end: u64 = match raw_end <= text.length && raw_end >= start { true -> raw_end, false -> text.length }; let raw_line: @[u8] = @text[start..line_end]; raw_line.length }";
+            check(|envelope|::parse_through_check_text(positive_line_span_reversed, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+            // Negative twin 3: omit `raw_end >= start` -> refused INDEX_OUT_OF_BOUNDS.
+            let negative_line_span_no_ge: @[u8] = "public machine bad_line_span_no_ge(text: @[u8], start: u64, raw_end: u64) -> u64 requires start <= text.length reaches none { let line_end: u64 = match raw_end <= text.length { true -> raw_end, false -> text.length }; let raw_line: @[u8] = @text[start..line_end]; raw_line.length }";
+            check(|envelope|::parse_through_check_text(negative_line_span_no_ge, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+            // Negative twin 4: omit `requires start <= text.length` -> refused INDEX_OUT_OF_BOUNDS.
+            let negative_line_span_no_req: @[u8] = "public machine bad_line_span_no_req(text: @[u8], start: u64, raw_end: u64) -> u64 reaches none { let line_end: u64 = match raw_end >= start && raw_end <= text.length { true -> raw_end, false -> text.length }; let raw_line: @[u8] = @text[start..line_end]; raw_line.length }";
+            check(|envelope|::parse_through_check_text(negative_line_span_no_req, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+            // 3. Positive: recursive `find_line_span` combining `@text[start..line_end]` and `terminates by text.length - start` with `line_end + 1u64`.
+            let positive_recursive_line_span: @[u8] = "public data FindOutcome [copy] { case NotFound; case Found(index: u64); } machine find_byte_from(bytes: @[u8], target: u8, start: u64) -> FindOutcome requires start <= bytes.length reaches none { FindOutcome::NotFound } public machine find_line_span(text: @[u8], start: u64) -> u64 requires start <= text.length terminates by text.length - start reaches none { let outcome: u64 = match start >= text.length { true -> 0u64, false -> { let raw_end: u64 = match find_byte_from(text, 10u8, start) { FindOutcome::Found { index } -> index, FindOutcome::NotFound -> text.length }; let line_end: u64 = match raw_end >= start && raw_end <= text.length { true -> raw_end, false -> text.length }; let raw_line: @[u8] = @text[start..line_end]; match line_end < text.length { true -> find_line_span(text, line_end + 1u64), false -> raw_line.length } } }; outcome }";
+            check(|envelope|::parse_through_check_text(positive_recursive_line_span, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+            // Negative twin 5: recursive call passes `line_end` (no `+ 1u64` progress) -> refused UNRANKED_CYCLE.
+            let negative_recursive_no_step: @[u8] = "public data FindOutcome [copy] { case NotFound; case Found(index: u64); } machine find_byte_from(bytes: @[u8], target: u8, start: u64) -> FindOutcome requires start <= bytes.length reaches none { FindOutcome::NotFound } public machine bad_line_span_no_step(text: @[u8], start: u64) -> u64 requires start <= text.length terminates by text.length - start reaches none { let outcome: u64 = match start >= text.length { true -> 0u64, false -> { let raw_end: u64 = match find_byte_from(text, 10u8, start) { FindOutcome::Found { index } -> index, FindOutcome::NotFound -> text.length }; let line_end: u64 = match raw_end >= start && raw_end <= text.length { true -> raw_end, false -> text.length }; let raw_line: @[u8] = @text[start..line_end]; match line_end < text.length { true -> bad_line_span_no_step(text, line_end), false -> raw_line.length } } }; outcome }";
+            check(|envelope|::parse_through_check_text(negative_recursive_no_step, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+
+            |envelope|::stage06_workspace_release(move work);
+        }
+    };
+}

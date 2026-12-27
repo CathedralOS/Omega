@@ -2122,7 +2122,8 @@ machine compare_with_dominators(
                 false -> Comparison::Unknown
             }
         },
-        same_bounded_dist -> bounded_distance_decreases(workspace, program, facts, verdict, block_slot, source, target, call, |ir|::args_at(program, argument)),
+        same_bounded_dist ->
+            bounded_distance_decreases(workspace, program, facts, verdict, caller, owner, block_slot, source, target, call, |ir|::args_at(program, argument)),
         same_fixed_dist -> fixed_distance_decreases(workspace, program, facts, verdict, block_slot, source, |ir|::args_at(program, argument)),
         _ -> Comparison::Unknown
     };
@@ -2202,6 +2203,8 @@ machine compare_with_dominators(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checked|::CheckedProgramVerdict,
+        caller: u64,
+        owner: |ir|::LoweredMachine,
         block_slot: u64,
         source: Rank,
         target: Rank,
@@ -2258,9 +2261,303 @@ machine compare_with_dominators(
                     source,
                     arg_val
                 );
-                match by_grows || by_sub_branch {
+                let by_join_grows: bool8 = !by_grows && !by_sub_branch && same_upper && (source.positive_distance || next_le_upper) && source.carrier == |types|::TYPE_U64
+                    && source.scale == 1u64 && source.offset == 0u64 && caller < 4294967295u64 && scalar_join_grows_above_rank(
+                    workspace,
+                    program,
+                    facts,
+                    verdict,
+                    (caller + 1u64) as u32,
+                    owner,
+                    source,
+                    arg_val
+                );
+                match by_grows || by_sub_branch || by_join_grows {
                     true -> Comparison::Decreasing,
                     false -> Comparison::Unknown
+                }
+            }
+        };
+        outcome
+    }
+
+    machine value_at_least_one(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checked|::CheckedProgramVerdict,
+        value_id: u32
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+        let id: u64 = match unwrapped != 0u32 {
+            true -> unwrapped as u64,
+            false -> value_id as u64
+        };
+        let raw_id: u64 = value_id as u64;
+        let const_positive: bool8 = id > 0u64 && id <= program.insts.length && |ir|::insts_at(program, id - 1u64).op == |ir|::OP_CONST_UINT && |ir|::insts_at(
+            program,
+            id - 1u64
+        ).type_id == |types|::TYPE_U64 && |ir|::insts_at(program, id - 1u64).imm_u64 >= 1u64;
+        let range_positive: bool8 = raw_id > 0u64 && raw_id <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(verdict, raw_id - 1u64)
+            && |checked|::value_range_at(verdict, raw_id - 1u64).minimum >= 1i128;
+        const_positive || range_positive
+    }
+
+    machine entry_guard_proves_rank_le_upper(
+        program: @|ir|::LoweredProgram,
+        caller_id: u32,
+        rank_local: u32,
+        upper_local: u32,
+        upper_is_length: bool8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 || remaining > program.guards.length {
+            true -> false,
+            false -> {
+                let guard: |ir|::EntryGuard = |ir|::guards_at(program, remaining - 1u64);
+                let hit: bool8 = guard.machine_id == caller_id && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
+                    |ir|::ScalarGuard::LengthBound { value, collection,.. } ->
+                        upper_is_length && value.local == rank_local && value.field == 0u32 && !value.is_length && collection.local == upper_local
+                            && collection.field == 0u32 && !collection.is_length,
+                    |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        upper_prefix == 0u32 && lower.local == rank_local && lower.field == 0u32 && !lower.is_length && upper.local == upper_local
+                            && upper.field == 0u32 && upper.is_length == upper_is_length,
+                    _ -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> entry_guard_proves_rank_le_upper(program, caller_id, rank_local, upper_local, upper_is_length, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine join_arms_satisfy_rank_lower(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checked|::CheckedProgramVerdict,
+        caller_id: u32,
+        owner: |ir|::LoweredMachine,
+        source: Rank,
+        join_val: u32,
+        require_strict: bool8
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, join_val);
+        let id: u64 = match unwrapped != 0u32 {
+            true -> unwrapped as u64,
+            false -> join_val as u64
+        };
+        let outcome: bool8 = match id == 0u64 || id > program.insts.length || !|check_workspace|::inst_slot_in_window(workspace, id - 1u64) || |ir|::insts_at(
+                program,
+                id - 1u64
+            ).op != |ir|::OP_BLOCK_PARAM || |ir|::insts_at(program, id - 1u64).type_id != |types|::TYPE_U64 {
+            true -> false,
+            false -> {
+                let def_block: u64 = |check_workspace|::val_def_block_at(workspace, id - 1u64) as u64;
+                match def_block == 0u64 || def_block >(owner.block_count as u64) || def_block >= workspace.pred_offsets.length {
+                    true -> false,
+                    false -> {
+                        let pred_start: u64 = |check_workspace|::pred_offsets_at(workspace, def_block - 1u64);
+                        let pred_end: u64 = |check_workspace|::pred_offsets_at(workspace, def_block);
+                        match pred_start >= pred_end || pred_end > workspace.pred_sources.length {
+                            true -> false,
+                            false -> {
+                                let entry_le_upper: bool8 = !require_strict && (|call_preconditions|::inherited_comparison(
+                                    program,
+                                    caller_id,
+                                    |types|::TYPE_U64,
+                                    |ir|::ParameterRelation::LessOrEqual,
+                                    source.local,
+                                    false,
+                                    source.upper_local,
+                                    source.upper_is_length
+                                ) || |call_preconditions|::inherited_comparison(
+                                    program,
+                                    caller_id,
+                                    |types|::TYPE_U64,
+                                    |ir|::ParameterRelation::Less,
+                                    source.local,
+                                    false,
+                                    source.upper_local,
+                                    source.upper_is_length
+                                ) || entry_guard_proves_rank_le_upper(
+                                    program,
+                                    caller_id,
+                                    source.local,
+                                    source.upper_local,
+                                    source.upper_is_length,
+                                    program.guard_count
+                                ));
+                                scan_join_arms(
+                                    workspace,
+                                    program,
+                                    facts,
+                                    verdict,
+                                    owner,
+                                    source,
+                                    id,
+                                    require_strict,
+                                    entry_le_upper,
+                                    pred_start,
+                                    pred_end,
+                                    false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine scan_join_arms(
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            program: @|ir|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            verdict: @|checked|::CheckedProgramVerdict,
+            owner: |ir|::LoweredMachine,
+            source: Rank,
+            param_id: u64,
+            require_strict: bool8,
+            entry_le_upper: bool8,
+            edge: u64,
+            end: u64,
+            saw_live: bool8
+        ) -> bool8
+            requires edge <= end && end <= workspace.pred_sources.length
+            terminates by end - edge
+        {
+            let outcome: bool8 = match edge == end {
+                true -> saw_live,
+                false -> {
+                    let src_local: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+                    let src_abs: u64 = (owner.block_start as u64) +| src_local;
+                    match {
+                        src_local >= (owner.block_count as u64) || src_local >= workspace.normal_exit.length || src_local >= workspace.dominators.length || src_abs >= program.blocks.length ->
+                            false,
+                        !|check_workspace|::normal_exit_at(workspace, src_local) ->
+                            scan_join_arms(
+                                workspace,
+                                program,
+                                facts,
+                                verdict,
+                                owner,
+                                source,
+                                param_id,
+                                require_strict,
+                                entry_le_upper,
+                                edge + 1u64,
+                                end,
+                                saw_live
+                            ),
+                        _ -> {
+                            let jump: |ir|::LoweredBlock = |ir|::blocks_at(program, src_abs);
+                            let valid_jump: bool8 = jump.terminator_kind == |ir|::TERM_JUMP && jump.term_val_a != 0u32 && (jump.term_val_a as u64) < param_id;
+                            let arm_ok: bool8 = match valid_jump {
+                                false -> false,
+                                true -> {
+                                    let src_dom: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, src_local);
+                                    let cur_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: source.local, .. };
+                                    let direct_arm: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, jump.term_val_a);
+                                    let arm_op: |branch_bounds|::Operand = match direct_arm.local != 0u32 {
+                                        true -> direct_arm,
+                                        false -> |branch_bounds|::affine_operand(program, facts, verdict, jump.term_val_a)
+                                    };
+                                    let arm_order: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        |check_workspace|::branches_slice(workspace),
+                                        @src_dom.positive,
+                                        @src_dom.negative,
+                                        cur_op,
+                                        arm_op
+                                    );
+                                    match require_strict {
+                                        true -> arm_order.less && !arm_order.equal && !arm_order.greater,
+                                        false ->
+                                            (!arm_order.greater && (arm_order.less || arm_order.equal)) || (entry_le_upper && arm_op.local == source.upper_local
+                                                && arm_op.delta >= 0i128)
+                                    }
+                                }
+                            };
+                            match arm_ok {
+                                false -> false,
+                                true ->
+                                    scan_join_arms(
+                                        workspace,
+                                        program,
+                                        facts,
+                                        verdict,
+                                        owner,
+                                        source,
+                                        param_id,
+                                        require_strict,
+                                        entry_le_upper,
+                                        edge + 1u64,
+                                        end,
+                                        true
+                                    )
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine scalar_join_grows_above_rank(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checked|::CheckedProgramVerdict,
+        caller_id: u32,
+        owner: |ir|::LoweredMachine,
+        source: Rank,
+        arg_val: u32
+    ) -> bool8 {
+        let direct_strict: bool8 = join_arms_satisfy_rank_lower(workspace, program, facts, verdict, caller_id, owner, source, arg_val, true);
+        let outcome: bool8 = match direct_strict {
+            true -> true,
+            false -> {
+                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, arg_val);
+                let add_id: u64 = match unwrapped != 0u32 {
+                    true -> unwrapped as u64,
+                    false -> arg_val as u64
+                };
+                match add_id == 0u64 || add_id > program.insts.length {
+                    true -> false,
+                    false -> {
+                        let add_inst: |ir|::LoweredInst = |ir|::insts_at(program, add_id - 1u64);
+                        match add_inst.type_id == |types|::TYPE_U64 && increasing_add(verdict, add_inst, add_id - 1u64) {
+                            false -> false,
+                            true ->
+                                (value_at_least_one(program, verdict, add_inst.arg_b) && join_arms_satisfy_rank_lower(
+                                    workspace,
+                                    program,
+                                    facts,
+                                    verdict,
+                                    caller_id,
+                                    owner,
+                                    source,
+                                    add_inst.arg_a,
+                                    false
+                                )) || (value_at_least_one(program, verdict, add_inst.arg_a) && join_arms_satisfy_rank_lower(
+                                    workspace,
+                                    program,
+                                    facts,
+                                    verdict,
+                                    caller_id,
+                                    owner,
+                                    source,
+                                    add_inst.arg_b,
+                                    false
+                                ))
+                        }
+                    }
                 }
             }
         };

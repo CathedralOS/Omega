@@ -57,7 +57,7 @@ machine proves_record(
         goal.owner >= program.machines.length || goal.owner >= (program.machine_count as u64) -> false,
         _ -> {
             let owner: |ir|::LoweredMachine = |ir|::machines_at(program, goal.owner);
-            let in_scope: bool8 = match allow_local_limit && !goal.value_param_is_length {
+            let in_scope: bool8 = match allow_local_limit {
                 true -> param >(owner.local_start as u64) && param <= (owner.local_start as u64) + (owner.local_count as u64) && param <= program.locals.length,
                 false -> param >(owner.param_start as u64) && param <= (owner.param_start as u64) + (owner.param_count as u64) && param <= program.locals.length
             };
@@ -70,7 +70,8 @@ machine proves_record(
                         true -> {
                             let ref_kind: u8 = |types|::type_kind(@facts.pool, limit.type_id as u32);
                             let elem_kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, limit.type_id as u32));
-                            limit.is_param && ref_kind == |types|::TY_KIND_REFERENCE && (elem_kind == |types|::TY_KIND_SLICE || elem_kind == |types|::TY_KIND_ARRAY)
+                            (limit.is_param || (allow_local_limit && !limit.is_mutable)) && ref_kind == |types|::TY_KIND_REFERENCE && (elem_kind == |types|::TY_KIND_SLICE
+                                || elem_kind == |types|::TY_KIND_ARRAY)
                         },
                         false -> (limit.is_param || allow_local_limit) && !limit.is_mutable && limit.type_id == |types|::TYPE_U64
                     }
@@ -169,7 +170,7 @@ machine argument_bound(
             };
             goal.prefix_offsets[0] = field - 1;
             // A missing argument binding must never be treated as a constant zero.
-            param != 0 && proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id as u32, !length)
+            param != 0 && proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id as u32, true)
         }
     };
     outcome
@@ -382,7 +383,27 @@ machine visit(
                                 true -> |records|::input_bound(program, facts, id as u32, projected_goal),
                                 false -> |records|::constant_input_bound(program, facts, id as u32, projected_goal)
                             };
-                            match param_ok {
+                            let branch_ok: bool8 = match !param_ok && !goal.strict && goal.value_param != 0u32 && item.block_local < workspace.dominators.length
+                                    && item.field < 4294967295u32 && goal.owner < 4294967295u64 {
+                                false -> false,
+                                true -> {
+                                    let item_dom: |flow|::Dominators = |flow|::dominators_at(workspace, item.block_local);
+                                    |records|::proves_by_local(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        (goal.owner + 1u64) as u32,
+                                        id as u32,
+                                        item.field + 1u32,
+                                        goal.value_param,
+                                        goal.value_param_is_length,
+                                        |flow|::branches_slice(workspace),
+                                        @item_dom.positive,
+                                        @item_dom.negative
+                                    )
+                                }
+                            };
+                            match param_ok || branch_ok {
                                 true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
                                 false -> false
                             }
