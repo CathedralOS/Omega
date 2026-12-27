@@ -1,0 +1,1425 @@
+// Interprocedural register allocation (`allocate_ipra`) integration for Stage 03
+// `allocate_native_pipeline`.
+//
+// Owns dynamic page-backed call-graph ordering, finalized callee clobber
+// recording, and per-call-site pool-mask refinement. Every ambiguity (external
+// calls, byte-sequence equality, recursive SCCs, self-loops, unseen/failed
+// callees, duplicate machine IDs, out-of-bounds spans, or allocation failure)
+// fails closed to full ABI caller-saved clobbers.
+
+use {allocate_ipra}/ipra.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/pages.omg as vm_pages;
+
+const MAX_U32_U64: u64 = 4294967295u64;
+const UNIT_TABLE_LEN: u64 = 64u64;
+
+public data CallClobberQuery [copy] {
+    refined: bool8;
+    pool_clobber_mask: u64;
+}
+
+public machine empty_call_clobber_query(
+) -> CallClobberQuery {
+    CallClobberQuery { refined: false, pool_clobber_mask: 0u64 }
+}
+
+public data IpraWorkspace {
+    order_buf: |vm_pages|::PageBuffer<|ipra|::CallGraphOrderEntry>;
+    table_buf: |vm_pages|::PageBuffer<|ipra|::CalleeClobberRow>;
+}
+
+public data IpraWorkspaceOutcome {
+    case Ready(workspace: IpraWorkspace);
+    case Failed;
+}
+
+public machine allocate_ipra_workspace(
+    enabled: bool8,
+    node_count: u64
+) -> IpraWorkspaceOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: IpraWorkspaceOutcome = match enabled && node_count >= 2u64 {
+        false -> IpraWorkspaceOutcome::Failed,
+        true ->
+            match |vm_pages|::allocate_zeroed::<|ipra|::CallGraphOrderEntry>(node_count) {
+                |vm_pages|::ZeroedAllocation::Failed -> IpraWorkspaceOutcome::Failed,
+                |vm_pages|::ZeroedAllocation::Ready { storage as order_storage } -> {
+                    mutable order_buf: |vm_pages|::PageBuffer<|ipra|::CallGraphOrderEntry> = move order_storage;
+                    match |vm_pages|::allocate_zeroed::<|ipra|::CalleeClobberRow>(node_count) {
+                        |vm_pages|::ZeroedAllocation::Failed -> {
+                            |vm_pages|::release_plain::<|ipra|::CallGraphOrderEntry>(move order_buf);
+                            IpraWorkspaceOutcome::Failed
+                        },
+                        |vm_pages|::ZeroedAllocation::Ready { storage as table_storage } -> {
+                            IpraWorkspaceOutcome::Ready {
+                                workspace: IpraWorkspace { order_buf: move order_buf, table_buf: move table_storage }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine release_ipra_workspace(
+    workspace: IpraWorkspace
+)
+    reaches |vm|::OsPageMemory
+{
+    |vm_pages|::release_plain::<|ipra|::CalleeClobberRow>(move workspace.table_buf);
+    |vm_pages|::release_plain::<|ipra|::CallGraphOrderEntry>(move workspace.order_buf);
+}
+
+machine unit_mask_from_preg(
+    mask: |ipra|::UnitMask128,
+    preg: u8
+) -> |ipra|::UnitMask128 {
+    let outcome: |ipra|::UnitMask128 = match (preg as u64) < UNIT_TABLE_LEN {
+        true -> |ipra|::unit_mask_insert(mask, preg as u16),
+        false -> mask
+    };
+    outcome
+}
+
+machine pool_units_mask(
+    pool_reg_codes: @[u8],
+    pool_is_callee_saved: @[bool8],
+    pool_len: u64,
+    want_callee_saved: bool8,
+    include_both: bool8,
+    slot: u64,
+    acc: |ipra|::UnitMask128
+) -> |ipra|::UnitMask128
+    requires slot <= pool_len && pool_len <= pool_reg_codes.length && pool_len <= pool_is_callee_saved.length
+    terminates by pool_len - slot
+{
+    let outcome: |ipra|::UnitMask128 = match slot < pool_len {
+        false -> acc,
+        true -> {
+            let take: bool8 = include_both || (pool_is_callee_saved[slot] == want_callee_saved);
+            let next_acc: |ipra|::UnitMask128 = match take {
+                true -> unit_mask_from_preg(acc, pool_reg_codes[slot]),
+                false -> acc
+            };
+            pool_units_mask(pool_reg_codes, pool_is_callee_saved, pool_len, want_callee_saved, include_both, slot + 1u64, next_acc)
+        }
+    };
+    outcome
+}
+
+machine pool_used_units_mask(
+    pool_reg_codes: @[u8],
+    pool_in_use_by_vreg: @[u64],
+    pool_len: u64,
+    slot: u64,
+    acc: |ipra|::UnitMask128
+) -> |ipra|::UnitMask128
+    requires slot <= pool_len && pool_len <= pool_reg_codes.length && pool_len <= pool_in_use_by_vreg.length
+    terminates by pool_len - slot
+{
+    let outcome: |ipra|::UnitMask128 = match slot < pool_len {
+        false -> acc,
+        true -> {
+            let next_acc: |ipra|::UnitMask128 = match pool_in_use_by_vreg[slot] != 0u64 {
+                true -> unit_mask_from_preg(acc, pool_reg_codes[slot]),
+                false -> acc
+            };
+            pool_used_units_mask(pool_reg_codes, pool_in_use_by_vreg, pool_len, slot + 1u64, next_acc)
+        }
+    };
+    outcome
+}
+
+machine unit_mask_to_pool_bits(
+    units: |ipra|::UnitMask128,
+    pool_reg_codes: @[u8],
+    pool_len: u64,
+    slot: u64,
+    bits: u64
+) -> u64
+    requires slot <= pool_len && pool_len <= 64u64 && pool_len <= pool_reg_codes.length
+    terminates by pool_len - slot
+{
+    let outcome: u64 = match slot < pool_len {
+        false -> bits,
+        true -> {
+            let preg: u16 = pool_reg_codes[slot] as u16;
+            let next_bits: u64 = match |ipra|::unit_mask_contains(units, preg) {
+                true -> bits | (1u64 << slot),
+                false -> bits
+            };
+            unit_mask_to_pool_bits(units, pool_reg_codes, pool_len, slot + 1u64, next_bits)
+        }
+    };
+    outcome
+}
+
+machine return_reg_units(
+    target_arch: u8,
+    has_low: bool8,
+    has_high: bool8,
+    high_scratch: u8
+) -> |ipra|::UnitMask128 {
+    let empty: |ipra|::UnitMask128 = |ipra|::unit_mask_empty();
+    let outcome: |ipra|::UnitMask128 = match target_arch == |selected_ir|::SEL_ARCH_X86_64 {
+        true -> {
+            let with_low: |ipra|::UnitMask128 = match has_low {
+                true -> unit_mask_from_preg(empty, 0u8),
+                false -> empty
+            };
+            match has_high {
+                true -> unit_mask_from_preg(unit_mask_from_preg(with_low, 2u8), high_scratch),
+                false -> with_low
+            }
+        },
+        false ->
+            match target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                true -> {
+                    let with_low: |ipra|::UnitMask128 = match has_low {
+                        true -> unit_mask_from_preg(empty, 0u8),
+                        false -> empty
+                    };
+                    match has_high {
+                        true -> unit_mask_from_preg(unit_mask_from_preg(with_low, 1u8), high_scratch),
+                        false -> with_low
+                    }
+                },
+                false -> empty
+            }
+    };
+    outcome
+}
+
+machine add_arg_bank_units(
+    registers: @[u8],
+    count: u64,
+    index: u64,
+    acc: |ipra|::UnitMask128
+) -> |ipra|::UnitMask128
+    requires index <= count && count <=
+    registers.length
+    terminates by count - index
+{
+    let outcome: |ipra|::UnitMask128 = match index < count {
+        false -> acc,
+        true -> add_arg_bank_units(registers, count, index + 1u64, unit_mask_from_preg(acc, registers[index]))
+    };
+    outcome
+}
+
+machine call_site_implicit_units(
+    target_arch: u8,
+    scalar_calls: @|bound_ir|::ScalarCallLayout,
+    hidden_result_register: u8,
+    spills: |bound_ir|::SpillRegisters,
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> |ipra|::UnitMask128 {
+    let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank($scalar_calls, target_arch, inst.result_storage_bytes != 0u16);
+    let arg_count: u64 = inst.arguments.count as u64;
+    let reg_args: u64 = match arg_count >(bank.register_count as u64) {
+        true -> bank.register_count as u64,
+        false -> arg_count
+    };
+    let clamped_args: u64 = match reg_args > bank.registers.length {
+        true -> bank.registers.length,
+        false -> reg_args
+    };
+    let with_args: |ipra|::UnitMask128 = add_arg_bank_units(@bank.registers[..], clamped_args, 0u64, |ipra|::unit_mask_empty());
+    let with_hidden: |ipra|::UnitMask128 = match inst.result_storage_bytes != 0u16 {
+        true -> unit_mask_from_preg(with_args, hidden_result_register),
+        false -> with_args
+    };
+    let with_ret: |ipra|::UnitMask128 = |ipra|::unit_mask_union(
+        with_hidden,
+        return_reg_units(target_arch, inst.destination_vreg != 0u16, inst.high_result_vreg != 0u16, spills.right)
+    );
+    let with_arm_arg_stage: |ipra|::UnitMask128 = match target_arch == |selected_ir|::SEL_ARCH_AARCH64 && arg_count > 0u64 {
+        true -> unit_mask_from_preg(with_ret, spills.left),
+        false -> with_ret
+    };
+    with_arm_arg_stage
+}
+
+machine find_callee_row(
+    table: @[|ipra|::CalleeClobberRow],
+    table_len: u64,
+    callee_id: u32,
+    index: u64
+) -> u64
+    requires table_len <= table.length && index <= table_len
+    terminates by table_len - index
+{
+    let outcome: u64 = match index < table_len {
+        false -> table_len,
+        true ->
+            match table[index].callee_id == callee_id {
+                true -> index,
+                false -> find_callee_row(table, table_len, callee_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine lookup_refined_call_clobbers(
+    ipra_active: bool8,
+    target_arch: u8,
+    scalar_calls: @|bound_ir|::ScalarCallLayout,
+    hidden_result_register: u8,
+    spills: |bound_ir|::SpillRegisters,
+    pool_reg_codes: @[u8],
+    pool_is_callee_saved: @[bool8],
+    pool_len: u64,
+    table: @[|ipra|::CalleeClobberRow],
+    table_len: u64,
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> CallClobberQuery
+    requires pool_len <= 64u64 && pool_len <= pool_reg_codes.length && pool_len <= pool_is_callee_saved.length && table_len <= table.length
+{
+    let outcome: CallClobberQuery = match {
+        !ipra_active -> empty_call_clobber_query(),
+        target_arch != |selected_ir|::SEL_ARCH_X86_64 && target_arch != |selected_ir|::SEL_ARCH_AARCH64 -> empty_call_clobber_query(),
+        inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT -> empty_call_clobber_query(),
+        inst.call_target_id > MAX_U32_U64 -> empty_call_clobber_query(),
+        _ -> {
+            let hit: u64 = find_callee_row(table, table_len, inst.call_target_id as u32, 0u64);
+            match hit >= table_len {
+                true -> empty_call_clobber_query(),
+                false -> {
+                    let all_pool: |ipra|::UnitMask128 = pool_units_mask(
+                        pool_reg_codes,
+                        pool_is_callee_saved,
+                        pool_len,
+                        false,
+                        true,
+                        0u64,
+                        |ipra|::unit_mask_empty()
+                    );
+                    let implicit: |ipra|::UnitMask128 = call_site_implicit_units(target_arch, scalar_calls, hidden_result_register, spills, inst);
+                    let eff: |ipra|::UnitMask128 = |ipra|::effective_call_site_clobbers(table[hit].clobbers, implicit, |ipra|::unit_mask_empty(), all_pool);
+                    let bits: u64 = unit_mask_to_pool_bits(eff, pool_reg_codes, pool_len, 0u64, 0u64);
+                    CallClobberQuery { refined: true, pool_clobber_mask: bits }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// Call-graph ordering (`plan_ipra_order`)
+// =========================================================================
+
+machine find_function_index_by_machine_id(
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    node_count: u64,
+    target_id: u64,
+    index: u64
+) -> u64
+    requires node_count <= si_functions.length && index <= node_count
+    terminates by node_count - index
+{
+    let outcome: u64 = match index < node_count {
+        false -> node_count,
+        true ->
+            match si_functions[index].machine_id == target_id {
+                true -> index,
+                false -> find_function_index_by_machine_id(si_functions, node_count, target_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine machine_ids_unique_u32(
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    node_count: u64,
+    index: u64
+) -> bool8
+    requires node_count <= si_functions.length && index <= node_count
+    terminates by node_count - index
+{
+    let outcome: bool8 = match index < node_count {
+        false -> true,
+        true -> {
+            let mid: u64 = si_functions[index].machine_id;
+            match mid > MAX_U32_U64 || find_function_index_by_machine_id(si_functions, node_count, mid, index + 1u64) < node_count {
+                true -> false,
+                false -> machine_ids_unique_u32(si_functions, node_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+data GraphCountResult [copy] {
+    ok: bool8;
+    edge_count: u64;
+    has_any_call: bool8;
+}
+
+machine scan_block_call_edges(
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    node_count: u64,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    block_count: u64,
+    inst_count: u64,
+    caller_index: u64,
+    block_cursor: u64,
+    block_end: u64,
+    emit: bool8,
+    edges_out: @mutable [|ipra|::CallEdge],
+    edge_cursor: u64,
+    has_any_call: bool8
+) -> GraphCountResult
+    requires node_count <= si_functions.length && block_cursor <= block_end && block_end <= si_blocks.length && (!emit || edge_cursor <= edges_out.length)
+    terminates by block_end - block_cursor
+{
+    let outcome: GraphCountResult = match block_cursor < block_end {
+        false -> GraphCountResult {
+                ok: true,
+                edge_count: edge_cursor,
+                has_any_call: has_any_call
+            },
+        true -> {
+            match block_cursor >= block_count {
+                true -> GraphCountResult {
+                        ok: false,
+                        edge_count: edge_cursor,
+                        has_any_call: has_any_call
+                    },
+                false -> {
+                    let blk: |selected_ir|::SelectedBlockEntry = si_blocks[block_cursor];
+                    let istart: u64 = blk.instructions_start;
+                    let ilen: u64 = blk.instructions_len;
+                    match istart > inst_count || ilen > inst_count - istart || istart > si_instructions.length || ilen > si_instructions.length - istart {
+                        true -> GraphCountResult {
+                                ok: false,
+                                edge_count: edge_cursor,
+                                has_any_call: has_any_call
+                            },
+                        false -> {
+                            let step: GraphCountResult = scan_inst_call_edges(
+                                si_functions,
+                                node_count,
+                                si_instructions,
+                                caller_index,
+                                istart,
+                                istart + ilen,
+                                emit,
+                                edges_out,
+                                edge_cursor,
+                                has_any_call
+                            );
+                            match !step.ok || (emit && step.edge_count > edges_out.length) {
+                                true -> GraphCountResult {
+                                        ok: false,
+                                        edge_count: edge_cursor,
+                                        has_any_call: step.has_any_call
+                                    },
+                                false ->
+                                    scan_block_call_edges(
+                                        si_functions,
+                                        node_count,
+                                        si_blocks,
+                                        si_instructions,
+                                        block_count,
+                                        inst_count,
+                                        caller_index,
+                                        block_cursor + 1u64,
+                                        block_end,
+                                        emit,
+                                        edges_out,
+                                        step.edge_count,
+                                        step.has_any_call
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine scan_inst_call_edges(
+        funcs: @[|selected_ir|::SelectedFunctionEntry],
+        fn_count: u64,
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        caller_idx: u64,
+        cursor: u64,
+        end_idx: u64,
+        write_edges: bool8,
+        out_edges: @mutable [|ipra|::CallEdge],
+        ecursor: u64,
+        seen_call: bool8
+    ) -> GraphCountResult
+        requires fn_count <= funcs.length && cursor <= end_idx && end_idx <= insts.length && (!write_edges || ecursor <= out_edges.length)
+        terminates by end_idx - cursor
+    {
+        let outcome: GraphCountResult = match cursor < end_idx {
+            false -> GraphCountResult { ok: true, edge_count: ecursor, has_any_call: seen_call },
+            true -> {
+                let inst: @|selected_ir|::SelectedInstructionEntry = @insts[cursor];
+                let opc: u8 = inst.opcode;
+                let is_direct: bool8 = opc == |selected_ir|::SEL_OP_CALL_DIRECT;
+                let is_ext: bool8 = opc == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                let next_seen: bool8 = seen_call || is_direct || is_ext;
+                match is_direct {
+                    false -> scan_inst_call_edges(funcs, fn_count, insts, caller_idx, cursor + 1u64, end_idx, write_edges, out_edges, ecursor, next_seen),
+                    true -> {
+                        let callee_idx: u64 = find_function_index_by_machine_id(funcs, fn_count, inst.call_target_id, 0u64);
+                        match callee_idx >= fn_count {
+                            true -> scan_inst_call_edges(funcs, fn_count, insts, caller_idx, cursor + 1u64, end_idx, write_edges, out_edges, ecursor, next_seen),
+                            false -> {
+                                match write_edges {
+                                    false -> {
+                                        match ecursor >= 1048576u64 {
+                                            true -> GraphCountResult { ok: false, edge_count: ecursor, has_any_call: next_seen },
+                                            false ->
+                                                scan_inst_call_edges(
+                                                    funcs,
+                                                    fn_count,
+                                                    insts,
+                                                    caller_idx,
+                                                    cursor + 1u64,
+                                                    end_idx,
+                                                    write_edges,
+                                                    out_edges,
+                                                    ecursor + 1u64,
+                                                    next_seen
+                                                )
+                                        }
+                                    },
+                                    true -> {
+                                        match ecursor >= out_edges.length || caller_idx > MAX_U32_U64 || callee_idx > MAX_U32_U64 {
+                                            true -> GraphCountResult { ok: false, edge_count: ecursor, has_any_call: next_seen },
+                                            false -> {
+                                                out_edges[ecursor] = |ipra|::CallEdge {
+                                                    caller: caller_idx as u32,
+                                                    callee: callee_idx as u32,
+                                                    is_tail: false
+                                                };
+                                                scan_inst_call_edges(
+                                                    funcs,
+                                                    fn_count,
+                                                    insts,
+                                                    caller_idx,
+                                                    cursor + 1u64,
+                                                    end_idx,
+                                                    write_edges,
+                                                    out_edges,
+                                                    ecursor + 1u64,
+                                                    next_seen
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine collect_all_call_edges(
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    node_count: u64,
+    block_count: u64,
+    inst_count: u64,
+    fn_index: u64,
+    emit: bool8,
+    edges_out: @mutable [|ipra|::CallEdge],
+    facts_out: @mutable [|ipra|::FunctionCallFacts],
+    edge_cursor: u64
+) -> GraphCountResult
+    requires node_count <= si_functions.length && fn_index <= node_count && (!emit || edge_cursor <= edges_out.length) && node_count <= facts_out.length
+    terminates by node_count - fn_index
+{
+    let outcome: GraphCountResult = match fn_index < node_count {
+        false -> GraphCountResult { ok: true, edge_count: edge_cursor, has_any_call: false },
+        true -> {
+            let func: @|selected_ir|::SelectedFunctionEntry = @si_functions[fn_index];
+            let bstart: u64 = func.blocks_start;
+            let blen: u64 = func.blocks_len;
+            match bstart > block_count || blen > block_count - bstart || bstart > si_blocks.length || blen > si_blocks.length - bstart {
+                true -> GraphCountResult { ok: false, edge_count: edge_cursor, has_any_call: false },
+                false -> {
+                    let step: GraphCountResult = scan_block_call_edges(
+                        si_functions,
+                        node_count,
+                        si_blocks,
+                        si_instructions,
+                        block_count,
+                        inst_count,
+                        fn_index,
+                        bstart,
+                        bstart + blen,
+                        emit,
+                        edges_out,
+                        edge_cursor,
+                        false
+                    );
+                    match !step.ok || (emit && step.edge_count > edges_out.length) {
+                        true -> GraphCountResult {
+                                ok: false,
+                                edge_count: edge_cursor,
+                                has_any_call: step.has_any_call
+                            },
+                        false -> {
+                            facts_out[fn_index] = |ipra|::FunctionCallFacts {
+                                is_hw_entry: false,
+                                has_any_call: step.has_any_call,
+                                virtual_register_count: 0u64
+                            };
+                            collect_all_call_edges(
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                node_count,
+                                block_count,
+                                inst_count,
+                                fn_index + 1u64,
+                                emit,
+                                edges_out,
+                                facts_out,
+                                step.edge_count
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine run_tarjan_with_scratch(
+    node_count: u64,
+    edges: @[|ipra|::CallEdge],
+    facts: @[|ipra|::FunctionCallFacts],
+    out_order: @mutable [|ipra|::CallGraphOrderEntry]
+) -> u64
+    requires node_count > 0u64 && node_count <= facts.length && node_count <= out_order.length
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u64 = match |vm_pages|::allocate_zeroed::<bool8>(node_count) {
+        |vm_pages|::ZeroedAllocation::Failed -> 0u64,
+        |vm_pages|::ZeroedAllocation::Ready { storage as s_self } -> {
+            mutable b_self: |vm_pages|::PageBuffer<bool8> = move s_self;
+            let res: u64 = match |vm_pages|::allocate_zeroed::<bool8>(node_count) {
+                |vm_pages|::ZeroedAllocation::Failed -> 0u64,
+                |vm_pages|::ZeroedAllocation::Ready { storage as s_direct } -> {
+                    mutable b_direct: |vm_pages|::PageBuffer<bool8> = move s_direct;
+                    let r1: u64 = match |vm_pages|::allocate_zeroed::<u32>(node_count) {
+                        |vm_pages|::ZeroedAllocation::Failed -> 0u64,
+                        |vm_pages|::ZeroedAllocation::Ready { storage as s_idx } -> {
+                            mutable b_idx: |vm_pages|::PageBuffer<u32> = move s_idx;
+                            let r2: u64 = match |vm_pages|::allocate_zeroed::<u32>(node_count) {
+                                |vm_pages|::ZeroedAllocation::Failed -> 0u64,
+                                |vm_pages|::ZeroedAllocation::Ready { storage as s_low } -> {
+                                    mutable b_low: |vm_pages|::PageBuffer<u32> = move s_low;
+                                    let r3: u64 = match |vm_pages|::allocate_zeroed::<bool8>(node_count) {
+                                        |vm_pages|::ZeroedAllocation::Failed -> 0u64,
+                                        |vm_pages|::ZeroedAllocation::Ready { storage as s_on } -> {
+                                            mutable b_on: |vm_pages|::PageBuffer<bool8> = move s_on;
+                                            let r4: u64 = match |vm_pages|::allocate_zeroed::<u32>(node_count) {
+                                                |vm_pages|::ZeroedAllocation::Failed -> 0u64,
+                                                |vm_pages|::ZeroedAllocation::Ready { storage as s_tstk } -> {
+                                                    mutable b_tstk: |vm_pages|::PageBuffer<u32> = move s_tstk;
+                                                    let r5: u64 = match |vm_pages|::allocate_zeroed::<|ipra|::TarjanFrame>(node_count) {
+                                                        |vm_pages|::ZeroedAllocation::Failed -> 0u64,
+                                                        |vm_pages|::ZeroedAllocation::Ready { storage as s_cstk } -> {
+                                                            mutable b_cstk: |vm_pages|::PageBuffer<|ipra|::TarjanFrame> = move s_cstk;
+                                                            let r6: u64 = match |vm_pages|::allocate_zeroed::<u32>(node_count) {
+                                                                |vm_pages|::ZeroedAllocation::Failed -> 0u64,
+                                                                |vm_pages|::ZeroedAllocation::Ready { storage as s_scc } -> {
+                                                                    mutable b_scc: |vm_pages|::PageBuffer<u32> = move s_scc;
+                                                                    let emitted: u64 = |ipra|::compute_call_graph_order_into(
+                                                                        node_count,
+                                                                        edges,
+                                                                        facts,
+                                                                        out_order,
+                                                                        |vm_pages|::as_mut_slice::<bool8>(@mutable b_self),
+                                                                        |vm_pages|::as_mut_slice::<bool8>(@mutable b_direct),
+                                                                        |vm_pages|::as_mut_slice::<u32>(@mutable b_idx),
+                                                                        |vm_pages|::as_mut_slice::<u32>(@mutable b_low),
+                                                                        |vm_pages|::as_mut_slice::<bool8>(@mutable b_on),
+                                                                        |vm_pages|::as_mut_slice::<u32>(@mutable b_tstk),
+                                                                        |vm_pages|::as_mut_slice::<|ipra|::TarjanFrame>(@mutable b_cstk),
+                                                                        |vm_pages|::as_mut_slice::<u32>(@mutable b_scc)
+                                                                    );
+                                                                    |vm_pages|::release_plain::<u32>(move b_scc);
+                                                                    emitted
+                                                                }
+                                                            };
+                                                            |vm_pages|::release_plain::<|ipra|::TarjanFrame>(move b_cstk);
+                                                            r6
+                                                        }
+                                                    };
+                                                    |vm_pages|::release_plain::<u32>(move b_tstk);
+                                                    r5
+                                                }
+                                            };
+                                            |vm_pages|::release_plain::<bool8>(move b_on);
+                                            r4
+                                        }
+                                    };
+                                    |vm_pages|::release_plain::<u32>(move b_low);
+                                    r3
+                                }
+                            };
+                            |vm_pages|::release_plain::<u32>(move b_idx);
+                            r2
+                        }
+                    };
+                    |vm_pages|::release_plain::<bool8>(move b_direct);
+                    r1
+                }
+            };
+            |vm_pages|::release_plain::<bool8>(move b_self);
+            res
+        }
+    };
+    outcome
+}
+
+public machine plan_ipra_order(
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    node_count: u64,
+    block_count: u64,
+    inst_count: u64,
+    out_order: @mutable [|ipra|::CallGraphOrderEntry]
+) -> u64
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u64 = match {
+        node_count < 2u64 || node_count > 1048576u64 || node_count > si_functions.length || node_count > out_order.length -> 0u64,
+        !machine_ids_unique_u32(si_functions, node_count, 0u64) -> 0u64,
+        _ ->
+            match |vm_pages|::allocate_zeroed::<|ipra|::FunctionCallFacts>(node_count) {
+                |vm_pages|::ZeroedAllocation::Failed -> 0u64,
+                |vm_pages|::ZeroedAllocation::Ready { storage as s_facts } -> {
+                    mutable b_facts: |vm_pages|::PageBuffer<|ipra|::FunctionCallFacts> = move s_facts;
+                    let facts_slice: @mutable [|ipra|::FunctionCallFacts] = |vm_pages|::as_mut_slice::<|ipra|::FunctionCallFacts>(@mutable b_facts);
+                    let mut_empty: [|ipra|::CallEdge; 0] = [];
+                    mutable empty_edges: [|ipra|::CallEdge; 0] = mut_empty;
+                    let res: u64 = match facts_slice.length < node_count {
+                        true -> 0u64,
+                        false -> {
+                            let counted: GraphCountResult = collect_all_call_edges(
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                node_count,
+                                block_count,
+                                inst_count,
+                                0u64,
+                                false,
+                                @mutable empty_edges[..],
+                                facts_slice,
+                                0u64
+                            );
+                            match !counted.ok || counted.edge_count > 1048576u64 {
+                                true -> 0u64,
+                                false -> {
+                                    let alloc_edges: u64 = match counted.edge_count == 0u64 {
+                                        true -> 1u64,
+                                        false -> counted.edge_count
+                                    };
+                                    match |vm_pages|::allocate_zeroed::<|ipra|::CallEdge>(alloc_edges) {
+                                        |vm_pages|::ZeroedAllocation::Failed -> 0u64,
+                                        |vm_pages|::ZeroedAllocation::Ready { storage as s_edges } -> {
+                                            mutable b_edges: |vm_pages|::PageBuffer<|ipra|::CallEdge> = move s_edges;
+                                            let edge_slice: @mutable [|ipra|::CallEdge] = |vm_pages|::as_mut_slice::<|ipra|::CallEdge>(@mutable b_edges);
+                                            let emitted: u64 = match edge_slice.length < alloc_edges || counted.edge_count > edge_slice.length {
+                                                true -> 0u64,
+                                                false -> {
+                                                    let filled: GraphCountResult = collect_all_call_edges(
+                                                        si_functions,
+                                                        si_blocks,
+                                                        si_instructions,
+                                                        node_count,
+                                                        block_count,
+                                                        inst_count,
+                                                        0u64,
+                                                        true,
+                                                        edge_slice,
+                                                        facts_slice,
+                                                        0u64
+                                                    );
+                                                    match !filled.ok || filled.edge_count != counted.edge_count || counted.edge_count > edge_slice.length {
+                                                        true -> 0u64,
+                                                        false ->
+                                                            run_tarjan_with_scratch(
+                                                                node_count,
+                                                                @edge_slice[0u64..counted.edge_count],
+                                                                @facts_slice[0u64..node_count],
+                                                                out_order
+                                                            )
+                                                    }
+                                                }
+                                            };
+                                            |vm_pages|::release_plain::<|ipra|::CallEdge>(move b_edges);
+                                            emitted
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    |vm_pages|::release_plain::<|ipra|::FunctionCallFacts>(move b_facts);
+                    res
+                }
+            }
+    };
+    outcome
+}
+
+// =========================================================================
+// Finalized callee clobber recording (`record_callee_clobbers`)
+// =========================================================================
+
+data RecordScanTotals [copy] {
+    ok: bool8;
+    inst_count: u64;
+    operand_count: u64;
+    frame_scratch: |ipra|::UnitMask128;
+}
+
+machine count_callee_blocks(
+    target_arch: u8,
+    spills: |bound_ir|::SpillRegisters,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    b_assigned_preg: @[u8],
+    b_assigned_spill: @[u16],
+    block_count: u64,
+    inst_count: u64,
+    block_cursor: u64,
+    block_end: u64,
+    acc_insts: u64,
+    acc_ops: u64,
+    acc_scratch: |ipra|::UnitMask128
+) -> RecordScanTotals
+    requires block_cursor <= block_end && block_end <= si_blocks.length && block_end <= si_terminators.length
+    terminates by block_end - block_cursor
+{
+    let bad: RecordScanTotals = RecordScanTotals {
+        ok: false,
+        inst_count: acc_insts,
+        operand_count: acc_ops,
+        frame_scratch: acc_scratch
+    };
+    let outcome: RecordScanTotals = match block_cursor < block_end {
+        false -> RecordScanTotals {
+                ok: true,
+                inst_count: acc_insts,
+                operand_count: acc_ops,
+                frame_scratch: acc_scratch
+            },
+        true -> {
+            match block_cursor >= block_count {
+                true -> bad,
+                false -> {
+                    let blk: |selected_ir|::SelectedBlockEntry = si_blocks[block_cursor];
+                    let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[block_cursor];
+                    let istart: u64 = blk.instructions_start;
+                    let ilen: u64 = blk.instructions_len;
+                    match istart > inst_count || ilen > inst_count - istart || istart > si_instructions.length || ilen > si_instructions.length - istart {
+                        true -> bad,
+                        false -> {
+                            let with_ret: |ipra|::UnitMask128 = match term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
+                                true -> |ipra|::unit_mask_union(acc_scratch, return_reg_units(target_arch, true, term.high_result_vreg != 0u64, spills.right)),
+                                false -> acc_scratch
+                            };
+                            let step: RecordScanTotals = count_insts(
+                                spills,
+                                si_instructions,
+                                b_assigned_preg,
+                                b_assigned_spill,
+                                istart,
+                                istart + ilen,
+                                acc_insts,
+                                acc_ops,
+                                with_ret
+                            );
+                            match !step.ok {
+                                true -> step,
+                                false ->
+                                    count_callee_blocks(
+                                        target_arch,
+                                        spills,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_terminators,
+                                        b_assigned_preg,
+                                        b_assigned_spill,
+                                        block_count,
+                                        inst_count,
+                                        block_cursor + 1u64,
+                                        block_end,
+                                        step.inst_count,
+                                        step.operand_count,
+                                        step.frame_scratch
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine count_insts(
+        sp: |bound_ir|::SpillRegisters,
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        pregs: @[u8],
+        spill_slots: @[u16],
+        cursor: u64,
+        end_idx: u64,
+        ni: u64,
+        no: u64,
+        sc: |ipra|::UnitMask128
+    ) -> RecordScanTotals
+        requires cursor <= end_idx && end_idx <= insts.length
+        terminates by end_idx - cursor
+    {
+        let bad_i: RecordScanTotals = RecordScanTotals {
+            ok: false,
+            inst_count: ni,
+            operand_count: no,
+            frame_scratch: sc
+        };
+        let outcome: RecordScanTotals = match cursor < end_idx {
+            false -> RecordScanTotals {
+                    ok: true,
+                    inst_count: ni,
+                    operand_count: no,
+                    frame_scratch: sc
+                },
+            true -> {
+                let inst: @|selected_ir|::SelectedInstructionEntry = @insts[cursor];
+                let opc: u8 = inst.opcode;
+                match opc == |selected_ir|::SEL_OP_CALL_EXTERNAL || opc == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || ni >= 1048576u64 || no > 1048574u64 {
+                    true -> bad_i,
+                    false -> {
+                        let dst: u64 = inst.destination_vreg as u64;
+                        let hi: u64 = inst.high_result_vreg as u64;
+                        let dst_ok: bool8 = dst == 0u64 || (dst < pregs.length && dst < spill_slots.length && ((pregs[dst] as u64) < UNIT_TABLE_LEN
+                            || spill_slots[dst] != |bound_ir|::SPILL_SLOT_NONE));
+                        let hi_ok: bool8 = hi == 0u64 || (hi < pregs.length && hi < spill_slots.length && ((pregs[hi] as u64) < UNIT_TABLE_LEN
+                            || spill_slots[hi] != |bound_ir|::SPILL_SLOT_NONE));
+                        match !dst_ok || !hi_ok {
+                            true -> bad_i,
+                            false -> {
+                                let dst_ops: u64 = match dst != 0u64 && dst < pregs.length && (pregs[dst] as u64) < UNIT_TABLE_LEN {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                };
+                                let hi_ops: u64 = match hi != 0u64 && hi < pregs.length && (pregs[hi] as u64) < UNIT_TABLE_LEN {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                };
+                                let has_spilled_dst: bool8 = (dst != 0u64 && dst < pregs.length && (pregs[dst] as u64) >= UNIT_TABLE_LEN) || (hi != 0u64
+                                    && hi < pregs.length && (pregs[hi] as u64) >= UNIT_TABLE_LEN);
+                                let next_sc: |ipra|::UnitMask128 = match has_spilled_dst {
+                                    true -> unit_mask_from_preg(unit_mask_from_preg(sc, sp.left), sp.right),
+                                    false -> sc
+                                };
+                                count_insts(sp, insts, pregs, spill_slots, cursor + 1u64, end_idx, ni + 1u64, no + dst_ops + hi_ops, next_sc)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine fill_unit_tables(
+    reads: @mutable [|ipra|::UnitMask128],
+    writes: @mutable [|ipra|::UnitMask128],
+    index: u64
+)
+    requires index <= UNIT_TABLE_LEN && reads.length >= UNIT_TABLE_LEN && writes.length >= UNIT_TABLE_LEN
+    terminates by UNIT_TABLE_LEN - index
+{
+    match index < UNIT_TABLE_LEN {
+        true -> {
+            let bit: |ipra|::UnitMask128 = |ipra|::unit_mask_single(index as u16);
+            reads[index] = bit;
+            writes[index] = bit;
+            fill_unit_tables(reads, writes, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_home_table(
+    pregs: @[u8],
+    homes: @mutable [u16],
+    limit: u64,
+    index: u64
+)
+    requires index <= limit && limit <= pregs.length && limit <= homes.length
+    terminates by limit - index
+{
+    match index < limit {
+        true -> {
+            let preg: u8 = pregs[index];
+            homes[index] = match (preg as u64) < UNIT_TABLE_LEN {
+                true -> preg as u16,
+                false -> |ipra|::IPRA_NO_VIEW
+            };
+            fill_home_table(pregs, homes, limit, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+data FillCursor [copy] {
+    ok: bool8;
+    inst_pos: u64;
+    op_pos: u64;
+}
+
+machine fill_callee_blocks(
+    target_arch: u8,
+    scalar_calls: @|bound_ir|::ScalarCallLayout,
+    hidden_result_register: u8,
+    spills: |bound_ir|::SpillRegisters,
+    abi_caller_saved: |ipra|::UnitMask128,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    program: @|selected_ir|::SelectedInstructionProgram,
+    b_assigned_preg: @[u8],
+    block_count: u64,
+    inst_count: u64,
+    block_cursor: u64,
+    block_end: u64,
+    out_insts: @mutable [|ipra|::IpraInstRecordDesc],
+    out_ops: @mutable [|ipra|::IpraOperandDesc],
+    inst_pos: u64,
+    op_pos: u64
+) -> FillCursor
+    requires block_cursor <= block_end && block_end <= si_blocks.length && inst_pos <= out_insts.length && op_pos <= out_ops.length
+    terminates by block_end - block_cursor
+{
+    let outcome: FillCursor = match block_cursor < block_end {
+        false -> FillCursor { ok: true, inst_pos: inst_pos, op_pos: op_pos },
+        true -> {
+            match block_cursor >= block_count {
+                true -> FillCursor { ok: false, inst_pos: inst_pos, op_pos: op_pos },
+                false -> {
+                    let blk: |selected_ir|::SelectedBlockEntry = si_blocks[block_cursor];
+                    let istart: u64 = blk.instructions_start;
+                    let ilen: u64 = blk.instructions_len;
+                    match istart > inst_count || ilen > inst_count - istart || istart > si_instructions.length || ilen > si_instructions.length - istart {
+                        true -> FillCursor { ok: false, inst_pos: inst_pos, op_pos: op_pos },
+                        false -> {
+                            let step: FillCursor = fill_insts(
+                                target_arch,
+                                scalar_calls,
+                                hidden_result_register,
+                                spills,
+                                abi_caller_saved,
+                                si_instructions,
+                                si_trapping,
+                                program,
+                                b_assigned_preg,
+                                istart,
+                                istart + ilen,
+                                out_insts,
+                                out_ops,
+                                inst_pos,
+                                op_pos
+                            );
+                            match !step.ok || step.inst_pos > out_insts.length || step.op_pos > out_ops.length {
+                                true -> FillCursor { ok: false, inst_pos: inst_pos, op_pos: op_pos },
+                                false ->
+                                    fill_callee_blocks(
+                                        target_arch,
+                                        scalar_calls,
+                                        hidden_result_register,
+                                        spills,
+                                        abi_caller_saved,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_trapping,
+                                        program,
+                                        b_assigned_preg,
+                                        block_count,
+                                        inst_count,
+                                        block_cursor + 1u64,
+                                        block_end,
+                                        out_insts,
+                                        out_ops,
+                                        step.inst_pos,
+                                        step.op_pos
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine fill_insts(
+        arch: u8,
+        calls: @|bound_ir|::ScalarCallLayout,
+        hidden_res: u8,
+        sp: |bound_ir|::SpillRegisters,
+        caller_saved: |ipra|::UnitMask128,
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        trapping: @[|selected_ir|::TrappingInteger],
+        prog: @|selected_ir|::SelectedInstructionProgram,
+        pregs: @[u8],
+        cursor: u64,
+        end_idx: u64,
+        dst_insts: @mutable [|ipra|::IpraInstRecordDesc],
+        dst_ops: @mutable [|ipra|::IpraOperandDesc],
+        ipos: u64,
+        opos: u64
+    ) -> FillCursor
+        requires cursor <= end_idx && end_idx <= insts.length && ipos <= dst_insts.length && opos <= dst_ops.length
+        terminates by end_idx - cursor
+    {
+        let bad_f: FillCursor = FillCursor { ok: false, inst_pos: ipos, op_pos: opos };
+        let outcome: FillCursor = match cursor < end_idx {
+            false -> FillCursor { ok: true, inst_pos: ipos, op_pos: opos },
+            true -> {
+                match ipos >= dst_insts.length {
+                    true -> bad_f,
+                    false -> {
+                        let inst: @|selected_ir|::SelectedInstructionEntry = @insts[cursor];
+                        let opc: u8 = inst.opcode;
+                        let dst: u64 = inst.destination_vreg as u64;
+                        let hi: u64 = inst.high_result_vreg as u64;
+                        let emit_dst: bool8 = dst != 0u64 && dst < pregs.length && (pregs[dst] as u64) < UNIT_TABLE_LEN;
+                        let emit_hi: bool8 = hi != 0u64 && hi < pregs.length && (pregs[hi] as u64) < UNIT_TABLE_LEN;
+                        let dst_can: bool8 = emit_dst && dst <= MAX_U32_U64;
+                        let hi_can: bool8 = emit_hi && hi <= MAX_U32_U64;
+                        let dst_added: u64 = match dst_can {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let hi_added: u64 = match hi_can {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let need_ops: u64 = dst_added + hi_added;
+                        match need_ops > dst_ops.length - opos {
+                            true -> bad_f,
+                            false -> {
+                                let op_start: u64 = opos;
+                                match dst_can && opos < dst_ops.length {
+                                    true -> {
+                                        dst_ops[opos] = |ipra|::IpraOperandDesc {
+                                            access: |ipra|::IPRA_ACCESS_DEF,
+                                            vreg: dst as u32,
+                                            has_fixed_view: false,
+                                            fixed_view_id: 0u16,
+                                            fixed_arg_tag: 0u8,
+                                            fixed_read_units: |ipra|::unit_mask_empty(),
+                                            fixed_write_units: |ipra|::unit_mask_empty()
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                match hi_can && dst_added < dst_ops.length - opos {
+                                    true -> {
+                                        let hi_slot: u64 = opos + dst_added;
+                                        dst_ops[hi_slot] = |ipra|::IpraOperandDesc {
+                                            access: |ipra|::IPRA_ACCESS_DEF,
+                                            vreg: hi as u32,
+                                            has_fixed_view: false,
+                                            fixed_view_id: 0u16,
+                                            fixed_arg_tag: 0u8,
+                                            fixed_read_units: |ipra|::unit_mask_empty(),
+                                            fixed_write_units: |ipra|::unit_mask_empty()
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                let next_opos: u64 = opos + need_ops;
+                                let fixed_defs: |ipra|::UnitMask128 = match opc == |selected_ir|::SEL_OP_TRAPPING_INTEGER || opc == |selected_ir|::SEL_OP_SATURATING_INTEGER
+                                        || (arch == |selected_ir|::SEL_ARCH_X86_64 && |machine_forms|::word_division(opc)) {
+                                    true -> {
+                                        let layout: |machine_forms|::IntegerRegisters = |machine_forms|::integer_registers(
+                                            arch,
+                                            opc,
+                                            |selected_ir|::trapping_of(prog, trapping, inst).form,
+                                            inst.saturating
+                                        );
+                                        unit_mask_from_preg(
+                                            unit_mask_from_preg(unit_mask_from_preg(|ipra|::unit_mask_empty(), layout.left), layout.right),
+                                            layout.scratch
+                                        )
+                                    },
+                                    false -> |ipra|::unit_mask_empty()
+                                };
+                                let with_packed: |ipra|::UnitMask128 = match |machine_forms|::packed_memory(opc, inst.memory_width_bytes) {
+                                    true -> unit_mask_from_preg(unit_mask_from_preg(fixed_defs, sp.left), sp.right),
+                                    false -> fixed_defs
+                                };
+                                let is_direct: bool8 = opc == |selected_ir|::SEL_OP_CALL_DIRECT;
+                                let implicit_defs: |ipra|::UnitMask128 = match is_direct {
+                                    true -> |ipra|::unit_mask_union(with_packed, call_site_implicit_units(arch, calls, hidden_res, sp, inst)),
+                                    false -> with_packed
+                                };
+                                let raw_clobbers: |ipra|::UnitMask128 = match is_direct {
+                                    true -> caller_saved,
+                                    false -> |ipra|::unit_mask_empty()
+                                };
+                                let direct_callee: u32 = match is_direct && inst.call_target_id <= MAX_U32_U64 {
+                                    true -> inst.call_target_id as u32,
+                                    false -> |ipra|::NO_CALLEE
+                                };
+                                dst_insts[ipos] = |ipra|::IpraInstRecordDesc {
+                                    operand_start: op_start,
+                                    operand_len: need_ops,
+                                    implicit_defs: implicit_defs,
+                                    raw_clobbers: raw_clobbers,
+                                    direct_callee: direct_callee
+                                };
+                                fill_insts(
+                                    arch,
+                                    calls,
+                                    hidden_res,
+                                    sp,
+                                    caller_saved,
+                                    insts,
+                                    trapping,
+                                    prog,
+                                    pregs,
+                                    cursor + 1u64,
+                                    end_idx,
+                                    dst_insts,
+                                    dst_ops,
+                                    ipos + 1u64,
+                                    next_opos
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine record_callee_clobbers(
+    func: @|selected_ir|::SelectedFunctionEntry,
+    program: @|selected_ir|::SelectedInstructionProgram,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    scalar_calls: @|bound_ir|::ScalarCallLayout,
+    hidden_result_register: u8,
+    spills: |bound_ir|::SpillRegisters,
+    spill_slot_count: u64,
+    pool_reg_codes: @[u8],
+    pool_is_callee_saved: @[bool8],
+    pool_in_use_by_vreg: @[u64],
+    pool_len: u64,
+    b_assigned_preg: @[u8],
+    b_assigned_spill: @[u16],
+    table: @mutable [|ipra|::CalleeClobberRow],
+    table_len: u64
+) -> u64
+    requires pool_len <= pool_reg_codes.length && pool_len <= pool_is_callee_saved.length && pool_len <= pool_in_use_by_vreg.length && table_len <= table.length
+    reaches |vm|::OsPageMemory
+{
+    let arch: u8 = program.target_arch;
+    let bstart: u64 = func.blocks_start;
+    let blen: u64 = func.blocks_len;
+    let outcome: u64 = match {
+        func.machine_id > MAX_U32_U64 -> table_len,
+        arch != |selected_ir|::SEL_ARCH_X86_64 && arch != |selected_ir|::SEL_ARCH_AARCH64 -> table_len,
+        bstart > program.block_count || blen > program.block_count - bstart || bstart > si_blocks.length || blen > si_blocks.length - bstart || bstart > si_terminators.length || blen > si_terminators.length - bstart ->
+            table_len,
+        _ -> {
+            let base_scratch: |ipra|::UnitMask128 = match arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                true ->
+                    unit_mask_from_preg(
+                        unit_mask_from_preg(unit_mask_from_preg(unit_mask_from_preg(|ipra|::unit_mask_empty(), 16u8), 17u8), spills.left),
+                        spills.right
+                    ),
+                false -> unit_mask_from_preg(unit_mask_from_preg(|ipra|::unit_mask_empty(), spills.left), spills.right)
+            };
+            let with_spill_sc: |ipra|::UnitMask128 = match spill_slot_count > 0u64 {
+                true -> unit_mask_from_preg(unit_mask_from_preg(base_scratch, spills.left), spills.right),
+                false -> base_scratch
+            };
+            let with_used: |ipra|::UnitMask128 = pool_used_units_mask(pool_reg_codes, pool_in_use_by_vreg, pool_len, 0u64, with_spill_sc);
+            let totals: RecordScanTotals = count_callee_blocks(
+                arch,
+                spills,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                b_assigned_preg,
+                b_assigned_spill,
+                program.block_count,
+                program.instruction_count,
+                bstart,
+                bstart + blen,
+                0u64,
+                0u64,
+                with_used
+            );
+            match !totals.ok {
+                true -> table_len,
+                false -> {
+                    let abi_saved: |ipra|::UnitMask128 = pool_units_mask(
+                        pool_reg_codes,
+                        pool_is_callee_saved,
+                        pool_len,
+                        true,
+                        false,
+                        0u64,
+                        |ipra|::unit_mask_empty()
+                    );
+                    let abi_caller: |ipra|::UnitMask128 = pool_units_mask(
+                        pool_reg_codes,
+                        pool_is_callee_saved,
+                        pool_len,
+                        false,
+                        false,
+                        0u64,
+                        |ipra|::unit_mask_empty()
+                    );
+                    let all_pool: |ipra|::UnitMask128 = pool_units_mask(
+                        pool_reg_codes,
+                        pool_is_callee_saved,
+                        pool_len,
+                        false,
+                        true,
+                        0u64,
+                        |ipra|::unit_mask_empty()
+                    );
+                    let alloc_insts: u64 = match totals.inst_count == 0u64 {
+                        true -> 1u64,
+                        false -> totals.inst_count
+                    };
+                    let alloc_ops: u64 = match totals.operand_count == 0u64 {
+                        true -> 1u64,
+                        false -> totals.operand_count
+                    };
+                    let home_len: u64 = match b_assigned_preg.length == 0u64 {
+                        true -> 1u64,
+                        false -> b_assigned_preg.length
+                    };
+                    match |vm_pages|::allocate_zeroed::<|ipra|::IpraInstRecordDesc>(alloc_insts) {
+                        |vm_pages|::ZeroedAllocation::Failed -> table_len,
+                        |vm_pages|::ZeroedAllocation::Ready { storage as s_insts } -> {
+                            mutable b_insts: |vm_pages|::PageBuffer<|ipra|::IpraInstRecordDesc> = move s_insts;
+                            let next_len: u64 = match |vm_pages|::allocate_zeroed::<|ipra|::IpraOperandDesc>(alloc_ops) {
+                                |vm_pages|::ZeroedAllocation::Failed -> table_len,
+                                |vm_pages|::ZeroedAllocation::Ready { storage as s_ops } -> {
+                                    mutable b_ops: |vm_pages|::PageBuffer<|ipra|::IpraOperandDesc> = move s_ops;
+                                    let nl1: u64 = match |vm_pages|::allocate_zeroed::<u16>(home_len) {
+                                        |vm_pages|::ZeroedAllocation::Failed -> table_len,
+                                        |vm_pages|::ZeroedAllocation::Ready { storage as s_homes } -> {
+                                            mutable b_homes: |vm_pages|::PageBuffer<u16> = move s_homes;
+                                            let inst_slice: @mutable [|ipra|::IpraInstRecordDesc] = |vm_pages|::as_mut_slice::<|ipra|::IpraInstRecordDesc>(@mutable b_insts);
+                                            let op_slice: @mutable [|ipra|::IpraOperandDesc] = |vm_pages|::as_mut_slice::<|ipra|::IpraOperandDesc>(@mutable b_ops);
+                                            let home_slice: @mutable [u16] = |vm_pages|::as_mut_slice::<u16>(@mutable b_homes);
+                                            let nl2: u64 = match inst_slice.length < alloc_insts || op_slice.length < alloc_ops || home_slice.length < home_len
+                                                    || totals.inst_count > inst_slice.length || totals.operand_count > op_slice.length || b_assigned_preg.length > home_slice.length {
+                                                true -> table_len,
+                                                false -> {
+                                                    fill_home_table(b_assigned_preg, home_slice, b_assigned_preg.length, 0u64);
+                                                    mutable unit_reads: [|ipra|::UnitMask128; 64];
+                                                    mutable unit_writes: [|ipra|::UnitMask128; 64];
+                                                    fill_unit_tables(@mutable unit_reads[..], @mutable unit_writes[..], 0u64);
+                                                    let filled: FillCursor = fill_callee_blocks(
+                                                        arch,
+                                                        scalar_calls,
+                                                        hidden_result_register,
+                                                        spills,
+                                                        abi_caller,
+                                                        si_blocks,
+                                                        si_instructions,
+                                                        si_trapping,
+                                                        program,
+                                                        b_assigned_preg,
+                                                        program.block_count,
+                                                        program.instruction_count,
+                                                        bstart,
+                                                        bstart + blen,
+                                                        inst_slice,
+                                                        op_slice,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    match !filled.ok || filled.inst_pos != totals.inst_count || filled.op_pos != totals.operand_count
+                                                            || totals.inst_count > inst_slice.length || totals.operand_count > op_slice.length {
+                                                        true -> table_len,
+                                                        false -> {
+                                                            let ipra_arch: u8 = match arch == |selected_ir|::SEL_ARCH_X86_64 {
+                                                                true -> |ipra|::IPRA_ARCH_X86_64,
+                                                                false -> |ipra|::IPRA_ARCH_AARCH64
+                                                            };
+                                                            let rec: |ipra|::IpraRecordResult = |ipra|::ipra_record_function(
+                                                                func.machine_id as u32,
+                                                                ipra_arch,
+                                                                @inst_slice[0u64..totals.inst_count],
+                                                                @op_slice[0u64..totals.operand_count],
+                                                                @home_slice[0u64..b_assigned_preg.length],
+                                                                @unit_reads[..],
+                                                                @unit_writes[..],
+                                                                all_pool,
+                                                                totals.frame_scratch,
+                                                                abi_saved,
+                                                                false,
+                                                                false,
+                                                                |ipra|::unit_mask_empty(),
+                                                                table,
+                                                                table_len
+                                                            );
+                                                            rec.table_len
+                                                        }
+                                                    }
+                                                }
+                                            };
+                                            |vm_pages|::release_plain::<u16>(move b_homes);
+                                            nl2
+                                        }
+                                    };
+                                    |vm_pages|::release_plain::<|ipra|::IpraOperandDesc>(move b_ops);
+                                    nl1
+                                }
+                            };
+                            |vm_pages|::release_plain::<|ipra|::IpraInstRecordDesc>(move b_insts);
+                            next_len
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

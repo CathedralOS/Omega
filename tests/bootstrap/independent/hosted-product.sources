@@ -46,6 +46,7 @@ edge	admitted_native_inputs_to_abstract_operations	native_abstract_operations	na
 edge	admitted_native_inputs_to_abstract_operations	native_execution_scope	native_execution_scope
 edge	admitted_native_inputs_to_abstract_operations	native_optimization_unit	native_optimization_unit
 edge	admitted_native_inputs_to_abstract_operations	system	system
+edge	allocate_native_pipeline	allocate_ipra	allocate_ipra
 edge	allocate_native_pipeline	backend_target	backend_target
 edge	allocate_native_pipeline	bound_framed_machine	bound_framed_machine
 edge	allocate_native_pipeline	home_assignment	home_assignment
@@ -1757,6 +1758,7 @@ package	admit_storage_lowering	source/subsystems/compiler/psi-to-code/pipeline/0
 package	admit_target_supply	source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/target_supply
 package	admitted_native_inputs_to_abstract_operations	source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations
 package	aggregate_array_and_zeroed_inputs	source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/inputs/aggregate_array_and_zeroed
+package	allocate_ipra	source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/ipra
 package	allocate_native_pipeline	source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline
 package	alpha_entry	source/application/execution/alpha_entry
 package	alpha_native_pipeline	source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline

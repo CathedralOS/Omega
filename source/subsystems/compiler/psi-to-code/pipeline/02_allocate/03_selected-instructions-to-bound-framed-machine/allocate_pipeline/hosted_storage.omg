@@ -505,7 +505,72 @@ public machine allocate_with_buffers(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    |allocation|::allocate_with_scratch(
+    allocate_with_buffers_mode(
+        range_functions,
+        carriers,
+        selected,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        abi,
+        out_program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        vstate,
+        bufs,
+        true
+    )
+}
+
+public machine allocate_with_buffers_mode(
+    range_functions: u64,
+    carriers: @[|selected_ir|::ParameterCarrier],
+    selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
+    abi: u8,
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument],
+    vstate: @mutable |allocation|::VregAllocationState,
+    bufs: @mutable AllocBuffers,
+    ipra_enabled: bool8
+) -> u32
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    |allocation|::allocate_with_scratch_mode(
         range_functions,
         carriers,
         selected,
@@ -562,6 +627,7 @@ public machine allocate_with_buffers(
         |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.cd.left),
         |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.cd.right),
         |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.cd.right),
-        |page_slab|::as_chunk_mut_slice::<u64>(@mutable bufs.root.extra_u64)
+        |page_slab|::as_chunk_mut_slice::<u64>(@mutable bufs.root.extra_u64),
+        ipra_enabled
     )
 }
