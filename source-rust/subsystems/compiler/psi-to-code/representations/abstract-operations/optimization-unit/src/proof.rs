@@ -451,7 +451,7 @@ pub(crate) fn attach_verified_module_context_in<Workers: crate::function_ranges:
     }
     let attach_function = |function: &mut super::PsiOptimizationFunction| -> Result<(), MachineId> {
         let source = module.machine(function.machine).ok_or(function.machine)?;
-        function.structural_places = source.structural_places.to_vec();
+        function.structural_places = std::sync::Arc::from(source.structural_places.as_ref());
         function.content_entry_claims = source.content_entry_claims.clone();
         function.verified_contract = Some(source.contract.clone());
         let start = lanes_by_machine.partition_point(|&(machine, _)| machine < function.machine);

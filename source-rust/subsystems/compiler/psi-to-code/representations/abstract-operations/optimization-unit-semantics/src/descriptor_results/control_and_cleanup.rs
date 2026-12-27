@@ -126,7 +126,7 @@ where
             {
                 return None;
             }
-            let [formal] = callee.structural_parameters.as_slice() else {
+            let [formal] = callee.structural_parameters.as_ref() else {
                 return None;
             };
             if formal.position != 0
@@ -174,7 +174,7 @@ where
     }
 
     pub(super) fn record_normal_exit_handbacks(&self, step: &mut DescriptorFlowStep) -> Option<()> {
-        for parameter in &self.function.structural_parameters {
+        for parameter in self.function.structural_parameters.iter() {
             if matches!(
                 parameter.access,
                 terminal_psi::exclusive_borrow_pair_pattern!()

@@ -64,12 +64,12 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
     let ctrl_ptr_local = 0u32;
     let mut arg_cursor = CORO_HEADER_BYTES;
     let mut scalar_arg_offsets = Vec::with_capacity(func.parameters.len());
-    for p in &func.parameters {
+    for p in func.parameters.iter() {
         scalar_arg_offsets.push((arg_cursor, p.scalar_type));
         arg_cursor += 8;
     }
     let mut struct_arg_offsets = Vec::with_capacity(func.structural_parameters.len());
-    for sp in &func.structural_parameters {
+    for sp in func.structural_parameters.iter() {
         let sz = layouts
             .get(sp.structural_type)
             .map_or(layouts.pointer_size, |l| l.size);
@@ -135,7 +135,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
     ctx.tmp_addr_b = ctx.alloc_local(addr_ty);
 
     let mut scalar_param_locals = Vec::with_capacity(func.parameters.len());
-    for p in &func.parameters {
+    for p in func.parameters.iter() {
         let vt = scalar_to_val_type(p.scalar_type, is_memory64);
         let loc = ctx.alloc_local(vt);
         ctx.value_locals.insert(p.value, (loc, vt));
@@ -143,7 +143,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
         scalar_param_locals.push((loc, p.scalar_type));
     }
     let mut struct_param_locals = Vec::with_capacity(func.structural_parameters.len());
-    for sp in &func.structural_parameters {
+    for sp in func.structural_parameters.iter() {
         let loc = ctx.alloc_local(addr_ty);
         ctx.place_ptr_locals.insert(sp.place, loc);
         ctx.place_types.insert(sp.place, sp.structural_type);

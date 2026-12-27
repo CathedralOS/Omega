@@ -10,10 +10,10 @@ impl IdAllocator {
         let mut max_op = 0u64;
         let mut max_edge = 0u64;
 
-        for parameter in &function.parameters {
+        for parameter in function.parameters.iter() {
             max_value = max_value.max(parameter.value.get());
         }
-        for parameter in &function.structural_parameters {
+        for parameter in function.structural_parameters.iter() {
             max_place = max_place.max(parameter.place.get());
         }
         match &function.result {

@@ -87,7 +87,7 @@ pub(super) fn claim_completion_only_boundary_is_exact(
     if completion_claim_sources.len() != function.entry_claim_declarations.len()
         || !completion_claim_sources
             .iter()
-            .zip(&function.entry_claim_declarations)
+            .zip(function.entry_claim_declarations.iter())
             .all(|(source, entry)| {
                 source.claim == entry.claim
                     && source.content.is_none()

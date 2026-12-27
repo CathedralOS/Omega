@@ -12,7 +12,7 @@ fn unary_body(
     target: IntegerType,
 ) -> Option<(ValueId, &[Operation], ValueId)> {
     let function = plan.function(callee)?;
-    let [parameter] = function.parameters.as_slice() else {
+    let [parameter] = function.parameters.as_ref() else {
         return None;
     };
     let [block] = function.blocks.as_slice() else {
@@ -246,18 +246,18 @@ mod tests {
             machine: MachineId::new(callee).unwrap(),
             attachment: None,
             entry,
-            parameters: vec![AbstractParameter {
+            parameters: std::sync::Arc::from([AbstractParameter {
                 value: param_val,
                 scalar_type: ScalarType::Integer(source),
-            }],
-            structural_parameters: Vec::new(),
+            }]),
+            structural_parameters: std::sync::Arc::from([]),
             result: AbstractFunctionResult::Scalar(AbstractResult {
                 value: ret_val,
                 scalar_type: ScalarType::Integer(target),
             }),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
             blocks: vec![AbstractBlock {
                 block: entry,
                 parameters: Vec::new(),
@@ -355,18 +355,18 @@ mod tests {
             machine: main_id,
             attachment: None,
             entry,
-            parameters: vec![AbstractParameter {
+            parameters: std::sync::Arc::from([AbstractParameter {
                 value: v_in,
                 scalar_type: ScalarType::Integer(word),
-            }],
-            structural_parameters: Vec::new(),
+            }]),
+            structural_parameters: std::sync::Arc::from([]),
             result: AbstractFunctionResult::Scalar(AbstractResult {
                 value: v_ret,
                 scalar_type: ScalarType::Integer(halfword),
             }),
-            entry_claims: Vec::new(),
-            block_entry_claims: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
             blocks: vec![AbstractBlock {
                 block: entry,
                 parameters: Vec::new(),

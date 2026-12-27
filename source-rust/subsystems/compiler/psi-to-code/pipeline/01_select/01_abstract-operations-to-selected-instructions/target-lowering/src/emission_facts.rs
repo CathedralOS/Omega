@@ -199,10 +199,10 @@ fn function(
     EmissionFunctionFacts {
         machine: source.machine,
         attachment: source.attachment,
-        parameters: std::sync::Arc::from(source.parameters.as_slice()),
-        structural_parameters: std::sync::Arc::from(source.structural_parameters.as_slice()),
+        parameters: std::sync::Arc::clone(&source.parameters),
+        structural_parameters: std::sync::Arc::clone(&source.structural_parameters),
         result: source.result.clone(),
-        entry_claims: std::sync::Arc::from(source.entry_claims.as_slice()),
+        entry_claims: std::sync::Arc::clone(&source.entry_claims),
         source_occurrences: source_occurrences.into(),
         descriptors: descriptors.into(),
         primitive_locals: primitive_locals.into(),

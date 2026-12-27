@@ -616,17 +616,17 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
         attachment: function.attachment,
         entry: function.entry,
         parameters,
-        structural_parameters: function.structural_parameters.clone(),
-        structural_places,
+        structural_parameters: std::sync::Arc::clone(&function.structural_parameters),
+        structural_places: structural_places.into(),
         result: function.result.clone(),
         declared_places,
-        entry_claim_declarations: function.entry_claims.clone(),
-        block_entry_claims: function.block_entry_claims.clone(),
+        entry_claim_declarations: std::sync::Arc::clone(&function.entry_claims),
+        block_entry_claims: std::sync::Arc::clone(&function.block_entry_claims),
         content_entry_claims: Vec::new(),
         verified_contract: None,
         evidence_contract_lanes: Vec::new(),
         entry_claims,
-        published_service_ceiling: function.published_service_ceiling.clone(),
+        published_service_ceiling: std::sync::Arc::clone(&function.published_service_ceiling),
         declared_service_reach: Vec::new(),
         facts,
         blocks,
@@ -2149,6 +2149,7 @@ fn merge_refreshed_functions(
     for (unit_index, mut rebuilt, digest) in built {
         let previous = &mut unit.functions.rows[unit_index];
         if !previous.structural_places.is_empty() {
+            let mut merged: Option<Vec<_>> = None;
             if rebuilt.structural_places.len() > 16 {
                 let mut existing_ids: Vec<semantic_vocabulary::PlaceId> = rebuilt
                     .structural_places
@@ -2158,21 +2159,29 @@ fn merge_refreshed_functions(
                 if !existing_ids.is_sorted() {
                     existing_ids.sort_unstable();
                 }
-                for prior_place in &previous.structural_places {
+                for prior_place in previous.structural_places.iter() {
                     if existing_ids.binary_search(&prior_place.id).is_err() {
-                        rebuilt.structural_places.push(*prior_place);
+                        merged
+                            .get_or_insert_with(|| rebuilt.structural_places.to_vec())
+                            .push(*prior_place);
                     }
                 }
             } else {
-                for prior_place in &previous.structural_places {
-                    if !rebuilt
-                        .structural_places
+                for prior_place in previous.structural_places.iter() {
+                    let exists = merged
+                        .as_deref()
+                        .unwrap_or(&rebuilt.structural_places)
                         .iter()
-                        .any(|entry| entry.id == prior_place.id)
-                    {
-                        rebuilt.structural_places.push(*prior_place);
+                        .any(|entry| entry.id == prior_place.id);
+                    if !exists {
+                        merged
+                            .get_or_insert_with(|| rebuilt.structural_places.to_vec())
+                            .push(*prior_place);
                     }
                 }
+            }
+            if let Some(merged) = merged {
+                rebuilt.structural_places = merged.into();
             }
         }
         rebuilt.content_entry_claims = std::mem::take(&mut previous.content_entry_claims);

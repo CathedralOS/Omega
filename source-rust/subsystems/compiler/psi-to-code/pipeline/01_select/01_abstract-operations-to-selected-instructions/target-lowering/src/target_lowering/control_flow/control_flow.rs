@@ -1001,7 +1001,7 @@ pub(crate) fn lower(
             semantic_vocabulary::StructuralFieldId,
         ),
     > = DenseIdMap::new();
-    for parameter in &function.structural_parameters {
+    for parameter in function.structural_parameters.iter() {
         if !places.insert(parameter.place) {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
@@ -1245,7 +1245,7 @@ pub(crate) fn lower(
         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
     };
     let mut reference_storage_scope = DominatingStorageScope::new();
-    for parameter in &function.structural_parameters {
+    for parameter in function.structural_parameters.iter() {
         reference_storage_scope.record_entry_param(parameter.place);
     }
     for &(position, _) in &dom_tree.preorder {

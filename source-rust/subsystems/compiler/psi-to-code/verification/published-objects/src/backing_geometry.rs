@@ -283,12 +283,12 @@ mod incoming_calls {
                         machine,
                         attachment: None,
                         entry: BlockId::new(10).unwrap(),
-                        parameters: Vec::new(),
-                        structural_parameters: Vec::new(),
+                        parameters: std::sync::Arc::from([]),
+                        structural_parameters: std::sync::Arc::from([]),
                         result: AbstractFunctionResult::Unit,
-                        entry_claims: Vec::new(),
-                        block_entry_claims: Vec::new(),
-                        published_service_ceiling: Vec::new(),
+                        entry_claims: std::sync::Arc::from([]),
+                        block_entry_claims: std::sync::Arc::from([]),
+                        published_service_ceiling: std::sync::Arc::from([]),
                         blocks: vec![
                             block(
                                 10,

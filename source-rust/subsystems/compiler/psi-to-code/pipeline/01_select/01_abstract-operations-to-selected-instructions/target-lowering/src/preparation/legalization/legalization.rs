@@ -735,12 +735,20 @@ fn verify_target_source_correspondence(
             || !unit_fn.declared_places.is_empty();
         match &target_fn.structural_contract {
             Some(contract) => {
+                fn same_arc_slice<T: PartialEq>(
+                    left: &std::sync::Arc<[T]>,
+                    right: &std::sync::Arc<[T]>,
+                ) -> bool {
+                    std::sync::Arc::ptr_eq(left, right) || left == right
+                }
                 if !has_storage
-                    || contract.parameters.as_ref() != abstract_fn.structural_parameters.as_slice()
-                    || contract.places.as_ref() != unit_fn.structural_places.as_slice()
-                    || contract.entry_claims.as_ref() != abstract_fn.entry_claims.as_slice()
-                    || contract.published_service_ceiling.as_ref()
-                        != abstract_fn.published_service_ceiling.as_slice()
+                    || !same_arc_slice(&contract.parameters, &abstract_fn.structural_parameters)
+                    || !same_arc_slice(&contract.places, &unit_fn.structural_places)
+                    || !same_arc_slice(&contract.entry_claims, &abstract_fn.entry_claims)
+                    || !same_arc_slice(
+                        &contract.published_service_ceiling,
+                        &abstract_fn.published_service_ceiling,
+                    )
                     || contract.result.as_ref() != abstract_fn.result.structural()
                 {
                     return Err(LegalizationError::custody().attributed(machine, None));

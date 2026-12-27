@@ -557,7 +557,7 @@ fn collect_integer_constants(function: &AbstractFunction) -> FlatMap<ValueId, In
 
 fn collect_value_definitions(function: &AbstractFunction) -> FlatMap<ValueId, Option<BlockId>> {
     let mut rows = Vec::with_capacity(function.parameters.len());
-    for parameter in &function.parameters {
+    for parameter in function.parameters.iter() {
         rows.push((parameter.value, None));
     }
     for block in &function.blocks {
@@ -577,7 +577,7 @@ fn collect_structural_param_decls(
     function: &AbstractFunction,
 ) -> FlatMap<PlaceId, StructuralParameterDeclaration> {
     let mut rows = Vec::with_capacity(function.structural_parameters.len());
-    for parameter in &function.structural_parameters {
+    for parameter in function.structural_parameters.iter() {
         rows.push((parameter.place, parameter.clone()));
     }
     for block in &function.blocks {

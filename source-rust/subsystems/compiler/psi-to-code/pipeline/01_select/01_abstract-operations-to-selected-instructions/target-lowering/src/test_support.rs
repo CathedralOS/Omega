@@ -56,12 +56,12 @@ pub fn function_with_body(
         machine: machine(),
         attachment: None,
         entry: block_id(1),
-        parameters: Vec::new(),
-        structural_parameters,
+        parameters: std::sync::Arc::from([]),
+        structural_parameters: structural_parameters.into(),
         result: AbstractFunctionResult::Unit,
-        entry_claims: Vec::new(),
-        block_entry_claims: Vec::new(),
-        published_service_ceiling: Vec::new(),
+        entry_claims: std::sync::Arc::from([]),
+        block_entry_claims: std::sync::Arc::from([]),
+        published_service_ceiling: std::sync::Arc::from([]),
         blocks,
         place_facts: Vec::new(),
         inlined_origins: Default::default(),
@@ -199,12 +199,12 @@ pub fn target_plan(
                 || !unit.functions[0].declared_places.is_empty()
                 || !function.block_entry_claims.is_empty())
             .then(|| target_operations::TargetStructuralContract {
-                parameters: std::sync::Arc::from(function.structural_parameters.as_slice()),
-                places: std::sync::Arc::from(unit.functions[0].structural_places.as_slice()),
-                entry_claims: std::sync::Arc::from(function.entry_claims.as_slice()),
-                block_entry_claims: std::sync::Arc::from(function.block_entry_claims.as_slice()),
-                published_service_ceiling: std::sync::Arc::from(
-                    function.published_service_ceiling.as_slice(),
+                parameters: std::sync::Arc::clone(&function.structural_parameters),
+                places: std::sync::Arc::clone(&unit.functions[0].structural_places),
+                entry_claims: std::sync::Arc::clone(&function.entry_claims),
+                block_entry_claims: std::sync::Arc::clone(&function.block_entry_claims),
+                published_service_ceiling: std::sync::Arc::clone(
+                    &function.published_service_ceiling,
                 ),
                 result: function.result.structural().cloned(),
             }),

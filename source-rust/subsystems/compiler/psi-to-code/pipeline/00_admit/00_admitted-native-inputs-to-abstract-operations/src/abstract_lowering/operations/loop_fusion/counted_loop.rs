@@ -238,7 +238,7 @@ pub(super) fn check_legality_and_plan(
             }
         }
     }
-    for claim in &function.block_entry_claims {
+    for claim in function.block_entry_claims.iter() {
         if eliminated_places.contains(&claim.input) {
             return None;
         }
@@ -478,7 +478,7 @@ pub(super) fn check_legality_and_plan(
             if access.kind == AccessKind::Write && access.index == IndexKind::Iv {
                 let scalar_types = b1_scalar_types.get_or_insert_with(|| {
                     let mut rows = Vec::with_capacity(function.parameters.len());
-                    for parameter in &function.parameters {
+                    for parameter in function.parameters.iter() {
                         rows.push((parameter.value, parameter.scalar_type));
                     }
                     for block in &function.blocks {

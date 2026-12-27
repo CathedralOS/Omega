@@ -1051,7 +1051,7 @@ fn counted_slice_inlining_preserves_address_count_access_and_origin() {
                     ],
                 )],
             );
-            wrapper.parameters = vec![
+            wrapper.parameters = std::sync::Arc::from([
                 AbstractParameter {
                     value: test_support::val(1),
                     scalar_type: address,
@@ -1060,7 +1060,7 @@ fn counted_slice_inlining_preserves_address_count_access_and_origin() {
                     value: test_support::val(2),
                     scalar_type: count,
                 },
-            ];
+            ]);
             wrapper.result =
                 AbstractFunctionResult::Structural(terminal_psi::StructuralResultDeclaration {
                     place: test_support::place(3),
@@ -1112,7 +1112,7 @@ fn counted_slice_inlining_preserves_address_count_access_and_origin() {
             )],
         );
         caller.machine = MachineId::new(2).unwrap();
-        caller.parameters = vec![
+        caller.parameters = std::sync::Arc::from([
             AbstractParameter {
                 value: test_support::val(11),
                 scalar_type: count,
@@ -1121,7 +1121,7 @@ fn counted_slice_inlining_preserves_address_count_access_and_origin() {
                 value: test_support::val(12),
                 scalar_type: address,
             },
-        ];
+        ]);
         assert!(
             !eligible(&caller),
             "the nested borrowed call still needs its origins"
@@ -1627,7 +1627,7 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                 },
             ],
         );
-        func.block_entry_claims = claims;
+        func.block_entry_claims = claims.into();
         func
     };
 
