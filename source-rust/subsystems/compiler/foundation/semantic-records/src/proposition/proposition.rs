@@ -37,5 +37,10 @@ pub use scalar_terms::{
     StructuralCaseSubject,
 };
 
+pub(crate) fn purge_thread_local_scratch() {
+    expression_ops::purge_thread_local_scratch();
+    propositions::purge_thread_local_scratch();
+}
+
 #[cfg(test)]
 mod tests;

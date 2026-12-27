@@ -118,6 +118,7 @@ impl TaskLineage {
 thread_local! {
     static CURRENT_POOL: RefCell<Option<Arc<PoolState>>> = const { RefCell::new(None) };
     static CURRENT_LINEAGE: RefCell<Option<Arc<TaskLineage>>> = const { RefCell::new(None) };
+    static IS_POOL_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn current_lineage() -> Option<Arc<TaskLineage>> {
@@ -422,11 +423,76 @@ pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
     });
 }
 
+static PHASE_PURGE_HOOK: OnceLock<fn()> = OnceLock::new();
+static THREAD_LOCAL_PURGE_HOOKS: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
+
+/// Register the process-wide allocator collection hook invoked once per
+/// compiler phase transition (`Build -> Psi`, `Psi -> Native`).
+pub fn register_phase_purge_hook(hook: fn()) {
+    let _ = PHASE_PURGE_HOOK.set(hook);
+}
+
+/// Register a per-thread scratch drain callback invoked on every worker thread
+/// and the calling thread immediately before allocator collection at phase
+/// transitions.
+pub fn register_thread_local_purge_hook(hook: fn()) {
+    if let Ok(mut hooks) = THREAD_LOCAL_PURGE_HOOKS.lock()
+        && !hooks.contains(&hook)
+    {
+        hooks.push(hook);
+    }
+}
+
+fn run_thread_local_purge_and_collect(collect: fn()) {
+    if let Ok(hooks) = THREAD_LOCAL_PURGE_HOOKS.lock() {
+        for &drain in hooks.iter() {
+            drain();
+        }
+    }
+    collect();
+}
+
+/// Return freed allocator pages to the OS at a major compiler phase boundary
+/// (`Build -> Psi`, `Psi -> Native`) without triggering steady-state page
+/// faults inside stages.
+pub fn purge_phase_memory() {
+    let Some(&hook) = PHASE_PURGE_HOOK.get() else {
+        return;
+    };
+    if let Some(pool) = current_pool() {
+        let on_worker = IS_POOL_WORKER.get();
+        let expected_workers = if on_worker {
+            pool.workers.saturating_sub(1)
+        } else {
+            pool.workers
+        };
+        if expected_workers > 0 {
+            let target_completed = pool.purge_completed.load(Ordering::Acquire) + expected_workers;
+            pool.purge_epoch.fetch_add(1, Ordering::SeqCst);
+            pool.wake();
+            run_thread_local_purge_and_collect(hook);
+            let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            while pool.purge_completed.load(Ordering::Acquire) < target_completed {
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+    // Collect on the calling thread after sibling workers drain thread-local
+    // scratch pools and return their segments so shared arenas purge freed
+    // pages in one pass.
+    run_thread_local_purge_and_collect(hook);
+}
+
 pub(crate) struct PoolState {
     diagnostics: Mutex<Diagnostics>,
     reporting: AtomicBool,
     workers: usize,
     mailboxes: OnceLock<Box<[Mailbox]>>,
+    purge_epoch: AtomicUsize,
+    purge_completed: AtomicUsize,
     state: Mutex<QueueState>,
 }
 
@@ -437,6 +503,8 @@ impl PoolState {
             diagnostics: Mutex::default(),
             reporting: AtomicBool::new(false),
             mailboxes: OnceLock::new(),
+            purge_epoch: AtomicUsize::new(0),
+            purge_completed: AtomicUsize::new(0),
             state: Mutex::new(QueueState {
                 queue: VecDeque::new(),
                 shutdown: false,
@@ -464,6 +532,7 @@ impl PoolState {
     }
 
     fn serve(&self, index: usize) {
+        let mut local_purge_epoch = self.purge_epoch.load(Ordering::Acquire);
         loop {
             if self
                 .mailboxes
@@ -472,12 +541,23 @@ impl PoolState {
             {
                 continue;
             }
+            let target_epoch = self.purge_epoch.load(Ordering::Acquire);
+            if local_purge_epoch < target_epoch {
+                local_purge_epoch = target_epoch;
+                if let Some(&hook) = PHASE_PURGE_HOOK.get() {
+                    run_thread_local_purge_and_collect(hook);
+                }
+                self.purge_completed.fetch_add(1, Ordering::Release);
+                continue;
+            }
             let mut state = self.state.lock().unwrap();
             if let Some(task) = state.queue.pop_front() {
                 drop(state);
                 task.execute();
             } else if state.shutdown {
                 return;
+            } else if self.purge_epoch.load(Ordering::Acquire) > local_purge_epoch {
+                drop(state);
             } else {
                 drop(state);
                 thread::park();
@@ -533,6 +613,7 @@ impl ExecutionBudget {
                 .name(format!("omega-worker-{index}"))
                 .stack_size(WORKER_STACK_BYTES)
                 .spawn(move || {
+                    IS_POOL_WORKER.set(true);
                     PoolHandle(Some(worker_pool.clone())).enter(|| worker_pool.serve(index));
                 })
                 .map_err(|error| {

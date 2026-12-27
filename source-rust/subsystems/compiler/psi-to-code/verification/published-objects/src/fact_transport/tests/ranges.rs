@@ -336,22 +336,23 @@ fn fact_transport_stage00_to_stage02_dropped_psioevd_seal_is_rejected() {
             scalar_type: u64_scalar(),
         },
     );
-    let stage00_seal = ObligationEvidenceSeal {
-        machine: machine_id,
-        obligation: obligation_id,
-        goal: goal.clone(),
-        assumptions: vec![goal.clone()],
-        axioms: Vec::new(),
-        proof_evidence: ProofEvidenceEnvelope {
+    let stage00_seal = ObligationEvidenceSeal::from_unsealed_parts(
+        machine_id,
+        obligation_id,
+        &goal,
+        std::slice::from_ref(&goal),
+        &[],
+        &ProofEvidenceEnvelope {
             identity: semantic_vocabulary::EvidenceIdentity::new(obligation_id.get()).unwrap(),
             proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
             proof: terminal_psi::ProofNode {
-                conclusion: goal,
+                conclusion: goal.clone(),
                 rule: terminal_psi::ProofRule::Assumption { index: 0 },
             },
         },
-        fingerprint: [0x77; 32],
-    };
+        [0x77; 32],
+    )
+    .unwrap();
     // Stage 02..06 have empty sealed_index_orders -> Stage 00 -> Stage 02 drop MUST be caught!
     let empty_seals_ranges = ProvedValueRanges::from_machines(module.machines.iter());
     let report = audit_proved_value_ranges_snapshot_with_evidence(

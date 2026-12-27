@@ -335,6 +335,14 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = MEMBERSHIP_ARENA_POOL.try_with(|pool| {
+        if let Ok(mut entries) = pool.try_borrow_mut() {
+            *entries = Vec::new();
+        }
+    });
+}
+
 /// Prepared once for a module's qualification judgment. These are checking
 /// facts, not declared defaults or runtime custody owners.
 #[derive(Default)]

@@ -265,7 +265,17 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                     };
                     let site_unique = sites_strictly_unique
                         || unique_by_id(&sites_buf, site, |site| *site).is_some();
-                    if !site_unique || goal.proposition.as_ref() != Some(&seal.goal) || !intact {
+                    let goal_matches = match goal.proposition.as_ref() {
+                        Some(expected) => match seal.goal_matches(expected) {
+                            Ok(matches) => matches,
+                            Err(err) => {
+                                *first_error = Some((position, err.into()));
+                                return;
+                            }
+                        },
+                        None => false,
+                    };
+                    if !site_unique || !goal_matches || !intact {
                         *first_error = Some((
                             position,
                             EvidenceSealValidationError::SealMismatch {
@@ -449,11 +459,11 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             PrecheckedIntact::AllIntact => true,
             PrecheckedIntact::Unchecked => seal.intact()?,
         };
-        if goal.site != site
-            || !machine.names_one_site(site)
-            || goal.proposition.as_ref() != Some(&seal.goal)
-            || !intact
-        {
+        let goal_matches = match goal.proposition.as_ref() {
+            Some(expected) => seal.goal_matches(expected)?,
+            None => false,
+        };
+        if goal.site != site || !machine.names_one_site(site) || !goal_matches || !intact {
             return Err(mismatch());
         }
         Ok(seal.fingerprint)

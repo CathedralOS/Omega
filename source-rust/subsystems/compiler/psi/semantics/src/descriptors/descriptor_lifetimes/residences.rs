@@ -218,6 +218,14 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = RESIDENCE_POOL.try_with(|pool| {
+        if let Ok(mut entries) = pool.try_borrow_mut() {
+            *entries = Vec::new();
+        }
+    });
+}
+
 pub(crate) fn descriptor_residence_live_positions(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     rules: &DescriptorResidenceRules,

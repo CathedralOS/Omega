@@ -592,6 +592,14 @@ std::thread_local! {
     static REMAP_SCRATCH_POOL: RefCell<Vec<RemapScratch>> = const { RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = REMAP_SCRATCH_POOL.try_with(|pool| {
+        if let Ok(mut entries) = pool.try_borrow_mut() {
+            *entries = Vec::new();
+        }
+    });
+}
+
 struct PooledScratch {
     scratch: Option<RemapScratch>,
 }

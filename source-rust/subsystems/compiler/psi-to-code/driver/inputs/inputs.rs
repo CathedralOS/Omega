@@ -38,7 +38,8 @@ use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::{RetainedTerminalArtifact, TerminalNativeRealizationProposal};
 
 pub(crate) struct PreparedNativeCompilation<'input> {
-    pub(crate) retained: &'input RetainedTerminalArtifact,
+    pub(crate) authorization: psi_authorization::AdmittedTerminalArtifact,
+    pub(crate) proposal: &'input TerminalNativeRealizationProposal,
     pub(crate) request: NativeCompileRequest<'input>,
     pub(crate) execution: PreparedNativeExecution,
     pub(crate) private_entry_ram: Vec<psi_entry_memory::CheckedPrivateEntryRamRecipe>, // Admitted against `execution`'s layouts and entry access-view inputs.
@@ -55,14 +56,25 @@ pub(crate) fn check_target_inputs(
     retained: &RetainedTerminalArtifact,
     receipts: &mut Vec<provider_realization::scalar_applications::EvaluationReceipt>,
 ) -> Result<CheckedTargetInputs, Vec<Diagnostic>> {
-    let proposal = retained.native_realization_proposal();
+    check_target_inputs_parts(
+        retained.authorization(),
+        retained.native_realization_proposal(),
+        receipts,
+    )
+}
+
+fn check_target_inputs_parts(
+    authorization: &psi_authorization::AdmittedTerminalArtifact,
+    proposal: &TerminalNativeRealizationProposal,
+    receipts: &mut Vec<provider_realization::scalar_applications::EvaluationReceipt>,
+) -> Result<CheckedTargetInputs, Vec<Diagnostic>> {
     let execution =
         provider_realization::bind(provider_realization::ProgramExecutionPreparation {
             proposal,
-            authorization: retained.authorization(),
+            authorization,
         })?;
     let scalars = scalars::complete(
-        retained.shared_artifact(),
+        authorization.shared_artifact(),
         proposal,
         execution.scope().reach().scalar_application_demand(),
         receipts,
@@ -71,14 +83,14 @@ pub(crate) fn check_target_inputs(
 }
 
 pub(crate) fn prepare<'input>(
-    retained: &'input RetainedTerminalArtifact,
+    authorization: psi_authorization::AdmittedTerminalArtifact,
+    proposal: &'input TerminalNativeRealizationProposal,
     request: NativeCompileRequest<'input>,
 ) -> Result<PreparedNativeCompilation<'input>, Vec<Diagnostic>> {
-    let artifact = retained.shared_artifact();
-    let proposal = retained.native_realization_proposal();
+    let artifact = authorization.shared_artifact();
     validate_installation_environment_inputs(artifact, proposal, request.installation_assumptions)?;
     let CheckedTargetInputs { execution, scalars } =
-        check_target_inputs(retained, request.scalar_receipts)?;
+        check_target_inputs_parts(&authorization, proposal, request.scalar_receipts)?;
     let entry = proposal.scope_source().root().semantic_entry();
     let access_view_index = AccessViewInputIndex::new(
         &artifact.semantic_module().access.access_view_inputs,
@@ -114,7 +126,8 @@ pub(crate) fn prepare<'input>(
         recipes.push(recipe);
     }
     Ok(PreparedNativeCompilation {
-        retained,
+        authorization,
+        proposal,
         request,
         execution,
         private_entry_ram: recipes,

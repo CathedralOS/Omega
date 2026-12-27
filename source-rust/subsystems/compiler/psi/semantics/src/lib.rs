@@ -392,3 +392,12 @@ pub use descriptors::primitive_store_memberships::{
 };
 
 pub(crate) use structural::structural_declarations::{structural_declaration, structural_shape};
+
+/// Release thread-local semantic, dataflow, affine, proof-admission, and kernel scratch on this thread.
+pub fn purge_thread_local_scratch() {
+    descriptors::purge_thread_local_scratch();
+    machine_arena::purge_thread_local_scratch();
+    proofs::membership_facts::purge_thread_local_scratch();
+    storage::purge_thread_local_scratch();
+    proof_admission::purge_thread_local_scratch();
+}

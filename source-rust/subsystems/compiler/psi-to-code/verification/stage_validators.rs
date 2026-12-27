@@ -379,7 +379,7 @@ mod tests {
         let clock = crate::driver::observations::NativeTimings::for_request(&timings);
         program
             .finish(&[], &mut Vec::new(), true, |terminal, request| {
-                crate::driver::compile(&terminal, request, &clock)
+                crate::driver::compile(terminal, request, &clock)
             })
             .expect("compile saved program with retained stage inputs")
     }

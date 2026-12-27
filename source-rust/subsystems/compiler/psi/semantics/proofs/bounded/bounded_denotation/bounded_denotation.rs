@@ -328,44 +328,32 @@ impl PooledBoundedVerifier {
     }
 }
 
-const BOUNDED_VERIFIER_POOL_SLOTS: usize = 9;
-
-#[inline]
-fn bounded_verifier_tier_slot(
-    tier: Option<mathematical_kernel::arithmetic::IntegerTheoryTier>,
-) -> usize {
-    use mathematical_kernel::arithmetic::IntegerTheoryTier;
-    match tier {
-        None => 0,
-        Some(IntegerTheoryTier::Core) => 1,
-        Some(IntegerTheoryTier::Order) => 2,
-        Some(IntegerTheoryTier::Standard) => 3,
-        Some(IntegerTheoryTier::Div) => 4,
-        Some(IntegerTheoryTier::Bitwise) => 5,
-        Some(IntegerTheoryTier::DivBitwise) => 6,
-        Some(IntegerTheoryTier::IeeeArith) => 7,
-        Some(IntegerTheoryTier::IeeeDivSqrt) => 8,
-    }
+// One reusable verifier workspace per worker thread keeps peak TLS residency
+// bounded during Stage 06 checking; switching integer-theory tiers resets
+// `TermArena` in O(1) via its shared immutable frozen prefix.
+std::thread_local! {
+    static BOUNDED_VERIFIER_POOL: std::cell::RefCell<Option<PooledBoundedVerifier>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-std::thread_local! {
-    static BOUNDED_VERIFIER_POOL: std::cell::RefCell<[Option<PooledBoundedVerifier>; BOUNDED_VERIFIER_POOL_SLOTS]> =
-        const { std::cell::RefCell::new([const { None }; BOUNDED_VERIFIER_POOL_SLOTS]) };
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = BOUNDED_VERIFIER_POOL.try_with(|slot| {
+        if let Ok(mut cell) = slot.try_borrow_mut() {
+            cell.take();
+        }
+    });
 }
 
 struct BoundedVerifierGuard {
-    slot: usize,
     verifier: Option<PooledBoundedVerifier>,
 }
 
 impl BoundedVerifierGuard {
-    fn acquire(tier: Option<mathematical_kernel::arithmetic::IntegerTheoryTier>) -> Self {
-        let slot = bounded_verifier_tier_slot(tier);
+    fn acquire() -> Self {
         let verifier = BOUNDED_VERIFIER_POOL
-            .with(|slots| slots.borrow_mut()[slot].take())
+            .with(|slot| slot.borrow_mut().take())
             .unwrap_or_else(PooledBoundedVerifier::new);
         Self {
-            slot,
             verifier: Some(verifier),
         }
     }
@@ -379,21 +367,19 @@ impl BoundedVerifierGuard {
 
 impl Drop for BoundedVerifierGuard {
     fn drop(&mut self) {
-        // Return the verifier to its tier slot; `verify_bounded_proof_evidence_receipt_only`
+        // Return the verifier to this thread's single slot; `verify_bounded_proof_evidence_receipt_only`
         // resets `denotation` and `scratch` once on acquire so we avoid resetting twice per receipt.
         if let Some(mut verifier) = self.verifier.take()
             && verifier.denotation.is_some()
         {
             verifier.scratch.clear();
-            let target_slot = bounded_verifier_tier_slot(verifier.tier);
-            let _ = BOUNDED_VERIFIER_POOL.try_with(|slots| {
-                if let Ok(mut table) = slots.try_borrow_mut()
-                    && table[target_slot].is_none()
+            let _ = BOUNDED_VERIFIER_POOL.try_with(|slot| {
+                if let Ok(mut cell) = slot.try_borrow_mut()
+                    && cell.is_none()
                 {
-                    table[target_slot] = Some(verifier);
+                    *cell = Some(verifier);
                 }
             });
-            let _ = self.slot;
         }
     }
 }
@@ -416,7 +402,7 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
     crate::bounded_observations::record_denotation();
     let tier = required_integer_theory_tier(goal, assumptions, semantic_axioms, proof);
     let prefix = tier.map(mathematical_kernel::arithmetic::CheckedIntegerPrefix::get);
-    let mut guard = BoundedVerifierGuard::acquire(tier);
+    let mut guard = BoundedVerifierGuard::acquire();
     let verifier = guard.get_mut();
     let same_tier = verifier.tier == tier;
     let mut denotation = verifier

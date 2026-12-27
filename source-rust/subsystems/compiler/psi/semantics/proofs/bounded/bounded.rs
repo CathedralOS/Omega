@@ -268,3 +268,10 @@ pub(crate) use checked_axiom;
 
 pub use proof::equality_rules::closed_projection_comparison;
 pub use proof::math_remainder_zero::check as check_math_remainder_zero;
+
+/// Release thread-local proof verification and traversal scratch retained on this thread.
+pub fn purge_thread_local_scratch() {
+    bounded_denotation::purge_thread_local_scratch();
+    proof::purge_thread_local_scratch();
+    mathematical_kernel::purge_thread_local_scratch();
+}

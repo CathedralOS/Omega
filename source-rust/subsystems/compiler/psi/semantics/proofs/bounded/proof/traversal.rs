@@ -99,6 +99,14 @@ std::thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = TRAVERSAL_SCRATCH_POOL.try_with(|slot| {
+        if let Ok(mut cell) = slot.try_borrow_mut() {
+            cell.take();
+        }
+    });
+}
+
 struct TraversalScratchGuard {
     scratch: Option<TraversalScratch>,
 }

@@ -46,6 +46,14 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = PRESERVATION_BASE_CACHE.try_with(|cell| {
+        if let Ok(mut cached) = cell.try_borrow_mut() {
+            cached.take();
+        }
+    });
+}
+
 /// A neutral preference that ranks every view equally, so ties fall back to
 /// the lowest view; unit tests of the affinity rules use it.
 #[cfg(test)]

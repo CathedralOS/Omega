@@ -28,6 +28,7 @@ source-compiler = { path = "source-to-psi", default-features = false }
 target = { path = "psi-to-code/targets/target" }
 terminal-psi = { path = "psi" }
 psi-authorization = { path = "psi/artifact/authorization" }
+worker-budget = { path = "foundation/worker-budget" }
 
 [dev-dependencies]
 native-compiler = { path = "psi-to-code", features = ["test-support"] }

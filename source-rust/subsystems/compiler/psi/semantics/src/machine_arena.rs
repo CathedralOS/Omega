@@ -131,6 +131,14 @@ thread_local! {
     static DOMINANCE_POOL: RefCell<Vec<DominanceScratch>> = const { RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = DOMINANCE_POOL.try_with(|pool| {
+        if let Ok(mut entries) = pool.try_borrow_mut() {
+            *entries = Vec::new();
+        }
+    });
+}
+
 /// Entry point for leasing thread-local flat POD arenas across per-machine
 /// semantic passes.
 pub(crate) struct MachineSemanticArena;

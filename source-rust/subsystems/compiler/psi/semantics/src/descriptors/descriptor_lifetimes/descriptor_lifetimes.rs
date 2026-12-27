@@ -541,5 +541,11 @@ impl DescriptorFlowEdge {
     }
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    live_positions::purge_thread_local_scratch();
+    residences::purge_thread_local_scratch();
+    transport::purge_thread_local_scratch();
+}
+
 #[cfg(test)]
 mod resource_tests;

@@ -72,17 +72,19 @@ pub fn parse_with_shared_source(
     })
 }
 
+thread_local! {
+    static LOSSLESS_STRUCTURE: std::cell::Cell<TokenStructure> =
+        std::cell::Cell::new(TokenStructure::default());
+}
+
 fn with_lossless_structure<Output>(
     tokens: &TokenStream<'_>,
     parse: impl FnOnce(&TokenStructure) -> Output,
 ) -> Output {
-    thread_local! {
-        static STRUCTURE: std::cell::Cell<TokenStructure> = std::cell::Cell::new(TokenStructure::default());
-    }
-    let mut structure = STRUCTURE.take();
+    let mut structure = LOSSLESS_STRUCTURE.take();
     structure.index_lossless(tokens);
     let result = parse(&structure);
-    STRUCTURE.set(structure);
+    LOSSLESS_STRUCTURE.set(structure);
     result
 }
 
@@ -371,6 +373,14 @@ mod types {
     mod remainder_tests;
     #[cfg(test)]
     mod static_argument_delimiters_tests;
+}
+
+/// Release thread-local parser, token-structure, expression, and type-parser scratch on this thread.
+pub fn purge_thread_local_scratch() {
+    let _ = LOSSLESS_STRUCTURE.try_with(std::cell::Cell::take);
+    let _ = THREAD_PARSER_SCRATCH.try_with(std::cell::Cell::take);
+    expressions::parse::purge_thread_local_scratch();
+    types::references::purge_thread_local_scratch();
 }
 
 #[cfg(test)]

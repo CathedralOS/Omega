@@ -86,14 +86,14 @@ fn module_and_seals_for(
             ObligationEvidenceSeal::seal(
                 machine,
                 obligation,
-                goal.clone(),
-                vec![goal.clone()],
-                Vec::new(),
-                ProofEvidenceEnvelope {
+                &goal,
+                std::slice::from_ref(&goal),
+                &[],
+                &ProofEvidenceEnvelope {
                     identity: EvidenceIdentity::new(number).unwrap(),
                     proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                     proof: ProofNode {
-                        conclusion: goal,
+                        conclusion: goal.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     },
                 },
@@ -188,10 +188,20 @@ fn exact_shift_seals_require_the_shift_site_and_original_count() {
 fn saved_operation_evidence_round_trip_keeps_all_parts_and_order() {
     let (module, mut evidence) = module_and_seals();
     for seal in &mut evidence.seals {
-        seal.assumptions
+        let mut parts = seal.decode_parts().unwrap();
+        parts
+            .assumptions
             .extend([Proposition::Truth, Proposition::Falsehood]);
-        seal.axioms = vec![Proposition::Falsehood, Proposition::Truth];
-        seal.fingerprint = seal.recompute().unwrap();
+        parts.axioms = vec![Proposition::Falsehood, Proposition::Truth];
+        *seal = ObligationEvidenceSeal::seal(
+            seal.machine,
+            seal.obligation,
+            &parts.goal,
+            &parts.assumptions,
+            &parts.axioms,
+            &parts.proof_evidence,
+        )
+        .unwrap();
     }
     evidence.seals.reverse();
     let bytes = encode_operation_evidence(&evidence).unwrap();
@@ -220,13 +230,14 @@ fn saved_operation_evidence_reopens_float_and_width_proof_evidence_rules() {
     use terminal_psi::PrimitiveJudgment;
     let (module, mut evidence) = module_and_seals();
     for seal in &mut evidence.seals {
-        let goal = seal.goal.clone();
+        let mut parts = seal.decode_parts().unwrap();
+        let goal = parts.goal.clone();
         let leaf = |rule: ProofRule| ProofNode {
             conclusion: goal.clone(),
             rule,
         };
         let assumption = || leaf(ProofRule::Assumption { index: 0 });
-        seal.proof_evidence.proof = leaf(ProofRule::FloatMeaningNormalization(vec![
+        parts.proof_evidence.proof = leaf(ProofRule::FloatMeaningNormalization(vec![
             std::sync::Arc::new(leaf(ProofRule::IeeeFloatOrderChain(vec![
                 std::sync::Arc::new(assumption()),
                 std::sync::Arc::new(leaf(ProofRule::Primitive(
@@ -244,7 +255,15 @@ fn saved_operation_evidence_reopens_float_and_width_proof_evidence_rules() {
             std::sync::Arc::new(leaf(ProofRule::IntegerFloatExact)),
             std::sync::Arc::new(leaf(ProofRule::StructuralCaseExhaustion)),
         ]));
-        seal.fingerprint = seal.recompute().unwrap();
+        *seal = ObligationEvidenceSeal::seal(
+            seal.machine,
+            seal.obligation,
+            &parts.goal,
+            &parts.assumptions,
+            &parts.axioms,
+            &parts.proof_evidence,
+        )
+        .unwrap();
     }
     let bytes = encode_operation_evidence(&evidence).unwrap();
     let decoded = decode_operation_evidence(&bytes).unwrap();
@@ -328,12 +347,21 @@ fn saved_operation_evidence_refuses_noncanonical_proof_evidence_children() {
     let (_, mut evidence) = module_and_seals();
     evidence.seals.make_mut().truncate(1);
     let seal = &mut evidence.seals[0];
-    let child = std::sync::Arc::new(seal.proof_evidence.proof.clone());
-    seal.proof_evidence.proof = ProofNode {
-        conclusion: seal.goal.clone(),
+    let mut parts = seal.decode_parts().unwrap();
+    let child = std::sync::Arc::new(parts.proof_evidence.proof.clone());
+    parts.proof_evidence.proof = ProofNode {
+        conclusion: parts.goal.clone(),
         rule: ProofRule::ConjunctionIntroduction(vec![child.clone(), child]),
     };
-    seal.fingerprint = seal.recompute().unwrap();
+    *seal = ObligationEvidenceSeal::seal(
+        seal.machine,
+        seal.obligation,
+        &parts.goal,
+        &parts.assumptions,
+        &parts.axioms,
+        &parts.proof_evidence,
+    )
+    .unwrap();
     let bytes = encode_operation_evidence(&evidence).unwrap();
     // The final body field is the proof evidence's second child reference;
     // the record ends with the seal's 32-byte fingerprint.
@@ -350,8 +378,16 @@ fn saved_operation_evidence_refuses_noncanonical_proof_evidence_children() {
 #[test]
 fn saved_operation_evidence_does_not_supply_module_or_goal_authority() {
     let (module, mut evidence) = module_and_seals();
-    evidence.seals[0].goal = Proposition::Truth;
-    evidence.seals[0].fingerprint = evidence.seals[0].recompute().unwrap();
+    let parts = evidence.seals[0].decode_parts().unwrap();
+    evidence.seals[0] = ObligationEvidenceSeal::seal(
+        evidence.seals[0].machine,
+        evidence.seals[0].obligation,
+        &Proposition::Truth,
+        &parts.assumptions,
+        &parts.axioms,
+        &parts.proof_evidence,
+    )
+    .unwrap();
     let decoded =
         decode_operation_evidence(&encode_operation_evidence(&evidence).unwrap()).unwrap();
     assert!(matches!(
@@ -453,14 +489,14 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
             ObligationEvidenceSeal::seal(
                 machine_id(1),
                 obligation,
-                goal.clone(),
-                vec![goal.clone()],
-                vec![],
-                ProofEvidenceEnvelope {
+                &goal,
+                std::slice::from_ref(&goal),
+                &[],
+                &ProofEvidenceEnvelope {
                     identity: EvidenceIdentity::new(raw).unwrap(),
                     proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                     proof: ProofNode {
-                        conclusion: goal,
+                        conclusion: goal.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     },
                 },
@@ -599,14 +635,14 @@ fn operations_and_terminators_own_each_nested_array_bound() {
         ObligationEvidenceSeal::seal(
             machine,
             obligation(id),
-            goal.clone(),
-            vec![goal.clone()],
-            vec![],
-            ProofEvidenceEnvelope {
+            &goal,
+            std::slice::from_ref(&goal),
+            &[],
+            &ProofEvidenceEnvelope {
                 identity: EvidenceIdentity::new(id).unwrap(),
                 proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
                 proof: ProofNode {
-                    conclusion: goal,
+                    conclusion: goal.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 },
             },
@@ -806,8 +842,16 @@ fn invalid_dormant_fingerprint_and_intact_wrong_goal_are_refused() {
     assert!(super::EncodedOperationEvidence::encode(std::sync::Arc::new(damaged)).is_err());
     let mut wrong_goal = evidence;
     let seal = &mut wrong_goal.seals[1];
-    seal.goal = Proposition::Truth;
-    seal.fingerprint = seal.recompute().unwrap();
+    let parts = seal.decode_parts().unwrap();
+    *seal = ObligationEvidenceSeal::seal(
+        seal.machine,
+        seal.obligation,
+        &Proposition::Truth,
+        &parts.assumptions,
+        &parts.axioms,
+        &parts.proof_evidence,
+    )
+    .unwrap();
     assert!(seal.intact().unwrap());
     assert!(
         matches!(wrong_goal.project_for_machines(&module, &[machine_id(1)]),
@@ -1033,14 +1077,14 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
     let seal = ObligationEvidenceSeal::seal(
         machine_id(1),
         obligation,
-        expected.clone(),
-        vec![expected.clone()],
-        vec![],
-        ProofEvidenceEnvelope {
+        &expected,
+        std::slice::from_ref(&expected),
+        &[],
+        &ProofEvidenceEnvelope {
             identity: EvidenceIdentity::new(1).unwrap(),
             proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
             proof: ProofNode {
-                conclusion: expected,
+                conclusion: expected.clone(),
                 rule: ProofRule::Assumption { index: 0 },
             },
         },

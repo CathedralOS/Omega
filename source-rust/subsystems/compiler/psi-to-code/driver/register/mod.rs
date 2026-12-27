@@ -46,16 +46,30 @@ impl instruction_selection::FunctionRanges for RegisterWorkers {
     }
 }
 
-pub(super) fn produce(
+pub(super) enum PlannedRegisterProduction<'proposal> {
+    Complete(Produced),
+    EmitHosted {
+        planned: image::PlannedProgramImage<'proposal>,
+        archive: native_artifact::NativeImageArchive,
+        elf_interpreter: Option<target::NormalizedElfInterpreterPlan>,
+        object_count: u64,
+        component_originals: Vec<(
+            [u8; 32],
+            std::sync::Arc<published_object_verification::RetainedPhysicalInputs>,
+        )>,
+        observation: NativePipelineObservation,
+    },
+}
+
+pub(super) fn plan<'proposal>(
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     realization: AdmittedRealization<'_>,
-    planning: &image::plan_callables::NativeProgramPlanningRequest<'_, '_>,
+    planning: &image::plan_callables::NativeProgramPlanningRequest<'_, 'proposal, '_>,
     image_request: target::ExecutableImageEmissionRequest,
     components: image::components::Emission<'_>,
     observation: NativePipelineObservation,
     cohort: Option<Cohort<'_>>,
-) -> Result<Produced, Vec<Diagnostic>> {
-    let clock = planning.clock;
+) -> Result<PlannedRegisterProduction<'proposal>, Vec<Diagnostic>> {
     // Keep the canonical declarations available to the independent call
     // verifier, including definitions eliminated before selection.
     #[cfg(feature = "dag-bytes")]
@@ -88,7 +102,7 @@ pub(super) fn produce(
         }
         let result = riscv64::produce(artifact, realization, planning, &observation)?;
         observation.complete();
-        return Ok(result);
+        return Ok(PlannedRegisterProduction::Complete(result));
     }
     if planning.admission.providers.target().architecture == target::Architecture::Alpha {
         if cohort.is_some()
@@ -104,9 +118,10 @@ pub(super) fn produce(
         }
         let result = alpha::produce(artifact, realization, planning, &observation)?;
         observation.complete();
-        return Ok(result);
+        return Ok(PlannedRegisterProduction::Complete(result));
     }
     let object_count = (1 + components.products.len()) as u64;
+    let elf_interpreter = planning.proposal.application().elf_interpreter.clone();
     let archive = native_artifact::NativeImageArchive::new(
         std::sync::Arc::clone(artifact),
         native_artifact::NativeImageProviders::retain(
@@ -116,11 +131,38 @@ pub(super) fn produce(
         .with_behavior_exclusion_receipt(realization.admitted.behavior_exclusion_receipt.clone()),
         components.products,
     );
+    let planned = if cohort.is_some() {
+        image::plan_cohort_program_image(realization, planning, image_request, &observation)?
+    } else {
+        image::plan_program_image(realization, planning, image_request, &observation)?
+    };
+    Ok(PlannedRegisterProduction::EmitHosted {
+        planned,
+        archive,
+        elf_interpreter,
+        object_count,
+        component_originals: components.originals,
+        observation,
+    })
+}
+
+pub(super) fn finish_hosted(
+    planned: image::PlannedProgramImage<'_>,
+    archive: native_artifact::NativeImageArchive,
+    elf_interpreter: Option<target::NormalizedElfInterpreterPlan>,
+    object_count: u64,
+    component_originals: Vec<(
+        [u8; 32],
+        std::sync::Arc<published_object_verification::RetainedPhysicalInputs>,
+    )>,
+    observation: NativePipelineObservation,
+    cohort: Option<Cohort<'_>>,
+    clock: &super::observations::NativeTimings,
+) -> Result<Produced, Vec<Diagnostic>> {
     if let Some(cohort_entries) = cohort {
-        let (image, cohort_dispatch) = image::prepare_cohort_program_image(
-            realization,
-            planning,
-            image_request,
+        let (image, cohort_dispatch) = image::emit_cohort_program_image(
+            planned,
+            elf_interpreter,
             cohort_entries,
             &observation,
         )?;
@@ -139,10 +181,10 @@ pub(super) fn produce(
         return Ok(Produced::Cohort(emitted));
     }
     let (image, stage_inputs) =
-        image::prepare_program_image(realization, planning, image_request, &observation)?;
+        image::emit_program_image(planned, elf_interpreter.as_ref(), &observation)?;
     observation.enter(NativePipelineStage::ImageEmission);
     let stage_inputs = stage_inputs
-        .with_components(components.originals)
+        .with_components(component_originals)
         .map_err(|why| vec![why])?;
     let image = clock.measure_counted(
         StageMeta::new("Native 09", "Objects", "ExecutableImage"),

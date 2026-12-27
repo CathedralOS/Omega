@@ -68,7 +68,7 @@ pub mod test_support {
     ) -> Result<published_object_verification::RetainedStageInputs, Vec<diagnostics::Diagnostic>>
     {
         program.finish(&[], &mut Vec::new(), true, |terminal, request| {
-            super::driver::compile(&terminal, request, &Default::default())
+            super::driver::compile(terminal, request, &Default::default())
                 .map(|(_, originals)| originals)
         })
     }
@@ -155,7 +155,7 @@ impl NativeProgram {
             entry_memory,
             &mut Vec::new(),
             !validators.is_empty(),
-            |terminal, request| driver::compile(&terminal, request, &clock),
+            |terminal, request| driver::compile(terminal, request, &clock),
         );
         clock.report(timings);
         let (image, originals) = result?;
@@ -171,7 +171,7 @@ impl NativeProgram {
     ) -> Result<native_artifact::FinishedNativeImage, Vec<Diagnostic>> {
         let clock = driver::observations::NativeTimings::for_request(timings);
         let result = self.finish(entry_memory, &mut Vec::new(), false, |terminal, request| {
-            driver::compile_cohort(&terminal, request, cohort_entries, &clock)
+            driver::compile_cohort(terminal, request, cohort_entries, &clock)
         });
         clock.report(timings);
         result
@@ -224,4 +224,9 @@ impl NativeProgram {
         accounting.extend(receipts);
         product
     }
+}
+
+/// Release thread-local native register-allocation scratch retained on this thread.
+pub fn purge_thread_local_scratch() {
+    allocation::purge_thread_local_scratch();
 }

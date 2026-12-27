@@ -7,39 +7,122 @@ use crate::wire_fields::wire::bounded_count;
 
 use super::{
     DOMAIN, EncodedOperationEvidence, EvidenceSealList, EvidenceSealValidationError,
-    EvidenceSealValidator, EvidenceSeals, ObligationEvidenceSeal, PrecheckedIntact, ProofEvidence,
+    EvidenceSealValidator, EvidenceSeals, ObligationEvidenceParts, ObligationEvidenceSeal,
+    PrecheckedIntact, ProofEvidence,
 };
 
 const OPERATION_EVIDENCE_MAGIC: &[u8; 8] = b"PSIOEVD\0";
 const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 2;
 
-pub(super) fn write_operation_evidence_seal_parts(
+pub(super) fn write_operation_evidence_payload_parts(
     writer: &mut Writer,
-    seal: &ObligationEvidenceSeal,
-) -> Result<(), CodecError> {
-    writer.id(seal.machine);
-    writer.id(seal.obligation);
-    encode_proposition(writer, &seal.goal)?;
-    for list in [&seal.assumptions, &seal.axioms] {
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+    proof_evidence: &terminal_psi::ProofEvidenceEnvelope,
+) -> Result<u32, CodecError> {
+    let payload_start = writer.as_bytes().len();
+    encode_proposition(writer, goal)?;
+    let goal_end = u32::try_from(writer.as_bytes().len() - payload_start)
+        .map_err(|_| CodecError::NonCanonicalEncoding)?;
+    for list in [assumptions, axioms] {
         writer.len("evidence hypotheses", list.len())?;
         for proposition in list {
             encode_proposition(writer, proposition)?;
         }
     }
-    ProofEvidence::write(writer, &seal.proof_evidence)
+    ProofEvidence::write(writer, proof_evidence)?;
+    Ok(goal_end)
 }
 
-/// Estimates encoded bytes for one evidence seal including its proof tree so
-/// chunk buffers avoid repeated reallocations.
-fn estimate_seal_bytes(seal: &ObligationEvidenceSeal) -> usize {
-    128usize
-        .saturating_add(seal.assumptions.len().saturating_mul(64))
-        .saturating_add(seal.axioms.len().saturating_mul(64))
-        .saturating_add(
-            psi_callable_encoding::proof_evidence::estimate_proof_evidence_bytes(
-                &seal.proof_evidence,
-            ),
+pub(super) fn decode_operation_evidence_goal(bytes: &[u8]) -> Result<Proposition, CodecError> {
+    let mut prop_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
+    let mut scalar_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
+    let mut integer_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
+    let mut reader = Reader::new_untracked(bytes);
+    let goal = psi_declaration_encoding::terms::proposition::decode_proposition_with_scratch(
+        &mut reader,
+        &mut prop_scratch,
+        &mut scalar_scratch,
+        &mut integer_scratch,
+    )?;
+    if reader.remaining() != 0 {
+        return Err(CodecError::TrailingBytes(reader.remaining()));
+    }
+    Ok(goal)
+}
+
+pub(super) fn decode_operation_evidence_payload_parts(
+    payload: &[u8],
+) -> Result<ObligationEvidenceParts, CodecError> {
+    let mut reader = Reader::new_untracked(payload);
+    let mut prop_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
+    let mut scalar_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
+    let mut integer_scratch = psi_declaration_encoding::terms::table::TermTableScratch::new();
+    let mut proof_scratch = psi_callable_encoding::proof_evidence::ProofNodeScratch::new();
+    let mut assumption_spans = Vec::new();
+    let mut axiom_spans = Vec::new();
+    let goal_start = reader.offset();
+    let goal = psi_declaration_encoding::terms::proposition::decode_proposition_with_scratch(
+        &mut reader,
+        &mut prop_scratch,
+        &mut scalar_scratch,
+        &mut integer_scratch,
+    )?;
+    let goal_end = reader.offset();
+    let (assumptions, axioms) = if reader.consume_zeros::<8>() {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            read_operation_evidence_hypotheses(
+                &mut reader,
+                &mut prop_scratch,
+                &mut scalar_scratch,
+                &mut integer_scratch,
+                &mut assumption_spans,
+            )?,
+            read_operation_evidence_hypotheses(
+                &mut reader,
+                &mut prop_scratch,
+                &mut scalar_scratch,
+                &mut integer_scratch,
+                &mut axiom_spans,
+            )?,
         )
+    };
+    let seal_slices = psi_callable_encoding::proof_evidence::SealPropositionSlices {
+        bytes: payload,
+        goal_span: (goal_start, goal_end),
+        goal: &goal,
+        assumption_spans: &assumption_spans,
+        assumptions: &assumptions,
+        axiom_spans: &axiom_spans,
+        axioms: &axioms,
+    };
+    let proof_evidence = ProofEvidence::read_in_with_seal_slices(
+        &mut reader,
+        &mut proof_scratch,
+        &mut prop_scratch,
+        &mut scalar_scratch,
+        &mut integer_scratch,
+        Some(&seal_slices),
+    )?;
+    if reader.remaining() != 0 {
+        return Err(CodecError::TrailingBytes(reader.remaining()));
+    }
+    Ok(ObligationEvidenceParts {
+        goal,
+        assumptions,
+        axioms,
+        proof_evidence,
+    })
+}
+
+/// Exact encoded byte length for one evidence seal record.
+fn estimate_seal_bytes(seal: &ObligationEvidenceSeal) -> usize {
+    16usize
+        .saturating_add(seal.payload.len())
+        .saturating_add(32)
 }
 
 /// Encodes operation evidence as a separate companion to the semantic module.
@@ -57,18 +140,25 @@ fn encode_and_verify_seal(
     base_digest: &crate::digest_encoder::DomainDigestEncoder,
     seal: &ObligationEvidenceSeal,
 ) -> Result<(), CodecError> {
-    let start = out.as_bytes().len();
-    write_operation_evidence_seal_parts(out, seal)?;
-    let bytes = &out.as_bytes()[start..];
+    let total_len = 16usize
+        .checked_add(seal.payload.len())
+        .ok_or(CodecError::NonCanonicalEncoding)?;
+    let length = u64::try_from(total_len).map_err(|_| CodecError::NonCanonicalEncoding)?;
+    let machine_bytes = seal.machine.get().to_le_bytes();
+    let obligation_bytes = seal.obligation.get().to_le_bytes();
     let mut digest = base_digest.clone();
-    let length = u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
     digest.raw(&length.to_le_bytes());
-    digest.raw(bytes);
+    digest.raw(&machine_bytes);
+    digest.raw(&obligation_bytes);
+    digest.raw(&seal.payload);
     if digest.finish() != seal.fingerprint {
         return Err(CodecError::MalformedMathematicalProofEvidence(
             "operation evidence seal fingerprint mismatch",
         ));
     }
+    out.bytes(&machine_bytes);
+    out.bytes(&obligation_bytes);
+    out.bytes(&seal.payload);
     out.bytes(&seal.fingerprint);
     Ok(())
 }
@@ -234,7 +324,7 @@ pub(crate) fn read_seals(
             axiom_spans: &axiom_spans,
             axioms: &axioms,
         };
-        let proof_evidence = ProofEvidence::read_in_with_seal_slices(
+        let _proof_evidence = ProofEvidence::read_in_with_seal_slices(
             &mut reader,
             &mut proof_scratch,
             &mut prop_scratch,
@@ -255,13 +345,14 @@ pub(crate) fn read_seals(
                 "operation evidence seal fingerprint mismatch",
             ));
         }
+        let goal_end_offset =
+            u32::try_from(goal_end - goal_start).map_err(|_| CodecError::NonCanonicalEncoding)?;
+        let payload = rows[goal_start..parts_end].to_vec().into_boxed_slice();
         accept(ObligationEvidenceSeal {
             machine,
             obligation,
-            goal,
-            assumptions,
-            axioms,
-            proof_evidence,
+            payload,
+            goal_end: goal_end_offset,
             fingerprint,
         })?;
     }

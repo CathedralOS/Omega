@@ -210,6 +210,14 @@ std::thread_local! {
     static VERIFY_SCRATCH_POOL: RefCell<Vec<VerifyScratch>> = const { RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = VERIFY_SCRATCH_POOL.try_with(|pool| {
+        if let Ok(mut entries) = pool.try_borrow_mut() {
+            *entries = Vec::new();
+        }
+    });
+}
+
 pub(crate) struct PooledVerifyScratch {
     scratch: Option<VerifyScratch>,
 }

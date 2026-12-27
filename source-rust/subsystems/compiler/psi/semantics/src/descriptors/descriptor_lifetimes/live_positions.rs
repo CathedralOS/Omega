@@ -396,6 +396,14 @@ thread_local! {
     );
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = LIVE_POSITIONS_SCRATCH.try_with(|cell| {
+        if let Ok(mut scratch) = cell.try_borrow_mut() {
+            *scratch = LivePositionsScratch::new();
+        }
+    });
+}
+
 pub(crate) fn descriptor_location_live_positions(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     birth: DescriptorPosition,

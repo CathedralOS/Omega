@@ -734,6 +734,16 @@ fn compare_rules_step<'a>(
     }
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = DROP_STACK.try_with(|cell| {
+        if let Ok(mut stack) = cell.try_borrow_mut()
+            && stack.is_empty()
+        {
+            *stack = Vec::new();
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::nodes::{PrimitiveJudgment, ProofNode, ProofRule};

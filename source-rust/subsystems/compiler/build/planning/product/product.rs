@@ -57,6 +57,7 @@ pub struct ProductStage<'a> {
     native: Vec<PackageNativeBindings<'a>>,
     proof_index_expansion_terms: u64, // Upper bound inherited (never raised) by independent dependency suppliers.
     automatic_discharge: source_compiler::AutomaticDischargeMode,
+    owned_syntax: std::cell::RefCell<Option<source_compiler::SourceSyntax>>, // Moved out of `PlannedProduct` for single-use builds so deferred parse pages drop after Psi.
 }
 
 /// Shared source publication and the Build that supplied its target rows.
@@ -84,7 +85,7 @@ fn published_target(
 
 /// The source-issued provider demand for one target, kept with its originating Build.
 pub struct PublishedDeployment<'a> {
-    stage: Arc<ProductStage<'a>>, // Shared across deployments issued from one `PublishedProduct::into_deployments`.
+    stage: std::rc::Rc<ProductStage<'a>>, // Shared across deployments issued from one `PublishedProduct::into_deployments`.
     profile: TargetProfile,
     publication: Result<CheckedDeployment, Vec<Diagnostic>>,
 }
@@ -110,11 +111,11 @@ impl<'a> PublishedDeployment<'a> {
 impl<'a> PublishedProduct<'a> {
     /// Issue each requested deployment before releasing the shared source judgment.
     pub fn into_deployments(self, profiles: &[TargetProfile]) -> Vec<PublishedDeployment<'a>> {
-        let stage = Arc::new(self.stage);
+        let stage = std::rc::Rc::new(self.stage);
         profiles
             .iter()
             .map(|&profile| PublishedDeployment {
-                stage: Arc::clone(&stage),
+                stage: std::rc::Rc::clone(&stage),
                 profile,
                 publication: published_target(&self.publications, profile),
             })
@@ -224,6 +225,7 @@ impl PlannedProduct {
             native: Vec::new(),
             proof_index_expansion_terms: configuration.settings.proof_index_expansion_terms,
             automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
+            owned_syntax: std::cell::RefCell::new(None),
         })
     }
 
@@ -340,6 +342,7 @@ impl PlannedProduct {
                 .settings
                 .proof_index_expansion_terms,
             automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
+            owned_syntax: std::cell::RefCell::new(None),
         })
     }
 }
@@ -393,6 +396,11 @@ impl<'a> ProductStage<'a> {
         common.into()
     }
 
+    pub fn with_owned_syntax(self, syntax: source_compiler::SourceSyntax) -> Self {
+        *self.owned_syntax.borrow_mut() = Some(syntax);
+        self
+    }
+
     pub fn publish(
         self,
         advisories: &mut Vec<Diagnostic>,
@@ -401,13 +409,22 @@ impl<'a> ProductStage<'a> {
     ) -> Result<PublishedProduct<'a>, Vec<Diagnostic>> {
         self.product.release_frontend_caches();
         let partitions = self.source_partitions(self.deployments.iter().copied())?;
-        let mut publications = Vec::with_capacity(partitions.len());
-        for targets in partitions {
-            let publication =
-                self.compile_partition(&targets, &targets, Some(declaration_usage), timings)?;
+        let partition_count = partitions.len();
+        let mut publications = Vec::with_capacity(partition_count);
+        for (partition_index, targets) in partitions.into_iter().enumerate() {
+            let consume_syntax = partition_index + 1 == partition_count;
+            let publication = self.compile_partition_inner(
+                &targets,
+                &targets,
+                Some(declaration_usage),
+                timings,
+                false,
+                consume_syntax,
+            )?;
             advisories.extend(publication.compiled().advisories.iter().cloned());
             publications.push(publication);
         }
+        self.owned_syntax.borrow_mut().take();
         Ok(PublishedProduct {
             stage: self,
             publications,
@@ -458,16 +475,6 @@ impl<'a> ProductStage<'a> {
 
     // Source errors belong to the partition. Entry selection and provider
     // reach errors belong only to the deployment that requested them.
-    fn compile_partition(
-        &self,
-        calling: &[&'static str],
-        realization: &[&str],
-        usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
-        timings: &mut source_compiler::CompileTimings,
-    ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
-        self.compile_partition_inner(calling, realization, usage, timings, false)
-    }
-
     fn compile_partition_inner(
         &self,
         calling: &[&'static str],
@@ -475,8 +482,9 @@ impl<'a> ProductStage<'a> {
         usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
         skip_optimizations: bool,
+        consume_syntax: bool,
     ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
-        let mut source = self.source();
+        let mut source = self.source_with_mode(consume_syntax);
         source.product.calling_targets = calling;
         source.product.realization_targets = realization;
         if skip_optimizations {
@@ -757,10 +765,37 @@ impl<'a> ProductStage<'a> {
     }
 
     pub fn source(&self) -> StageSource<'_> {
+        self.source_with_mode(false)
+    }
+
+    /// Build a `StageSource` that moves any owned `SourceSyntax` out of this
+    /// stage so deferred parse pages are consumed in place and dropped after Psi.
+    pub fn source_consuming(&self) -> StageSource<'_> {
+        self.source_with_mode(true)
+    }
+
+    fn source_with_mode(&self, consume_syntax: bool) -> StageSource<'_> {
         let source = self.product.source();
         let build = &self.product.evaluated().configuration;
+        let parsed = {
+            let mut owned = self.owned_syntax.borrow_mut();
+            if let Some(syntax) = if consume_syntax {
+                owned.take()
+            } else {
+                owned.clone()
+            } {
+                source_compiler::ParsedStageSources {
+                    syntax,
+                    files: Arc::clone(&source.parsed.files),
+                    roots: source.parsed.roots.clone(),
+                    imports: source.parsed.imports.clone(),
+                }
+            } else {
+                source.parsed.clone()
+            }
+        };
         StageSource {
-            parsed: Arc::new(source.parsed.clone()),
+            parsed: Arc::new(parsed),
             product: ProductSourceInputs {
                 reach_policy: {
                     let mut policy = self

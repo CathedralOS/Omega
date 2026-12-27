@@ -168,11 +168,26 @@ mod proposal;
 
 pub use proposal::{NativeRootNomination, TerminalNativeProposalRequest};
 
+struct OffloadedSharedAnalyses(
+    std::sync::Mutex<Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>>,
+);
+
+impl Drop for OffloadedSharedAnalyses {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.0.lock()
+            && let Some(reusable) = guard.take()
+        {
+            let _ = std::thread::Builder::new()
+                .name("omega-drop-analyses".into())
+                .spawn(move || drop(reusable));
+        }
+    }
+}
+
 pub struct RetainedTerminalArtifact {
     artifact: psi_authorization::AdmittedTerminalArtifact, // Authorized canonical Terminal artifact.
     native_realization_proposal: TerminalNativeRealizationProposal, // Complete Stage 01 proposal projected from `artifact`.
-    shared_analyses:
-        std::sync::Mutex<Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>>, // Cached lifetime-free `ModuleAnalyses` for `artifact`, offloaded on drop.
+    shared_analyses: OffloadedSharedAnalyses, // Cached lifetime-free `ModuleAnalyses` for `artifact`, offloaded on drop.
 }
 
 impl std::fmt::Debug for RetainedTerminalArtifact {
@@ -197,19 +212,20 @@ impl PartialEq for RetainedTerminalArtifact {
 
 impl Eq for RetainedTerminalArtifact {}
 
-impl Drop for RetainedTerminalArtifact {
-    fn drop(&mut self) {
-        if let Ok(mut guard) = self.shared_analyses.lock()
-            && let Some(reusable) = guard.take()
-        {
-            let _ = std::thread::Builder::new()
-                .name("omega-drop-analyses".into())
-                .spawn(move || drop(reusable));
-        }
-    }
-}
-
 impl RetainedTerminalArtifact {
+    /// Decompose this retained artifact into its authorized artifact handle,
+    /// Stage 01 realization proposal, and any carried reusable analyses so the
+    /// native driver can compact and release `TerminalModule` right after Native 03.
+    pub fn into_parts(
+        self,
+    ) -> (
+        psi_authorization::AdmittedTerminalArtifact,
+        TerminalNativeRealizationProposal,
+        Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+    ) {
+        let shared = self.take_shared_analyses();
+        (self.artifact, self.native_realization_proposal, shared)
+    }
     pub fn artifact(&self) -> &terminal_codec::CanonicalTerminalArtifact {
         self.artifact.artifact()
     }
@@ -230,7 +246,7 @@ impl RetainedTerminalArtifact {
         &self,
         analyses: terminal_semantics::module_analyses::ReusableModuleAnalyses,
     ) {
-        if let Ok(mut guard) = self.shared_analyses.lock() {
+        if let Ok(mut guard) = self.shared_analyses.0.lock() {
             *guard = Some(analyses);
         }
     }
@@ -239,6 +255,7 @@ impl RetainedTerminalArtifact {
         &self,
     ) -> Option<terminal_semantics::module_analyses::ReusableModuleAnalyses> {
         self.shared_analyses
+            .0
             .lock()
             .ok()
             .and_then(|mut guard| guard.take())

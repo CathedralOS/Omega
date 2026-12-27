@@ -168,6 +168,14 @@ thread_local! {
     > = const { RefCell::new(None) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = PHYSICAL_CONFLICTS_CACHE.try_with(|cell| {
+        if let Ok(mut cached) = cell.try_borrow_mut() {
+            cached.take();
+        }
+    });
+}
+
 enum ConflictMasks {
     Empty,
     Owned(Vec<[RegisterMask; 8]>),

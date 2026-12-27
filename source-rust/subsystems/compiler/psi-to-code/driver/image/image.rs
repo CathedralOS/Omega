@@ -43,12 +43,22 @@ use published_object_verification::RetainedStageInputs;
 
 use self::object_emission::emit_realization_object;
 
-pub(super) fn prepare_program_image(
+pub(super) struct PlannedProgramImage<'proposal> {
+    bodies: self::plan_callables::PlannedProgramBodies<'proposal>,
+    runtime_provisions: Option<
+        crate::driver::runtime::NativeRuntimePlan<
+            crate::driver::runtime::NativeForeignAdapterRequest,
+        >,
+    >,
+    image_request: target::ExecutableImageEmissionRequest,
+}
+
+pub(super) fn plan_program_image<'proposal>(
     realization: AdmittedRealization<'_>,
-    planning: &self::plan_callables::NativeProgramPlanningRequest<'_, '_>,
+    planning: &self::plan_callables::NativeProgramPlanningRequest<'_, 'proposal, '_>,
     image_request: target::ExecutableImageEmissionRequest,
     observation: &NativePipelineObservation,
-) -> Result<(native_artifact::ProgramImageInput, RetainedStageInputs), Vec<Diagnostic>> {
+) -> Result<PlannedProgramImage<'proposal>, Vec<Diagnostic>> {
     let AdmittedRealization {
         mut admitted,
         entry_settlement,
@@ -70,6 +80,23 @@ pub(super) fn prepare_program_image(
             .map_err(|reason| realization_error("ProgramEntry access-view custody", reason))?;
     }
     let bodies = self::plan_callables::plan_program(admitted, planning, observation)?.bodies;
+    Ok(PlannedProgramImage {
+        bodies,
+        runtime_provisions,
+        image_request,
+    })
+}
+
+pub(super) fn emit_program_image(
+    planned: PlannedProgramImage<'_>,
+    elf_interpreter: Option<&target::NormalizedElfInterpreterPlan>,
+    observation: &NativePipelineObservation,
+) -> Result<(native_artifact::ProgramImageInput, RetainedStageInputs), Vec<Diagnostic>> {
+    let PlannedProgramImage {
+        bodies,
+        runtime_provisions,
+        image_request,
+    } = planned;
     let is_shared_library = matches!(
         image_request,
         target::ExecutableImageEmissionRequest::ForeignSharedLibrary(_)
@@ -80,10 +107,7 @@ pub(super) fn prepare_program_image(
     let emitted = emitted.object;
     let image_request = emitted
         .object()
-        .settle_elf_loader(
-            image_request,
-            planning.proposal.application().elf_interpreter.as_ref(),
-        )
+        .settle_elf_loader(image_request, elf_interpreter)
         .map_err(|error| vec![error.diagnostic().clone()])?;
     Ok((
         native_artifact::ProgramImageInput {
@@ -94,19 +118,12 @@ pub(super) fn prepare_program_image(
     ))
 }
 
-pub(super) fn prepare_cohort_program_image(
+pub(super) fn plan_cohort_program_image<'proposal>(
     realization: AdmittedRealization<'_>,
-    planning: &self::plan_callables::NativeProgramPlanningRequest<'_, '_>,
+    planning: &self::plan_callables::NativeProgramPlanningRequest<'_, 'proposal, '_>,
     image_request: target::ExecutableImageEmissionRequest,
-    cohort_entries: &[semantic_vocabulary::MachineId],
     observation: &NativePipelineObservation,
-) -> Result<
-    (
-        native_artifact::CohortImageInput,
-        image_emission::HostedCohortDispatch,
-    ),
-    Vec<Diagnostic>,
-> {
+) -> Result<PlannedProgramImage<'proposal>, Vec<Diagnostic>> {
     let AdmittedRealization {
         admitted,
         entry_settlement,
@@ -136,6 +153,30 @@ pub(super) fn prepare_cohort_program_image(
         ));
     }
     let bodies = self::plan_callables::plan_program(admitted, planning, observation)?.bodies;
+    Ok(PlannedProgramImage {
+        bodies,
+        runtime_provisions,
+        image_request,
+    })
+}
+
+pub(super) fn emit_cohort_program_image(
+    planned: PlannedProgramImage<'_>,
+    elf_interpreter: Option<target::NormalizedElfInterpreterPlan>,
+    cohort_entries: &[semantic_vocabulary::MachineId],
+    observation: &NativePipelineObservation,
+) -> Result<
+    (
+        native_artifact::CohortImageInput,
+        image_emission::HostedCohortDispatch,
+    ),
+    Vec<Diagnostic>,
+> {
+    let PlannedProgramImage {
+        bodies,
+        runtime_provisions,
+        image_request,
+    } = planned;
     let emitted = self::object_emission::emit_cohort_realization_object(
         bodies,
         runtime_provisions,
@@ -146,7 +187,7 @@ pub(super) fn prepare_cohort_program_image(
         native_artifact::CohortImageInput {
             published: emitted.object,
             image: image_request,
-            elf_interpreter: planning.proposal.application().elf_interpreter.clone(),
+            elf_interpreter,
         },
         emitted.cohort_dispatch,
     ))

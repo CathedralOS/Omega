@@ -52,6 +52,14 @@ thread_local! {
         std::cell::RefCell::new(TermDecodeScratch::new());
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = TERM_DECODE_SCRATCH.try_with(|cell| {
+        if let Ok(mut scratch) = cell.try_borrow_mut() {
+            *scratch = TermDecodeScratch::new();
+        }
+    });
+}
+
 #[inline]
 pub(crate) fn with_term_decode_scratch<ResultValue>(
     run: impl FnOnce(&mut TermDecodeScratch) -> ResultValue,

@@ -514,3 +514,8 @@ impl RegisterAllocationError {
 }
 
 failed_display!(RegisterAllocationError, "register allocation failed");
+
+/// Release thread-local register-allocation caches retained on this thread.
+pub fn purge_thread_local_scratch() {
+    allocation::purge_thread_local_scratch();
+}

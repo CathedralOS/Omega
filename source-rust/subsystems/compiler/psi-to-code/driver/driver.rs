@@ -72,20 +72,21 @@ use target_bound_proposal::{
 };
 
 pub(crate) fn compile_cohort(
-    retained: &RetainedTerminalArtifact,
+    retained: RetainedTerminalArtifact,
     request: NativeCompileRequest<'_>,
     cohort_entries: &[semantic_vocabulary::MachineId],
     clock: &observations::NativeTimings,
 ) -> Result<FinishedNativeImage, Vec<Diagnostic>> {
+    let (authorization, proposal, shared_analyses) = retained.into_parts();
     let psi_ops = clock.is_enabled().then(|| {
-        retained
+        authorization
             .shared_artifact()
             .semantic_module()
             .operation_count()
     });
     let prepared = clock.measure_counted(
         StageMeta::new("Native 01 execution", "BoundProgram", "PreparedExecution"),
-        || inputs::prepare(retained, request),
+        || inputs::prepare(authorization, &proposal, request),
         |result| {
             let input = psi_ops.unwrap_or(0);
             match result {
@@ -96,6 +97,8 @@ pub(crate) fn compile_cohort(
     )?;
     match produce_inner(
         prepared,
+        shared_analyses,
+        None,
         ExecutionEngine::Native,
         Some(cohort_entries),
         clock,
@@ -108,22 +111,24 @@ pub(crate) fn compile_cohort(
 }
 
 pub(crate) fn compile(
-    retained: &RetainedTerminalArtifact,
+    retained: RetainedTerminalArtifact,
     request: NativeCompileRequest<'_>,
     clock: &observations::NativeTimings,
 ) -> Result<(FinishedNativeImage, RetainedStageInputs), Vec<Diagnostic>> {
     use optimization_core::Optimization;
-    let proposal = retained.native_realization_proposal();
-    let selected = proposal.post_terminal_optimizations().selections();
-    let enabled = proposal.native_target().architecture == target::Architecture::X86_64
-        && selected.as_slice().iter().any(|optimization| {
-            matches!(
-                optimization,
-                Optimization::AdvancedSpillRecovery
-                    | Optimization::RematerializationAlternatives
-                    | Optimization::SimultaneousObstructionCoverage
-            )
-        });
+    let enabled = {
+        let proposal = retained.native_realization_proposal();
+        let selected = proposal.post_terminal_optimizations().selections();
+        proposal.native_target().architecture == target::Architecture::X86_64
+            && selected.as_slice().iter().any(|optimization| {
+                matches!(
+                    optimization,
+                    Optimization::AdvancedSpillRecovery
+                        | Optimization::RematerializationAlternatives
+                        | Optimization::SimultaneousObstructionCoverage
+                )
+            })
+    };
     let probe = |timings: &observations::NativeTimings| {
         let mut receipts = Vec::new();
         let trial = NativeCompileRequest {
@@ -143,7 +148,14 @@ pub(crate) fn compile(
             retain_native_stage_inputs: false,
             scalar_receipts: &mut receipts,
         };
-        let image = compile_once(retained, trial, timings);
+        let image = compile_once(
+            retained.authorization().clone(),
+            retained.native_realization_proposal(),
+            retained.take_shared_analyses(),
+            Some(&retained),
+            trial,
+            timings,
+        );
         (image, receipts)
     };
     #[cfg(feature = "graph-probes")]
@@ -162,8 +174,16 @@ pub(crate) fn compile(
         if let Some(scope) = &scope {
             scope.publish();
         }
-        let (result, occupied) =
-            frontier::measured(clock, |trial| compile_once(retained, request, trial))?;
+        let (result, occupied) = frontier::measured(clock, |trial| {
+            compile_once(
+                retained.authorization().clone(),
+                retained.native_realization_proposal(),
+                retained.take_shared_analyses(),
+                Some(&retained),
+                request,
+                trial,
+            )
+        })?;
         winner.verify(scope.as_ref(), &result.0, occupied)?;
         return Ok(result);
     }
@@ -273,27 +293,46 @@ pub(crate) fn compile(
             clock.include(candidate_time);
             // Only a completed comparison can guide a fresh publication.
             if compared {
-                return compile_once(retained, request, clock);
+                let (authorization, proposal, shared_analyses) = retained.into_parts();
+                return compile_once(
+                    authorization,
+                    &proposal,
+                    shared_analyses,
+                    None,
+                    request,
+                    clock,
+                );
             }
         }
     }
-    compile_once(retained, request, clock)
+    let (authorization, proposal, shared_analyses) = retained.into_parts();
+    compile_once(
+        authorization,
+        &proposal,
+        shared_analyses,
+        None,
+        request,
+        clock,
+    )
 }
 
 fn compile_once(
-    retained: &RetainedTerminalArtifact,
+    authorization: psi_authorization::AdmittedTerminalArtifact,
+    proposal: &TerminalNativeRealizationProposal,
+    shared_analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+    return_shared_to: Option<&RetainedTerminalArtifact>,
     request: NativeCompileRequest<'_>,
     clock: &observations::NativeTimings,
 ) -> Result<(FinishedNativeImage, RetainedStageInputs), Vec<Diagnostic>> {
     let psi_ops = clock.is_enabled().then(|| {
-        retained
+        authorization
             .shared_artifact()
             .semantic_module()
             .operation_count()
     });
     let prepared = clock.measure_counted(
         StageMeta::new("Native 01 execution", "BoundProgram", "PreparedExecution"),
-        || inputs::prepare(retained, request),
+        || inputs::prepare(authorization, proposal, request),
         |result| {
             let input = psi_ops.unwrap_or(0);
             match result {
@@ -302,7 +341,14 @@ fn compile_once(
             }
         },
     )?;
-    match produce_inner(prepared, ExecutionEngine::Native, None, clock)? {
+    match produce_inner(
+        prepared,
+        shared_analyses,
+        return_shared_to,
+        ExecutionEngine::Native,
+        None,
+        clock,
+    )? {
         Produced::Image(image, retained_inputs) => Ok((image, retained_inputs)),
         Produced::Runtime(..) | Produced::Cohort(..) => {
             unreachable!("image production returned runtime or cohort")
@@ -314,8 +360,20 @@ pub(crate) fn admit_runtime(
     retained: RetainedTerminalArtifact,
     request: NativeCompileRequest<'_>,
 ) -> Result<native_artifact::AdmittedRuntimeProgram, Vec<Diagnostic>> {
-    let prepared = inputs::prepare(&retained, request)?;
-    match produce_inner(prepared, ExecutionEngine::Psi, None, &Default::default())? {
+    let prepared = inputs::prepare(
+        retained.authorization().clone(),
+        retained.native_realization_proposal(),
+        request,
+    )?;
+    let shared_analyses = retained.take_shared_analyses();
+    match produce_inner(
+        prepared,
+        shared_analyses,
+        Some(&retained),
+        ExecutionEngine::Psi,
+        None,
+        &Default::default(),
+    )? {
         Produced::Runtime(plan, components) => native_artifact::AdmittedRuntimeProgram::finish(
             retained, plan, components,
         )
@@ -344,19 +402,21 @@ type Cohort<'a> = &'a [semantic_vocabulary::MachineId];
 
 fn produce_inner(
     prepared: PreparedNativeCompilation<'_>,
+    shared_analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+    return_shared_to: Option<&RetainedTerminalArtifact>,
     engine: ExecutionEngine,
     cohort: Option<Cohort<'_>>,
     clock: &observations::NativeTimings,
 ) -> Result<Produced, Vec<Diagnostic>> {
     let PreparedNativeCompilation {
-        retained,
+        authorization,
+        proposal,
         request,
         execution,
         private_entry_ram,
         scalars,
     } = prepared;
-    let artifact = retained.shared_artifact();
-    let proposal = retained.native_realization_proposal();
+    let artifact = authorization.shared_artifact();
     let optimizations = proposal.post_terminal_optimizations().selections();
     // Screen the same retained input for images, cohorts and Psi runtime
     // provisions. Do this before binding or emitting any supplier.
@@ -369,7 +429,7 @@ fn produce_inner(
     )?;
     // A contained program runs only on the interpreter, which takes no
     // components, and component emission compiles native code.
-    let contained = retained.authorization().is_contained();
+    let contained = authorization.is_contained();
     if engine == ExecutionEngine::Native && !contained {
         request
             .policy_source
@@ -472,7 +532,17 @@ fn produce_inner(
             "AbstractOperations",
             "AdmittedRealization",
         ),
-        || admit_realization(retained, artifact, input, proposal, &execution, &admission),
+        || {
+            admit_realization(
+                shared_analyses,
+                return_shared_to,
+                artifact,
+                input,
+                proposal,
+                &execution,
+                &admission,
+            )
+        },
         |result| {
             let input = abstract_ops.unwrap_or(0);
             match result {
@@ -511,7 +581,7 @@ fn produce_inner(
     }
     // Past runtime admission every stage reuses the artifact's checked
     // judgments to optimize and emit native code, so it needs producer trust.
-    retained.authorization().authorized().map_err(|reason| {
+    authorization.authorized().map_err(|reason| {
         vec![
             Diagnostic::error(reason.to_string())
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ProducerAuthorizationRequired),
@@ -537,25 +607,62 @@ fn produce_inner(
             Ok(product)
         }
         target::MachineModel::Register => {
-            let planning = image::plan_callables::NativeProgramPlanningRequest {
-                clock,
-                proposal,
-                execution: &execution,
-                scalar_applications: scalars.as_ref(),
-                admission: &admission,
-                optimization_selections: optimizations,
-                budget: request::native_optimization_budget(),
-                retain_native_stage_inputs: request.retain_native_stage_inputs,
+            let planned = {
+                let planning = image::plan_callables::NativeProgramPlanningRequest {
+                    clock,
+                    proposal,
+                    execution: &execution,
+                    scalar_applications: scalars.as_ref(),
+                    admission: &admission,
+                    optimization_selections: optimizations,
+                    budget: request::native_optimization_budget(),
+                    retain_native_stage_inputs: request.retain_native_stage_inputs,
+                };
+                register::plan(
+                    artifact,
+                    realization,
+                    &planning,
+                    request.image_request,
+                    components,
+                    observation,
+                    cohort,
+                )?
             };
-            register::produce(
-                artifact,
-                realization,
-                &planning,
-                request.image_request,
-                components,
-                observation,
-                cohort,
-            )
+            match planned {
+                register::PlannedRegisterProduction::Complete(result) => Ok(result),
+                register::PlannedRegisterProduction::EmitHosted {
+                    planned,
+                    mut archive,
+                    elf_interpreter,
+                    object_count,
+                    component_originals,
+                    observation,
+                } => {
+                    // Release every holder of the unpacked `TerminalModule` before
+                    // compacting `archive` to Format 330 wire so Native 04..09 never
+                    // coexist with the ~437 MiB unpacked Psi module in RAM.
+                    let _ = admission;
+                    drop(verified_component_exclusions);
+                    drop(native_settlements);
+                    drop(prepared);
+                    drop(scalars);
+                    drop(execution);
+                    drop(calls);
+                    drop(exports);
+                    drop(authorization);
+                    archive.compact_psi_artifact()?;
+                    register::finish_hosted(
+                        planned,
+                        archive,
+                        elf_interpreter,
+                        object_count,
+                        component_originals,
+                        observation,
+                        cohort,
+                        clock,
+                    )
+                }
+            }
         }
     }
 }
@@ -568,14 +675,15 @@ pub(crate) struct AdmittedRealization<'request> {
 }
 
 fn admit_realization<'execution>(
-    retained: &RetainedTerminalArtifact,
+    shared_analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+    return_shared_to: Option<&RetainedTerminalArtifact>,
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     input: provider_realization::abstract_lowering::VerifiedNativeArtifactInput,
     proposal: &TerminalNativeRealizationProposal,
     execution: &PreparedNativeExecution,
     admission: &provider_realization::abstract_lowering::NativeAdmissionRequest<'_, 'execution>,
 ) -> Result<AdmittedRealization<'execution>, Vec<Diagnostic>> {
-    let rebound_analyses = retained.take_shared_analyses().and_then(|carried| {
+    let rebound_analyses = shared_analyses.and_then(|carried| {
         terminal_semantics::ModuleAnalyses::from_reusable(artifact.semantic_module(), carried, &[])
             .ok()
     });
@@ -588,8 +696,10 @@ fn admit_realization<'execution>(
             shared_analyses: rebound_analyses.as_ref(),
         },
     )?;
-    if let Some(analyses) = rebound_analyses {
-        retained.store_shared_analyses(analyses.into_reusable());
+    if let Some(analyses) = rebound_analyses
+        && let Some(owner) = return_shared_to
+    {
+        owner.store_shared_analyses(analyses.into_reusable());
     }
     let AdmittedNativeRealization {
         input, providers, ..

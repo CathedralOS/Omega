@@ -1490,6 +1490,10 @@ macro_rules! proposition_atomic_pattern {
     };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    value_operations::purge_thread_local_scratch();
+}
+
 #[cfg(test)]
 mod fused_validation_tests {
     use super::*;

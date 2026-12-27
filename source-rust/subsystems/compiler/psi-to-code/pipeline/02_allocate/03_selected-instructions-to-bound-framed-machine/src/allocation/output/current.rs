@@ -17,12 +17,19 @@ use selected_instructions::PreAllocationMachineEffectPlan;
 use super::{AllocationEvidence, AllocationOutput};
 
 #[derive(Debug)]
+struct ReplayAllocationAnalyses {
+    liveness: ValidatedLiveness,
+    ranges: ValidatedLiveRanges,
+    legality: ValidatedAllocationLegality,
+}
+
+#[derive(Debug)]
 pub(crate) struct CurrentAllocation {
     pub(crate) program: AllocatedProgram, // Arc-shared selected plan and assigned homes handed to post-allocation lowering.
     pub(super) selected: OwnedSelectedProgram, // Retained backing storage so `view()` can borrow a `SelectedProgramRef`.
-    liveness: ValidatedLiveness,
-    pub(super) ranges: ValidatedLiveRanges,
-    pub(super) legality: ValidatedAllocationLegality,
+    replay_analyses: Option<ReplayAllocationAnalyses>, // Populated only when explicit audit replay or research capture needs liveness/ranges/legality.
+    pub(super) range_roots: register_homes::LiveRangeRoots,
+    pub(super) legality_roots: register_homes::AllocationLegalityRoots,
     homes: AssignedRegisterHomes,
     manifest: ValidatedPostAllocationOptimizationManifest,
     pub(super) environment: ValidatedTargetRegisterEnvironment,
@@ -39,9 +46,9 @@ impl CurrentAllocation {
         let Self {
             program,
             selected,
-            liveness,
-            ranges,
-            legality,
+            replay_analyses,
+            range_roots,
+            legality_roots,
             homes,
             manifest,
             environment,
@@ -56,9 +63,9 @@ impl CurrentAllocation {
         drop(selected);
         drop(effects);
         drop(homes);
-        drop(legality);
-        drop(ranges);
-        drop(liveness);
+        drop(replay_analyses);
+        drop(legality_roots);
+        drop(range_roots);
         drop(manifest);
         drop(environment);
         drop(evidence);
@@ -72,6 +79,7 @@ impl CurrentAllocation {
     pub(crate) fn capture(
         source: &AllocationOutput<'_>,
         publication: Arc<register_homes::AllocationPublicationFacts>,
+        retain_replay: bool,
     ) -> Result<Self, MachineEffectStageError> {
         let environment = source.register_environment();
         let catalog = prepared_machine_effect_catalog(
@@ -81,15 +89,31 @@ impl CurrentAllocation {
         let effects =
             derive_machine_effects(source.selected(), environment, &catalog)?.into_roots();
         let selected = OwnedSelectedProgram::retain(source.selected());
+        let ranges_plan = source.ranges().plan();
+        let range_roots = register_homes::LiveRangeRoots {
+            selected: Arc::clone(&ranges_plan.selected),
+            optimization_unit: ranges_plan.optimization_unit,
+            work_schedule: ranges_plan.work_schedule,
+        };
+        let legality_plan = source.legality().plan();
+        let legality_roots = register_homes::AllocationLegalityRoots {
+            selected: Arc::clone(&legality_plan.selected),
+            register_environment: legality_plan.register_environment,
+        };
+        let replay_analyses = retain_replay.then(|| ReplayAllocationAnalyses {
+            liveness: source.liveness().clone(),
+            ranges: source.ranges().clone(),
+            legality: source.legality().clone(),
+        });
         Ok(Self {
             program: AllocatedProgram {
                 selected: selected.shared_selected_plan(),
                 homes: source.homes().shared_plan(),
             },
             selected,
-            liveness: source.liveness().clone(),
-            ranges: source.ranges().clone(),
-            legality: source.legality().clone(),
+            replay_analyses,
+            range_roots,
+            legality_roots,
             homes: source.homes().clone(),
             manifest: source.post_allocation_manifest().clone(),
             environment: source.register_environment().clone(),
@@ -107,12 +131,16 @@ impl CurrentAllocation {
     }
 
     pub(crate) fn view(&self) -> AllocationOutput<'_> {
+        let analyses = self
+            .replay_analyses
+            .as_ref()
+            .expect("retained allocation view requires stage-input retention");
         AllocationOutput {
             program: self.program.as_ref(),
             selected: SelectedProgramRef::new(&self.selected),
-            liveness: &self.liveness,
-            ranges: &self.ranges,
-            legality: &self.legality,
+            liveness: &analyses.liveness,
+            ranges: &analyses.ranges,
+            legality: &analyses.legality,
             homes: &self.homes,
             manifest: &self.manifest,
             environment: &self.environment,

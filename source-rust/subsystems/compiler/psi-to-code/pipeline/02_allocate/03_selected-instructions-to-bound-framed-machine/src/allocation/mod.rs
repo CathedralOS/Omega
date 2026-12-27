@@ -235,3 +235,8 @@ pub(crate) fn while_releasing<Output: Send>(
 ) -> Output {
     worker_budget::join(release, work).1
 }
+
+pub(crate) fn purge_thread_local_scratch() {
+    home_assignment::compute::prepared_conflicts::purge_thread_local_scratch();
+    home_assignment::compute::preservation_preference::purge_thread_local_scratch();
+}

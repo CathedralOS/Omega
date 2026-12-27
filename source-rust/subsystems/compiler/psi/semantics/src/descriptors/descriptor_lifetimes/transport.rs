@@ -637,6 +637,14 @@ thread_local! {
     );
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = TRANSPORT_SCRATCH.try_with(|cell| {
+        if let Ok(mut scratch) = cell.try_borrow_mut() {
+            *scratch = TransportScratch::new();
+        }
+    });
+}
+
 fn transport_authority_mask(
     index: &FlowPredecessors<'_>,
     pos_idx: usize,

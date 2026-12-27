@@ -342,6 +342,19 @@ thread_local! {
     static NESTED_TYPES: std::cell::RefCell<Vec<TypeParser>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = TYPES.try_with(|cell| {
+        if let Ok(mut parser) = cell.try_borrow_mut() {
+            *parser = TypeParser::default();
+        }
+    });
+    let _ = NESTED_TYPES.try_with(|cell| {
+        if let Ok(mut spares) = cell.try_borrow_mut() {
+            *spares = Vec::new();
+        }
+    });
+}
+
 fn with_types<Output>(
     parse: impl FnOnce(&mut TypeParser) -> Result<Output, crate::ParseError>,
 ) -> Result<Output, crate::ParseError> {

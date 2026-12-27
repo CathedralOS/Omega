@@ -26,6 +26,9 @@ pub(super) fn index_stage00_index_seals(
         if seal.fingerprint == [0u8; 32] {
             continue;
         }
+        let Ok(goal) = seal.goal() else {
+            continue;
+        };
         let Proposition::LessThan(
             ScalarTerm::Value {
                 id: index,
@@ -35,7 +38,7 @@ pub(super) fn index_stage00_index_seals(
                 id: length,
                 scalar_type: ScalarType::Integer(length_type),
             },
-        ) = &seal.goal
+        ) = &goal
         else {
             continue;
         };

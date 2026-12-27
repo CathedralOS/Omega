@@ -1144,6 +1144,10 @@ pub(crate) fn mathematical_order(
     }
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    traversal::purge_thread_local_scratch();
+}
+
 #[cfg(test)]
 mod disjunction_elimination;
 

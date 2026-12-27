@@ -169,3 +169,8 @@ pub use fact_transport::{
 };
 
 pub(crate) use ::wire::codec_bytes;
+
+/// Release thread-local iterative drop stacks retained on this thread.
+pub fn purge_thread_local_scratch() {
+    proposition::purge_thread_local_scratch();
+}

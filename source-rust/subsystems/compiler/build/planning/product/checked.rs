@@ -252,6 +252,7 @@ impl ProductStage<'_> {
         let mut unrequested_rows = Ok(Vec::new());
         let enabled = timings.is_enabled();
 
+        let partition_count = partitions.len();
         for (partition_index, calling_targets) in partitions.into_iter().enumerate() {
             let partition = checked
                 .iter()
@@ -274,6 +275,7 @@ impl ProductStage<'_> {
                 declaration_usage.as_deref_mut(),
                 timings,
                 source_only,
+                partition_index + 1 == partition_count,
             )?;
             if partition_index == 0 {
                 source_advisories = published.compiled().advisories.clone();

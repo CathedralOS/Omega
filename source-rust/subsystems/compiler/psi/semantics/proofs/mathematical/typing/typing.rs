@@ -540,6 +540,10 @@ macro_rules! argument_error_pair_pattern {
     };
 }
 
+pub(crate) fn purge_thread_local_scratch() {
+    judgments::purge_thread_local_scratch();
+}
+
 #[cfg(test)]
 mod inference_reuse_tests;
 

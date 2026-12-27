@@ -634,14 +634,24 @@ impl CompatibleNestedCache {
 /// calls within one process using ABA-free `Weak<CapturedSourceTree>` guards (a live
 /// `Weak` prevents the `ArcInner` allocation from being freed, so `(parent_ptr, child_ptr)`
 /// uniquely identifies the exact pair of immutable trees while both `strong_count() > 0`).
+static COMPATIBLE_NESTED_CACHE: std::sync::OnceLock<std::sync::RwLock<CompatibleNestedCache>> =
+    std::sync::OnceLock::new();
+
+pub(crate) fn clear_compatible_nested_cache() {
+    if let Some(cache) = COMPATIBLE_NESTED_CACHE.get() {
+        let mut guard = cache.write().unwrap_or_else(|error| error.into_inner());
+        guard.entries = Vec::new();
+        guard.sweep_threshold = 64;
+    }
+}
+
 fn compatible_nested_capture_cached(
     parent: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
     relative: &Path,
     child: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
 ) -> bool {
-    static CACHE: std::sync::OnceLock<std::sync::RwLock<CompatibleNestedCache>> =
-        std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(|| std::sync::RwLock::new(CompatibleNestedCache::new()));
+    let cache = COMPATIBLE_NESTED_CACHE
+        .get_or_init(|| std::sync::RwLock::new(CompatibleNestedCache::new()));
     let parent_ptr = Arc::as_ptr(parent) as usize;
     let child_ptr = Arc::as_ptr(child) as usize;
     {

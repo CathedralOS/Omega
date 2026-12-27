@@ -10,9 +10,9 @@ use std::sync::Arc;
 use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::TerminalNativeRealizationProposal;
 
-pub struct NativeProgramPlanningRequest<'request, 'contract> {
+pub struct NativeProgramPlanningRequest<'request, 'proposal, 'contract> {
     pub(crate) clock: &'request crate::driver::observations::NativeTimings,
-    pub proposal: &'contract TerminalNativeRealizationProposal,
+    pub proposal: &'proposal TerminalNativeRealizationProposal,
     pub execution: &'contract PreparedNativeExecution,
     pub scalar_applications: Option<&'contract psi_scalar_applications::AdmittedScalarApplications>,
     pub admission: &'request provider_realization::abstract_lowering::NativeAdmissionRequest<
@@ -157,16 +157,16 @@ impl<'a> From<&'a TerminalCallbackOccurrenceProposal> for PrivateEntryContract<'
     }
 }
 
-pub struct PlannedNativeProgram<'contract> {
-    pub bodies: PlannedProgramBodies<'contract>,
+pub struct PlannedNativeProgram<'proposal, 'contract> {
+    pub bodies: PlannedProgramBodies<'proposal>,
     pub providers: provider_admission::AdmittedNativeProviders<'contract>,
 }
 
-pub fn plan_program<'contract>(
+pub fn plan_program<'proposal, 'contract>(
     mut admitted: provider_realization::abstract_lowering::AdmittedNativeRealization<'contract>,
-    request: &NativeProgramPlanningRequest<'_, 'contract>,
+    request: &NativeProgramPlanningRequest<'_, 'proposal, 'contract>,
     observation: &crate::driver::observations::NativePipelineObservation,
-) -> Result<PlannedNativeProgram<'contract>, Vec<Diagnostic>> {
+) -> Result<PlannedNativeProgram<'proposal, 'contract>, Vec<Diagnostic>> {
     let root = crate::driver::register::compile_body::plan_native_body(
         admitted.input,
         target_lowering::OptimizedTargetLoweringRequest {
@@ -214,7 +214,7 @@ impl<'contract> PlannedProgramBodies<'contract> {
 
     fn from_root(
         root: target_lowering::TargetLoweringOutput,
-        request: &NativeProgramPlanningRequest<'_, 'contract>,
+        request: &NativeProgramPlanningRequest<'_, 'contract, '_>,
         program_provider_context: &Arc<provider_admission::AdmittedProgramProviderContext>,
     ) -> Result<Self, Vec<Diagnostic>> {
         let occurrences = &request.proposal.occurrences().callbacks;
@@ -373,7 +373,7 @@ pub fn inspect_private_body_demand(
 }
 
 fn plan_callback_target(
-    request: &NativeProgramPlanningRequest<'_, '_>,
+    request: &NativeProgramPlanningRequest<'_, '_, '_>,
     occurrence: &TerminalCallbackOccurrenceProposal,
     program_provider_context: &Arc<provider_admission::AdmittedProgramProviderContext>,
 ) -> Result<CallableTargetProduct, Vec<Diagnostic>> {

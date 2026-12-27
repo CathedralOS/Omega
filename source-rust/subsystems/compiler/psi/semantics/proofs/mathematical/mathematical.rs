@@ -91,3 +91,9 @@ pub use substitution::{
 };
 pub use term::{Level, Sort, Term, TermArena, TermHandle, sorts_equal};
 pub use typing::{Context, CoreError, check_type, infer_sort, infer_type};
+
+/// Release thread-local kernel verification and substitution scratch on this thread.
+pub fn purge_thread_local_scratch() {
+    typing::purge_thread_local_scratch();
+    substitution::purge_thread_local_scratch();
+}

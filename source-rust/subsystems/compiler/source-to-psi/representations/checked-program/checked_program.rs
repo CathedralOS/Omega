@@ -180,6 +180,19 @@ impl CheckedProgram {
         } else {
             finalize_publication_module(request, module, self.seals.clone())?
         };
+        // Proof checking and publication sealing have finished; release the
+        // per-machine `CheckTables` and `seals` from the summary remainder so
+        // downstream publication and native stages never retain them.
+        let tables = std::mem::take(&mut self.elaboration.tables.machines).into_values();
+        let seals = std::mem::take(&mut self.seals);
+        if worker_budget::current_workers() > 1 && tables.len() >= 64 {
+            use worker_budget::prelude::*;
+            tables.into_par_iter().with_max_len(16).for_each(drop);
+        } else {
+            drop(tables);
+        }
+        drop(seals);
+        self.elaboration.tables = Default::default();
         self.published = Some(prepared.module.clone());
         self.semantic_facts = semantic_facts;
         Ok((prepared, self))
