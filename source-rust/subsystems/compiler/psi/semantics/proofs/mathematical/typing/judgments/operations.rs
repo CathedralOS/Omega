@@ -32,17 +32,16 @@ fn try_known_sort(
     matches!(arena.node(ty), Term::Sort(_)).then_some(ty)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn step_operation(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending>,
-    spines: &mut SpineBuffers,
+    stack: &mut JudgmentStack,
     inferred_types: &mut InferredTypes,
     current: Operation,
     budget: &mut Budget,
     caller_retained: &impl Fn(u32) -> bool,
 ) -> Result<StepOutcome, CoreError> {
+    let JudgmentStack { pending, spines } = stack;
     let value = match current {
         Operation::CheckConversion(query) => {
             pending.push(Pending::ConversionType(query));
