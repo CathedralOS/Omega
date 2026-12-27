@@ -463,24 +463,23 @@ fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
 /// Rows are indexed by canonical block position, never by the maximum ID.
 /// Preserve parallel edges and predecessor order for the loop proofs.
 pub(super) struct Predecessors {
-    rows: Box<[(BlockId, usize)]>,
-    edges: Box<[BlockId]>,
+    rows: arena::Arena<(BlockId, usize)>,
+    edges: arena::Arena<BlockId>,
 }
 
 impl Predecessors {
     pub(super) fn get(&self, block: &BlockId) -> Option<&[BlockId]> {
-        let position = self.rows.binary_search_by_key(block, |row| row.0).ok()?;
-        let start = self.rows[position].1;
-        let end = self
-            .rows
-            .get(position + 1)
-            .map_or(self.edges.len(), |row| row.1);
-        Some(&self.edges[start..end])
+        let rows = self.rows.storage_view().items;
+        let edges = self.edges.storage_view().items;
+        let position = rows.binary_search_by_key(block, |row| row.0).ok()?;
+        let start = rows[position].1;
+        let end = rows.get(position + 1).map_or(edges.len(), |row| row.1);
+        Some(&edges[start..end])
     }
 }
 
 pub(super) fn build_predecessor_map(function: &AbstractFunction) -> Option<Predecessors> {
-    let mut rows: Box<[_]> = function
+    let mut rows: Vec<_> = function
         .blocks
         .iter()
         .map(|block| (block.block, 0usize))
@@ -504,7 +503,7 @@ pub(super) fn build_predecessor_map(function: &AbstractFunction) -> Option<Prede
         total += *end;
         *end = total;
     }
-    let mut edges = vec![function.entry; total].into_boxed_slice();
+    let mut edges = vec![function.entry; total];
     // Backfill each row from its exclusive end, leaving its start in place.
     for block in function.blocks.iter().rev() {
         if let Some(term) = block.operations.last() {
@@ -516,7 +515,10 @@ pub(super) fn build_predecessor_map(function: &AbstractFunction) -> Option<Prede
             })?;
         }
     }
-    Some(Predecessors { rows, edges })
+    Some(Predecessors {
+        rows: arena::Arena::from_storage((function.entry, 0), rows, None, 1, true).ok()?,
+        edges: arena::Arena::from_storage(function.entry, edges, None, 1, true).ok()?,
+    })
 }
 
 fn visit_terminator_targets(

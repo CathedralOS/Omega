@@ -32,17 +32,21 @@ impl<'request> NativeScalarApplications<'request> {
             );
         }
         let module = artifact.semantic_module();
-        let outside = |row: &terminal_psi::TerminalMachine| {
-            row.declaration.is_some() && !primary.admits_machine(module, row.id)
+        let check_machine = |row: &terminal_psi::TerminalMachine| -> Result<(), String> {
+            if row.declaration.is_some() && !primary.admits_machine(module, row.id) {
+                return Err("native execution reaches an authored body outside the completed scalar application closure".into());
+            }
+            Ok(())
         };
-        let outside_closure = match execution_machines {
-            Some(selected) => selected
-                .iter()
-                .any(|&machine| module.machine(machine).is_none_or(outside)),
-            None => module.machines.iter().any(outside),
-        };
-        if outside_closure {
-            return Err("native execution reaches an authored body outside the completed scalar application closure".into());
+        match execution_machines {
+            Some(selected) => selected.iter().try_for_each(|&machine| {
+                check_machine(
+                    module
+                        .machine(machine)
+                        .ok_or("native scalar selection references an unknown machine")?,
+                )
+            })?,
+            None => module.machines.iter().try_for_each(check_machine)?,
         }
         // Every primary and supplemental target in the scalar closure must match the compiler's own carrier layout and closed address-model commitment so host-evaluated scalars cannot disagree with target lowering.
         for inputs in std::iter::once(primary).chain(completed.supplemental()) {

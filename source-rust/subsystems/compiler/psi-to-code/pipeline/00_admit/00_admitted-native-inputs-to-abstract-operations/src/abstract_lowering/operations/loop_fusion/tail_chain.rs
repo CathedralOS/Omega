@@ -43,8 +43,8 @@ fn is_only_retire_home(actions: &[TerminalAffineCleanupAction]) -> bool {
 // Keep only callers with outgoing edges. This borrows argument lists and
 // never sizes storage by a possibly sparse external machine identity.
 struct Calls<'plan> {
-    callers: Box<[(&'plan AbstractFunction, std::ops::Range<usize>)]>,
-    edges: Box<[(MachineId, &'plan [ValueId])]>,
+    callers: arena::Arena<(&'plan AbstractFunction, std::ops::Range<usize>)>,
+    edges: arena::Arena<(MachineId, &'plan [ValueId])>,
     address_taken: arena::IdSet<MachineId>,
 }
 
@@ -84,25 +84,32 @@ impl<'plan> Calls<'plan> {
         }
         callers.sort_unstable_by_key(|row| row.0.machine);
         Some(Self {
-            callers: callers.into_boxed_slice(),
-            edges: edges.into_boxed_slice(),
+            callers: arena::Arena::from_storage((functions.first()?, 0..0), callers, None, 1, true)
+                .ok()?,
+            edges: arena::Arena::from_storage(
+                (functions.first()?.machine, &[][..]),
+                edges,
+                None,
+                1,
+                true,
+            )
+            .ok()?,
             address_taken,
         })
     }
 
     fn reachable(&self, entry: MachineId, exposed: &[MachineId]) -> arena::IdSet<MachineId> {
+        let callers = self.callers.storage_view().items;
         let mut reachable = arena::IdSet::new();
         let mut pending = Vec::with_capacity(1 + exposed.len());
         pending.push(entry);
         pending.extend_from_slice(exposed);
         while let Some(machine) = pending.pop() {
             if reachable.insert(machine)
-                && let Ok(slot) = self
-                    .callers
-                    .binary_search_by_key(&machine, |row| row.0.machine)
+                && let Ok(slot) = callers.binary_search_by_key(&machine, |row| row.0.machine)
             {
                 pending.extend(
-                    self.edges[self.callers[slot].1.clone()]
+                    self.edges.storage_view().items[callers[slot].1.clone()]
                         .iter()
                         .map(|edge| edge.0)
                         .filter(|callee| !reachable.contains(*callee)),
@@ -558,9 +565,9 @@ fn find_fusable_tail_chain(
     // Only loop producers need a proof. Include calls from dormant functions,
     // just as for the original whole-module check. None means no caller.
     let mut zero_starts = vec![None; functions.len()];
-    for (caller, range) in &calls.callers {
+    for (caller, range) in calls.callers.storage_view().items {
         let constants = std::cell::LazyCell::new(|| collect_integer_constants(caller));
-        for &(callee, arguments) in &calls.edges[range.clone()] {
+        for &(callee, arguments) in &calls.edges.storage_view().items[range.clone()] {
             if let Some((position, producer)) = loops.get(&callee) {
                 let starts_at_zero = arguments
                     .get(producer.iv_param_idx)

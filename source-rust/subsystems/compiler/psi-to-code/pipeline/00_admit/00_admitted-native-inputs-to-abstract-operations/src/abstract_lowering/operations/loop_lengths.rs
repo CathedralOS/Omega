@@ -82,8 +82,7 @@ fn preheader(
     header: BlockId,
     preds: &Predecessors,
     pending: &mut Vec<BlockId>,
-    visited: &mut [usize],
-    epoch: &mut usize,
+    visited: &mut arena::EpochMarks,
 ) -> Option<usize> {
     let [first_predecessor, second_predecessor] = preds.get(&header)? else {
         return None;
@@ -105,8 +104,7 @@ fn preheader(
         // preheader before the header would admit a path bypassing the moved load.
         pending.clear();
         pending.push(latch);
-        // Each block starts at most two searches, so epochs fit in usize.
-        *epoch += 1;
+        visited.clear();
         let mut reached_header = false;
         while let Some(block_id) = pending.pop() {
             if block_id == header {
@@ -114,7 +112,7 @@ fn preheader(
                 continue;
             }
             let current_index = block_index(function, block_id)?;
-            if std::mem::replace(&mut visited[current_index], *epoch) == *epoch {
+            if !visited.mark(u32::try_from(current_index).ok()?) {
                 continue;
             }
             if block_id == function.entry
@@ -141,8 +139,7 @@ pub(super) fn hoist(function: &mut AbstractFunction) {
     }
     let mut preds = None;
     let mut pending = Vec::new();
-    let mut visited = Vec::new();
-    let mut epoch = 0;
+    let mut visited = arena::EpochMarks::new(0);
     for block_position in 0..function.blocks.len() {
         let block = &function.blocks[block_position];
         if block.block == function.entry {
@@ -157,7 +154,7 @@ pub(super) fn hoist(function: &mut AbstractFunction) {
             continue;
         }
         let Some(predecessors) = preds.get_or_insert_with(|| {
-            visited.resize(function.blocks.len(), 0);
+            visited.clear_and_resize(function.blocks.len());
             build_predecessor_map(function)
         }) else {
             return;
@@ -168,7 +165,6 @@ pub(super) fn hoist(function: &mut AbstractFunction) {
             predecessors,
             &mut pending,
             &mut visited,
-            &mut epoch,
         ) {
             if block_position < target_position {
                 let (left, right) = function.blocks.split_at_mut(target_position);
