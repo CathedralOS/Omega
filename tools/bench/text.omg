@@ -1,839 +1,654 @@
-// Fixed-buffer ASCII formatting, overflow-checked scaling, slice matching, and sorting primitives for `tools/bench/`.
+// Fixed-buffer ASCII formatting, overflow-checked scaling, TSV splitting, slice matching, and sorting primitives for `tools/bench/`.
 
-public const TEXT_BUF_CAP: u64 = 32768;
+use {omega}/language/core/collections/slice.omg;
 
-public data TextBuf
-    requires len <= 32768 {
-    bytes: [u8; 32768]; // Pushes past `TEXT_BUF_CAP` silently truncate rather than erroring.
-    len: u64; // Active byte prefix (`<= TEXT_BUF_CAP`).
+public const TEXT_BUFFER_CAPACITY: u64 = 32768;
+public const MAX_TAB_COLUMNS: u64 = 20;
+
+public data TextBuffer
+    requires length <= 32768
+{
+    bytes: [u8; 32768]; // Pushes past `TEXT_BUFFER_CAPACITY` silently truncate rather than erroring.
+    length: u64; // Active byte prefix (`<= TEXT_BUFFER_CAPACITY`).
 }
 
 public data ParsedU64 [copy] {
-    ok: bool8; // False on empty input, non-digit bytes, or `u64` overflow.
-    value: u64; // 0 whenever `ok` is false.
+    valid: bool8; // False on empty input, non-digit bytes, or `u64` overflow.
+    value: u64; // 0 whenever `valid` is false.
 }
 
-public machine buf_clear(
-    buffer: @mutable TextBuf
+public data SignedDelta [copy] {
+    valid: bool8; // False when `baseline_value == 0` so ratios cannot be computed.
+    positive: bool8; // True for `candidate_value >= baseline_value`, false for `candidate_value < baseline_value`.
+    abs_tenths: u64; // Magnitude in tenths of a percent (per-mille).
+}
+
+public data TabColumns [copy] {
+    starts: [u64; 20];
+    ends: [u64; 20];
+    count: u64;
+}
+
+public machine saturating_add(
+    left: u64,
+    right: u64
+) -> u64
+    terminates?
+{
+    transition left <= 18446744073709551615 - right {
+        true -> (left + right),
+        false -> 18446744073709551615
+    }
+}
+
+public machine saturating_sub(
+    left: u64,
+    right: u64
+) -> u64
+    terminates?
+{
+    transition left >= right {
+        true -> (left - right),
+        false -> 0
+    }
+}
+
+public machine is_ascii_whitespace(
+    byte: u8
+) -> bool8
+    terminates?
+{
+    byte == 32 || byte == 9 || byte == 10 || byte == 13
+}
+
+public machine hex_lower_nibble(
+    nibble: u8
+) -> u8
+    terminates?
+{
+    let outcome: u8 = match {
+        nibble < 10 -> (48 + nibble),
+        nibble < 16 -> (87 + nibble),
+        _ -> 48
+    };
+    outcome
+}
+
+public machine buffer_clear(
+    buffer: @mutable TextBuffer
 )
-    terminates? {
-    buffer.len = 0;
+    terminates?
+{
+    buffer.length = 0;
 }
 
-public machine buf_push(
-    buffer: @mutable TextBuf,
+public machine buffer_push_byte(
+    buffer: @mutable TextBuffer,
     byte: u8
 )
-    terminates? {
-    let count: u64 = buffer.len;
-    transition count < TEXT_BUF_CAP {
-        true -> put(buffer, count, byte),
+    terminates?
+{
+    let current_length: u64 = buffer.length;
+    match current_length < TEXT_BUFFER_CAPACITY {
+        true -> {
+            buffer.bytes[current_length] = byte;
+            buffer.length = current_length + 1;
+        },
         false -> {}
-    }
-
-    machine put(
-        buffer: @mutable TextBuf,
-        count: u64,
-        byte: u8
-    )
-        requires count < TEXT_BUF_CAP
-        terminates? {
-        buffer.bytes[count] = byte;
-        buffer.len = count + 1;
-    }
+    };
 }
 
-public machine buf_push_bytes(
-    buffer: @mutable TextBuf,
+public machine buffer_push_bytes(
+    buffer: @mutable TextBuffer,
     source: @[u8]
 )
-    terminates? {
-    let start: u64 = buffer.len;
-    let avail: u64 = TEXT_BUF_CAP - start;
-    let count: u64 = match source.length < avail {
+    terminates?
+{
+    let start_offset: u64 = buffer.length;
+    let available: u64 = TEXT_BUFFER_CAPACITY - start_offset;
+    let copy_count: u64 = match source.length < available {
         true -> source.length,
-        false -> avail
+        false -> available
     };
-    copy_loop(buffer, source, start, 0, count);
-    buffer.len = start + count;
-
-    machine copy_loop(
-        buffer: @mutable TextBuf,
-        source: @[u8],
-        dst_base: u64,
-        index: u64,
-        count: u64
-    )
-        requires dst_base <= TEXT_BUF_CAP && count <= TEXT_BUF_CAP - dst_base && count <= source.length && index <= count
-        terminates? {
-        transition index < count {
-            true -> step(buffer, source, dst_base, index, count),
-            false -> {}
-        }
-    }
-
-    machine step(
-        buffer: @mutable TextBuf,
-        source: @[u8],
-        dst_base: u64,
-        index: u64,
-        count: u64
-    )
-        requires dst_base <= TEXT_BUF_CAP && count <= TEXT_BUF_CAP - dst_base && count <= source.length && index < count
-        terminates? {
-        buffer.bytes[dst_base + index] = source[index];
-        transition {
-            _ -> copy_loop(buffer, source, dst_base, index + 1, count)
-        }
-    }
+    _ = |slice|::copy_bytes_range(source, @mutable buffer.bytes[..], 0, start_offset, copy_count);
+    buffer.length = start_offset + copy_count;
 }
 
-public machine buf_push_spaces(
-    buffer: @mutable TextBuf,
-    count: u64
+public machine buffer_push_spaces(
+    buffer: @mutable TextBuffer,
+    space_count: u64
 )
-    terminates? {
-    let start: u64 = buffer.len;
-    let avail: u64 = TEXT_BUF_CAP - start;
-    let total_count: u64 = match count < avail {
-        true -> count,
-        false -> avail
+    terminates?
+{
+    let start_offset: u64 = buffer.length;
+    let available: u64 = TEXT_BUFFER_CAPACITY - start_offset;
+    let fill_count: u64 = match space_count < available {
+        true -> space_count,
+        false -> available
     };
-    fill_loop(buffer, start, 0, total_count);
-    buffer.len = start + total_count;
-
-    machine fill_loop(
-        buffer: @mutable TextBuf,
-        dst_base: u64,
-        index: u64,
-        count: u64
-    )
-        requires dst_base <= TEXT_BUF_CAP && count <= TEXT_BUF_CAP - dst_base && index <= count
-        terminates? {
-        transition index < count {
-            true -> step(buffer, dst_base, index, count),
-            false -> {}
-        }
-    }
-
-    machine step(
-        buffer: @mutable TextBuf,
-        dst_base: u64,
-        index: u64,
-        count: u64
-    )
-        requires dst_base <= TEXT_BUF_CAP && count <= TEXT_BUF_CAP - dst_base && index < count
-        terminates? {
-        buffer.bytes[dst_base + index] = 32;
-        transition {
-            _ -> fill_loop(buffer, dst_base, index + 1, count)
-        }
-    }
+    |slice|::fill_bytes(@mutable buffer.bytes[start_offset..(start_offset + fill_count)], 32);
+    buffer.length = start_offset + fill_count;
 }
 
-public machine buf_push_padded_left(
-    buffer: @mutable TextBuf,
+public machine buffer_push_padded_left(
+    buffer: @mutable TextBuffer,
     source: @[u8],
-    width: u64
+    column_width: u64
 )
-    terminates? {
-    buf_push_bytes(buffer, source);
-    transition source.length < width {
-        true -> pad(buffer, width - source.length),
+    terminates?
+{
+    buffer_push_bytes(buffer, source);
+    match source.length < column_width {
+        true -> buffer_push_spaces(buffer, column_width - source.length),
         false -> {}
-    }
-
-    machine pad(
-        buffer: @mutable TextBuf,
-        count: u64
-    )
-        terminates? {
-        buf_push_spaces(buffer, count);
-    }
+    };
 }
 
-public machine buf_push_padded_right(
-    buffer: @mutable TextBuf,
+public machine buffer_push_padded_right(
+    buffer: @mutable TextBuffer,
     source: @[u8],
-    width: u64
+    column_width: u64
 )
-    terminates? {
-    transition source.length < width {
-        true -> pad_then_copy(buffer, source, width - source.length),
-        false -> buf_push_bytes(buffer, source)
-    }
-
-    machine pad_then_copy(
-        buffer: @mutable TextBuf,
-        source: @[u8],
-        count: u64
-    )
-        terminates? {
-        buf_push_spaces(buffer, count);
-        buf_push_bytes(buffer, source);
-    }
+    terminates?
+{
+    match source.length < column_width {
+        true -> buffer_push_spaces(buffer, column_width - source.length),
+        false -> {}
+    };
+    buffer_push_bytes(buffer, source);
 }
 
-public machine buf_push_u64(
-    buffer: @mutable TextBuf,
-    value: u64
-)
-    terminates? {
-    mutable digits: [u8; 24];
-    let count: u64 = format_u64_digits(value, @mutable digits);
-    emit_rev(buffer, @digits, count)
-
-    machine emit_rev(
-        buffer: @mutable TextBuf,
-        digits: @[u8; 24],
-        remaining: u64
-    )
-        requires remaining <= 24
-        terminates? {
-        transition remaining > 0 {
-            true -> step_rev(buffer, digits, remaining),
-            false -> {}
-        }
-    }
-
-    machine step_rev(
-        buffer: @mutable TextBuf,
-        digits: @[u8; 24],
-        remaining: u64
-    )
-        requires remaining > 0 && remaining <= 24
-        terminates? {
-        buf_push(buffer, digits[remaining - 1]);
-        transition {
-            _ -> emit_rev(buffer, digits, remaining - 1)
-        }
-    }
-}
-
-machine format_u64_digits(
-    value: u64,
-    digits: @mutable [u8; 24]
-) -> u64
-    ensures result >= 1 && result <= 24
-    terminates? {
-    transition value == 0 {
-        true -> zero_digit(digits),
-        false -> loop_digits(value, digits, 0)
-    }
-
-    machine zero_digit(
-        digits: @mutable [u8; 24]
-    ) -> u64
-        ensures result == 1
-        terminates? {
-        digits[0] = 48;
-        1
-    }
-
-    machine loop_digits(
-        value: u64,
-        digits: @mutable [u8; 24],
-        count: u64
-    ) -> u64
-        requires count <= 24 && (value > 0 || count >= 1)
-        ensures result >= 1 && result <= 24
-        terminates? {
-        transition value > 0 && count < 24 {
-            true -> take_digit(value, digits, count),
-            false -> done(count)
-        }
-    }
-
-    machine take_digit(
-        value: u64,
-        digits: @mutable [u8; 24],
-        count: u64
-    ) -> u64
-        requires value > 0 && count < 24
-        ensures result >= 1 && result <= 24
-        terminates? {
-        let depth: u64 = value % 10;
-        digits[count] = (48 + depth) as u8;
-        transition {
-            _ -> loop_digits(value / 10, digits, count + 1)
-        }
-    }
-
-    machine done(
-        count: u64
-    ) -> u64
-        requires count >= 1 && count <= 24
-        ensures result >= 1 && result <= 24
-        terminates? {
-        count
-    }
-}
-
-// Format a `u64` into a small caller buffer and return its byte length (`<= 24`).
+// Format a `u64` into a small caller buffer and return its byte length (`1..=24`).
 public machine format_u64_into(
     value: u64,
-    out: @mutable [u8; 24]
+    destination: @mutable [u8; 24]
 ) -> u64
-    ensures result <= 24
-    terminates? {
-    mutable rev: [u8; 24];
-    let count: u64 = format_u64_digits(value, @mutable rev);
-    copy_rev(@rev, out, 0, count)
+    ensures result >= 1 && result <= 24
+    terminates?
+{
+    mutable reversed_digits: [u8; 24];
+    let digit_count: u64 = match value == 0 {
+        true -> {
+            reversed_digits[0] = 48;
+            1
+        },
+        false -> collect_digits(value, @mutable reversed_digits, 0)
+    };
+    copy_reversed(@reversed_digits, destination, 0, digit_count)
 
-    machine copy_rev(
-        rev: @[u8; 24],
-        out: @mutable [u8; 24],
-        index: u64,
+    machine collect_digits(
+        remaining: u64,
+        digits: @mutable [u8; 24],
         count: u64
     ) -> u64
-        requires count <= 24 && index <= count
-        ensures result <= 24
-        terminates? {
-        transition index < count {
-            true -> step(rev, out, index, count),
+        requires count <= 24 && (remaining > 0 || count >= 1)
+        ensures result >= 1 && result <= 24
+        terminates?
+    {
+        transition remaining > 0 && count < 24 {
+            true -> step_digit(remaining, digits, count),
             false -> count
         }
     }
 
-    machine step(
-        rev: @[u8; 24],
-        out: @mutable [u8; 24],
-        index: u64,
+    machine step_digit(
+        remaining: u64,
+        digits: @mutable [u8; 24],
         count: u64
     ) -> u64
-        requires count <= 24 && index < count
-        ensures result <= 24
-        terminates? {
-        out[index] = rev[count - 1 - index];
-        transition {
-            _ -> copy_rev(rev, out, index + 1, count)
+        requires remaining > 0 && count < 24
+        ensures result >= 1 && result <= 24
+        terminates?
+    {
+        digits[count] = (48 + (remaining % 10)) as u8;
+        collect_digits(remaining / 10, digits, count + 1)
+    }
+
+    machine copy_reversed(
+        reversed: @[u8; 24],
+        destination: @mutable [u8; 24],
+        index: u64,
+        digit_count: u64
+    ) -> u64
+        requires digit_count >= 1 && digit_count <= 24 && index <= digit_count
+        ensures result >= 1 && result <= 24
+        terminates?
+    {
+        transition index < digit_count {
+            true -> step_copy(reversed, destination, index, digit_count),
+            false -> digit_count
         }
+    }
+
+    machine step_copy(
+        reversed: @[u8; 24],
+        destination: @mutable [u8; 24],
+        index: u64,
+        digit_count: u64
+    ) -> u64
+        requires digit_count >= 1 && digit_count <= 24 && index < digit_count
+        ensures result >= 1 && result <= 24
+        terminates?
+    {
+        destination[index] = reversed[digit_count - 1 - index];
+        copy_reversed(reversed, destination, index + 1, digit_count)
     }
 }
 
+public machine buffer_push_u64(
+    buffer: @mutable TextBuffer,
+    value: u64
+)
+    terminates?
+{
+    mutable digits: [u8; 24];
+    let digit_count: u64 = format_u64_into(value, @mutable digits);
+    buffer_push_bytes(buffer, @digits[0..digit_count]);
+}
+
 // Format tenths (`scaled = value * 10`, e.g. `123` -> `"12.3"`).
-public machine buf_push_tenths(
-    buffer: @mutable TextBuf,
+public machine buffer_push_tenths(
+    buffer: @mutable TextBuffer,
     scaled: u64
 )
-    terminates? {
-    let whole: u64 = scaled / 10;
-    let frac: u64 = scaled % 10;
-    buf_push_u64(buffer, whole);
-    buf_push(buffer, 46);
-    buf_push(buffer, (48 + frac) as u8);
+    terminates?
+{
+    buffer_push_u64(buffer, scaled / 10);
+    buffer_push_byte(buffer, 46);
+    buffer_push_byte(buffer, (48 + (scaled % 10)) as u8);
 }
 
 // Format hundredths (`scaled = value * 100`, e.g. `123` -> `"1.23"`).
-public machine buf_push_hundredths(
-    buffer: @mutable TextBuf,
+public machine buffer_push_hundredths(
+    buffer: @mutable TextBuffer,
     scaled: u64
 )
-    terminates? {
-    let whole: u64 = scaled / 100;
-    let remaining: u64 = scaled % 100;
-    let d1: u64 = remaining / 10;
-    let d2: u64 = remaining % 10;
-    buf_push_u64(buffer, whole);
-    buf_push(buffer, 46);
-    buf_push(buffer, (48 + d1) as u8);
-    buf_push(buffer, (48 + d2) as u8);
+    terminates?
+{
+    let fraction: u64 = scaled % 100;
+    buffer_push_u64(buffer, scaled / 100);
+    buffer_push_byte(buffer, 46);
+    buffer_push_byte(buffer, (48 + (fraction / 10)) as u8);
+    buffer_push_byte(buffer, (48 + (fraction % 10)) as u8);
 }
 
 // Format tenths into a fixed scratch buffer so callers can right-align it.
 public machine format_tenths_into(
     scaled: u64,
-    out: @mutable [u8; 32]
+    destination: @mutable [u8; 32]
 ) -> u64
     ensures result <= 26
-    terminates? {
-    let whole: u64 = scaled / 10;
-    let frac: u64 = scaled % 10;
-    mutable wbuf: [u8; 24];
-    let wlen: u64 = format_u64_into(whole, @mutable wbuf);
-    copy_whole(@wbuf, wlen, frac, out, 0)
-
-    machine copy_whole(
-        wbuf: @[u8; 24],
-        wlen: u64,
-        frac: u64,
-        out: @mutable [u8; 32],
-        index: u64
-    ) -> u64
-        requires wlen <= 24 && frac < 10 && index <= wlen
-        ensures result <= 26
-        terminates? {
-        transition index < wlen {
-            true -> step(wbuf, wlen, frac, out, index),
-            false -> finish(wlen, frac, out)
-        }
-    }
-
-    machine step(
-        wbuf: @[u8; 24],
-        wlen: u64,
-        frac: u64,
-        out: @mutable [u8; 32],
-        index: u64
-    ) -> u64
-        requires wlen <= 24 && frac < 10 && index < wlen
-        ensures result <= 26
-        terminates? {
-        out[index] = wbuf[index];
-        transition {
-            _ -> copy_whole(wbuf, wlen, frac, out, index + 1)
-        }
-    }
-
-    machine finish(
-        wlen: u64,
-        frac: u64,
-        out: @mutable [u8; 32]
-    ) -> u64
-        requires wlen <= 24 && frac < 10
-        ensures result <= 26
-        terminates? {
-        out[wlen] = 46;
-        out[wlen + 1] = (48 + frac) as u8;
-        wlen + 2
-    }
+    terminates?
+{
+    mutable whole_digits: [u8; 24];
+    let whole_length: u64 = format_u64_into(scaled / 10, @mutable whole_digits);
+    _ = |slice|::copy_bytes_range(@whole_digits[..], @mutable destination[..], 0, 0, whole_length);
+    destination[whole_length] = 46;
+    destination[whole_length + 1] = (48 + (scaled % 10)) as u8;
+    whole_length + 2
 }
 
 // Format signed tenths of a percent (`+12.3%` or `-4.5%` or `+0.0%`).
-public machine format_signed_pct_into(
+public machine format_signed_percent_into(
     positive: bool8,
     abs_tenths: u64,
-    out: @mutable [u8; 32]
+    destination: @mutable [u8; 32]
 ) -> u64
-    ensures result <= 32
-    terminates? {
-    let sign: u8 = match positive {
+    ensures result <= 28
+    terminates?
+{
+    mutable body: [u8; 32];
+    let body_length: u64 = format_tenths_into(abs_tenths, @mutable body);
+    destination[0] = match positive {
         true -> 43,
         false -> 45
     };
-    mutable tbuf: [u8; 32];
-    let tlen: u64 = format_tenths_into(abs_tenths, @mutable tbuf);
-    out[0] = sign;
-    copy_body(@tbuf, tlen, out, 0)
-
-    machine copy_body(
-        tbuf: @[u8; 32],
-        tlen: u64,
-        out: @mutable [u8; 32],
-        index: u64
-    ) -> u64
-        requires tlen <= 30 && index <= tlen
-        ensures result <= 32
-        terminates? {
-        transition index < tlen {
-            true -> step(tbuf, tlen, out, index),
-            false -> finish(tlen, out)
-        }
-    }
-
-    machine step(
-        tbuf: @[u8; 32],
-        tlen: u64,
-        out: @mutable [u8; 32],
-        index: u64
-    ) -> u64
-        requires tlen <= 30 && index < tlen
-        ensures result <= 32
-        terminates? {
-        out[index + 1] = tbuf[index];
-        transition {
-            _ -> copy_body(tbuf, tlen, out, index + 1)
-        }
-    }
-
-    machine finish(
-        tlen: u64,
-        out: @mutable [u8; 32]
-    ) -> u64
-        requires tlen <= 30
-        ensures result <= 32
-        terminates? {
-        out[tlen + 1] = 37;
-        tlen + 2
-    }
+    _ = |slice|::copy_bytes_range(@body[..], @mutable destination[..], 0, 1, body_length);
+    destination[body_length + 1] = 37;
+    body_length + 2
 }
 
-// Compute `(num * 10) / den` without `u64` overflow, falling back to `(num / den) * 10`
-// when `num` exceeds `1.8e18` (and returning 0 if `den == 0`).
+// Multiply `value` by a supported power-of-ten `scale` without `u64` overflow.
+// Returns 0 when `value == 0`, when `value * scale` would overflow `u64`, or for unsupported scales.
+public machine scale_power_of_ten(
+    value: u64,
+    scale: u64
+) -> u64
+    terminates?
+{
+    let outcome: u64 = match scale {
+        10 ->
+            match value <= 1800000000000000000 {
+                true -> value * 10,
+                false -> 0
+            },
+        100 ->
+            match value <= 180000000000000000 {
+                true -> value * 100,
+                false -> 0
+            },
+        1000 ->
+            match value <= 18000000000000000 {
+                true -> value * 1000,
+                false -> 0
+            },
+        10000 ->
+            match value <= 1800000000000000 {
+                true -> value * 10000,
+                false -> 0
+            },
+        1000000 ->
+            match value <= 18000000000000 {
+                true -> value * 1000000,
+                false -> 0
+            },
+        10000000 ->
+            match value <= 1800000000000 {
+                true -> value * 10000000,
+                false -> 0
+            },
+        _ -> 0
+    };
+    outcome
+}
+
+// Compute `(numerator * scale) / denominator` without `u64` overflow, falling back
+// to `(numerator / denominator) * scale` when `numerator * scale` would exceed `u64`.
+public machine scaled_quotient(
+    numerator: u64,
+    denominator: u64,
+    scale: u64
+) -> u64
+    terminates?
+{
+    let outcome: u64 = match numerator == 0 || denominator == 0 {
+        true -> 0,
+        false -> {
+            let scaled_numerator: u64 = scale_power_of_ten(numerator, scale);
+            match scaled_numerator > 0 {
+                true -> scaled_numerator / denominator,
+                false -> {
+                    let quotient: u64 = numerator / denominator;
+                    match quotient == 0 {
+                        true -> 0,
+                        false -> {
+                            let scaled_quotient_value: u64 = scale_power_of_ten(quotient, scale);
+                            match scaled_quotient_value > 0 {
+                                true -> scaled_quotient_value,
+                                false -> 18446744073709551615
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine scaled_tenths(
-    number: u64,
-    den: u64
+    numerator: u64,
+    denominator: u64
 ) -> u64
-    terminates? {
-    transition den == 0 {
-        true -> 0,
-        false -> compute(number, den)
-    }
-
-    machine compute(
-        number: u64,
-        den: u64
-    ) -> u64
-        requires den > 0
-        terminates? {
-        transition number <= 1800000000000000000 {
-            true -> ((number * 10) / den),
-            false -> fallback(number / den)
-        }
-    }
-
-    machine fallback(
-        quotient: u64
-    ) -> u64
-        terminates? {
-        transition quotient <= 1800000000000000000 {
-            true -> (quotient * 10),
-            false -> 18446744073709551615
-        }
-    }
+    terminates?
+{
+    scaled_quotient(numerator, denominator, 10)
 }
 
-// Compute `(num * 100) / den` safely without `u64` overflow. Returns 0 if `den == 0`.
 public machine scaled_hundredths(
-    number: u64,
-    den: u64
+    numerator: u64,
+    denominator: u64
 ) -> u64
-    terminates? {
-    transition den == 0 {
-        true -> 0,
-        false -> compute(number, den)
-    }
-
-    machine compute(
-        number: u64,
-        den: u64
-    ) -> u64
-        requires den > 0
-        terminates? {
-        transition number <= 180000000000000000 {
-            true -> ((number * 100) / den),
-            false -> fallback(number / den)
-        }
-    }
-
-    machine fallback(
-        quotient: u64
-    ) -> u64
-        terminates? {
-        transition quotient <= 180000000000000000 {
-            true -> (quotient * 100),
-            false -> 18446744073709551615
-        }
-    }
+    terminates?
+{
+    scaled_quotient(numerator, denominator, 100)
 }
 
-// Compute `(num * 1000) / den` (tenths of a percent) safely. Returns 0 if `den == 0`.
 public machine scaled_per_mille(
-    number: u64,
-    den: u64
+    numerator: u64,
+    denominator: u64
 ) -> u64
-    terminates? {
-    transition den == 0 {
-        true -> 0,
-        false -> compute(number, den)
-    }
-
-    machine compute(
-        number: u64,
-        den: u64
-    ) -> u64
-        requires den > 0
-        terminates? {
-        transition number <= 18000000000000000 {
-            true -> ((number * 1000) / den),
-            false -> fallback(number / den)
-        }
-    }
-
-    machine fallback(
-        quotient: u64
-    ) -> u64
-        terminates? {
-        transition quotient <= 18000000000000000 {
-            true -> (quotient * 1000),
-            false -> 18446744073709551615
-        }
-    }
+    terminates?
+{
+    scaled_quotient(numerator, denominator, 1000)
 }
 
-// Compute `units / (elapsed_us / 1_000_000) = (units * 1_000_000) / elapsed_us`.
 public machine units_per_second(
     units: u64,
     elapsed_us: u64
 ) -> u64
-    terminates? {
-    transition elapsed_us == 0 {
-        true -> 0,
-        false -> compute(units, elapsed_us)
-    }
+    terminates?
+{
+    scaled_quotient(units, elapsed_us, 1000000)
+}
 
-    machine compute(
-        units: u64,
-        elapsed_us: u64
-    ) -> u64
-        requires elapsed_us > 0
-        terminates? {
-        transition units <= 18000000000000 {
-            true -> ((units * 1000000) / elapsed_us),
-            false -> fallback(units / elapsed_us)
-        }
-    }
+public machine compute_delta_percent(
+    baseline_value: u64,
+    candidate_value: u64
+) -> SignedDelta
+    terminates?
+{
+    let outcome: SignedDelta = match baseline_value == 0 {
+        true -> SignedDelta { valid: false, positive: true, abs_tenths: 0 },
+        false ->
+            match candidate_value >= baseline_value {
+                true -> SignedDelta {
+                        valid: true,
+                        positive: true,
+                        abs_tenths: scaled_per_mille(candidate_value - baseline_value, baseline_value)
+                    },
+                false -> SignedDelta {
+                        valid: true,
+                        positive: false,
+                        abs_tenths: scaled_per_mille(baseline_value - candidate_value, baseline_value)
+                    }
+            }
+    };
+    outcome
+}
 
-    machine fallback(
-        quotient: u64
-    ) -> u64
-        terminates? {
-        transition quotient <= 18000000000000 {
-            true -> (quotient * 1000000),
-            false -> 18446744073709551615
-        }
-    }
+public machine push_delta_column(
+    buffer: @mutable TextBuffer,
+    delta: SignedDelta,
+    column_width: u64
+)
+    terminates?
+{
+    match delta.valid {
+        true -> {
+            mutable formatted: [u8; 32];
+            let formatted_length: u64 = format_signed_percent_into(delta.positive, delta.abs_tenths, @mutable formatted);
+            buffer_push_padded_right(buffer, @formatted[0..formatted_length], column_width);
+        },
+        false -> buffer_push_padded_right(buffer, "-", column_width)
+    };
 }
 
 // Push human-readable throughput denominated in `input_units / wall_s`.
-public machine buf_push_throughput(
-    buffer: @mutable TextBuf,
+public machine buffer_push_throughput(
+    buffer: @mutable TextBuffer,
     input_units: u64,
     elapsed_us: u64,
-    kind: @[u8]
+    unit_kind: @[u8]
 )
-    terminates? {
+    terminates?
+{
     match elapsed_us == 0 {
-        true -> buf_push_bytes(buffer, "-"),
-        false -> format_rate(buffer, units_per_second(input_units, elapsed_us), kind)
+        true -> buffer_push_bytes(buffer, "-"),
+        false -> {
+            let rate: u64 = units_per_second(input_units, elapsed_us);
+            match {
+                rate >= 1000000 -> {
+                    buffer_push_tenths(buffer, rate / 100000);
+                    buffer_push_bytes(buffer, " M ");
+                },
+                rate >= 1000 -> {
+                    buffer_push_tenths(buffer, rate / 100);
+                    buffer_push_bytes(buffer, " k ");
+                },
+                _ -> {
+                    buffer_push_u64(buffer, rate);
+                    buffer_push_bytes(buffer, " ");
+                }
+            };
+            buffer_push_bytes(buffer, unit_kind);
+            buffer_push_bytes(buffer, "/s");
+        }
     };
-
-    machine format_rate(
-        buffer: @mutable TextBuf,
-        rate: u64,
-        kind: @[u8]
-    )
-        terminates? {
-        transition rate >= 1000000 {
-            true -> emit_mega(buffer, rate, kind),
-            false -> check_kilo(buffer, rate, kind)
-        }
-    }
-
-    machine emit_mega(
-        buffer: @mutable TextBuf,
-        rate: u64,
-        kind: @[u8]
-    )
-        terminates? {
-        let tenths: u64 = rate / 100000;
-        buf_push_tenths(buffer, tenths);
-        buf_push_bytes(buffer, " M ");
-        buf_push_bytes(buffer, kind);
-        buf_push_bytes(buffer, "/s");
-    }
-
-    machine check_kilo(
-        buffer: @mutable TextBuf,
-        rate: u64,
-        kind: @[u8]
-    )
-        terminates? {
-        transition rate >= 1000 {
-            true -> emit_kilo(buffer, rate, kind),
-            false -> emit_plain(buffer, rate, kind)
-        }
-    }
-
-    machine emit_kilo(
-        buffer: @mutable TextBuf,
-        rate: u64,
-        kind: @[u8]
-    )
-        terminates? {
-        let tenths: u64 = rate / 100;
-        buf_push_tenths(buffer, tenths);
-        buf_push_bytes(buffer, " k ");
-        buf_push_bytes(buffer, kind);
-        buf_push_bytes(buffer, "/s");
-    }
-
-    machine emit_plain(
-        buffer: @mutable TextBuf,
-        rate: u64,
-        kind: @[u8]
-    )
-        terminates? {
-        buf_push_u64(buffer, rate);
-        buf_push_bytes(buffer, " ");
-        buf_push_bytes(buffer, kind);
-        buf_push_bytes(buffer, "/s");
-    }
 }
 
-public machine bytes_eq(
-    left_slice: @[u8],
-    bytes: @[u8]
+public machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
 ) -> bool8
-    terminates? {
-    transition left_slice.length == bytes.length {
-        true -> walk(left_slice, bytes, 0),
-        false -> false
-    }
-
-    machine walk(
-        left_slice: @[u8],
-        bytes: @[u8],
-        index: u64
-    ) -> bool8
-        requires left_slice.length == bytes.length
-        terminates? {
-        transition index < left_slice.length {
-            true -> step(left_slice, bytes, index),
-            false -> true
-        }
-    }
-
-    machine step(
-        left_slice: @[u8],
-        bytes: @[u8],
-        index: u64
-    ) -> bool8
-        requires left_slice.length == bytes.length && index < left_slice.length
-        terminates? {
-        transition left_slice[index] == bytes[index] {
-            true -> walk(left_slice, bytes, index + 1),
-            false -> false
-        }
-    }
+    terminates?
+{
+    |slice|::bytes_equal(left, right)
 }
 
 public machine bytes_starts_with(
     haystack: @[u8],
     prefix: @[u8]
 ) -> bool8
-    terminates? {
-    transition prefix.length <= haystack.length {
-        true -> walk(haystack, prefix, 0),
-        false -> false
-    }
-
-    machine walk(
-        handle: @[u8],
-        position: @[u8],
-        index: u64
-    ) -> bool8
-        requires position.length <= handle.length
-        terminates? {
-        transition index < position.length {
-            true -> step(handle, position, index),
-            false -> true
-        }
-    }
-
-    machine step(
-        handle: @[u8],
-        position: @[u8],
-        index: u64
-    ) -> bool8
-        requires position.length <= handle.length && index < position.length
-        terminates? {
-        transition handle[index] == position[index] {
-            true -> walk(handle, position, index + 1),
-            false -> false
-        }
-    }
+    terminates?
+{
+    |slice|::bytes_starts_with(haystack, prefix)
 }
 
 public machine find_byte(
     source: @[u8],
-    start: u64,
-    needle: u8
+    start_offset: u64,
+    target_byte: u8
 ) -> u64
-    requires start <= source.length
-    ensures result >= start && result <= source.length
-    terminates? {
-    let found: u64 = walk(source, start, needle);
-    transition found >= start && found <= source.length {
-        true -> found,
-        false -> source.length
-    }
+    requires start_offset <= source.length
+    ensures result >= start_offset && result <= source.length
+    terminates?
+{
+    |slice|::find_byte(source, target_byte, start_offset)
+}
+
+// Strip one trailing `\r` from line span `[line_start..line_end)` if present.
+public machine trim_trailing_cr(
+    source: @[u8],
+    line_start: u64,
+    line_end: u64
+) -> u64
+    requires line_start <= line_end && line_end <= source.length
+    ensures result >= line_start && result <= line_end
+    terminates?
+{
+    let trimmed: u64 = match line_end > line_start {
+        true ->
+            match source[line_end - 1] == 13 {
+                true -> line_end - 1,
+                false -> line_end
+            },
+        false -> line_end
+    };
+    trimmed
+}
+
+// Split one TSV line on ASCII tab (`0x09`) into up to `MAX_TAB_COLUMNS` column spans.
+public machine split_tab_columns(
+    line: @[u8],
+    columns: @mutable TabColumns
+)
+    terminates?
+{
+    columns.count = 0;
+    walk(line, 0, columns)
 
     machine walk(
-        source: @[u8],
-        index: u64,
-        needle: u8
-    ) -> u64
-        requires index <= source.length
-        terminates? {
-        transition index < source.length {
-            true -> step(source, index, needle),
-            false -> index
+        line: @[u8],
+        byte_offset: u64,
+        columns: @mutable TabColumns
+    )
+        requires byte_offset <= line.length
+        terminates?
+    {
+        let column_index: u64 = columns.count;
+        transition column_index < MAX_TAB_COLUMNS {
+            true -> take_column(line, byte_offset, column_index, columns),
+            false -> {}
         }
     }
 
-    machine step(
-        source: @[u8],
-        index: u64,
-        needle: u8
-    ) -> u64
-        requires index < source.length
-        terminates? {
-        transition source[index] == needle {
-            true -> index,
-            false -> walk(source, index + 1, needle)
+    machine take_column(
+        line: @[u8],
+        byte_offset: u64,
+        column_index: u64,
+        columns: @mutable TabColumns
+    )
+        requires byte_offset <= line.length && column_index < MAX_TAB_COLUMNS
+        terminates?
+    {
+        let tab_offset: u64 = find_byte(line, byte_offset, 9);
+        columns.starts[column_index] = byte_offset;
+        columns.ends[column_index] = tab_offset;
+        columns.count = column_index + 1;
+        transition tab_offset < line.length {
+            true -> walk(line, tab_offset + 1, columns),
+            false -> {}
         }
     }
+}
+
+// Borrow column `column_index` from `line` safely, returning an empty slice if out of bounds.
+public machine tab_column<'line>(
+    line: @'line [u8],
+    columns: @TabColumns,
+    column_index: u64
+) -> @'line [u8]
+    requires column_index < MAX_TAB_COLUMNS
+    terminates?
+{
+    let start_offset: u64 = columns.starts[column_index];
+    let end_offset: u64 = columns.ends[column_index];
+    let outcome: @'line [u8] = match column_index < columns.count && start_offset <= end_offset && end_offset <= line.length {
+        true -> @line[start_offset..end_offset],
+        false -> @line[0..0]
+    };
+    outcome
 }
 
 public machine parse_u64(
     source: @[u8]
 ) -> ParsedU64
-    terminates? {
+    terminates?
+{
     transition source.length > 0 && source.length <= 20 {
         true -> walk(source, 0, 0),
-        false -> ParsedU64 { ok: false, value: 0 }
+        false -> ParsedU64 { valid: false, value: 0 }
     }
 
     machine walk(
         source: @[u8],
-        index: u64,
+        byte_offset: u64,
         accumulator: u64
     ) -> ParsedU64
-        requires index <= source.length
-        terminates? {
-        transition index < source.length {
-            true -> step(source, index, accumulator),
-            false -> ParsedU64 { ok: true, value: accumulator }
+        requires byte_offset <= source.length
+        terminates?
+    {
+        transition byte_offset < source.length {
+            true -> step(source, byte_offset, accumulator),
+            false -> ParsedU64 { valid: true, value: accumulator }
         }
     }
 
     machine step(
         source: @[u8],
-        index: u64,
+        byte_offset: u64,
         accumulator: u64
     ) -> ParsedU64
-        requires index < source.length
-        terminates? {
-        let ch: u8 = source[index];
-        // Guard `acc * 10 + digit <= u64::MAX` (`18446744073709551615`; ASCII `'5'` is 53).
-        transition ch >= 48 && ch <= 57 && (accumulator < 1844674407370955161 || (accumulator == 1844674407370955161 && ch <= 53)) {
-            true -> advance(source, index, accumulator, ch),
-            false -> ParsedU64 { ok: false, value: 0 }
-        }
-    }
-
-    machine advance(
-        source: @[u8],
-        index: u64,
-        accumulator: u64,
-        ch: u8
-    ) -> ParsedU64
-        requires index < source.length && ch >= 48 && ch <= 57 && (accumulator < 1844674407370955161 || (accumulator == 1844674407370955161 && ch <= 53))
-        terminates? {
-        let digit: u64 = (ch - 48) as u64;
-        transition {
-            _ -> walk(source, index + 1, (accumulator * 10) + digit)
+        requires byte_offset < source.length
+        terminates?
+    {
+        let byte: u8 = source[byte_offset];
+        // Guard `accumulator * 10 + digit <= u64::MAX` (`18446744073709551615`; ASCII `'5'` is 53).
+        let can_accumulate: bool8 = byte >= 48 && byte <= 57 && (accumulator < 1844674407370955161 || (accumulator == 1844674407370955161 && byte <= 53));
+        transition can_accumulate {
+            true -> walk(source, byte_offset + 1, (accumulator * 10) + ((byte - 48) as u64)),
+            false -> ParsedU64 { valid: false, value: 0 }
         }
     }
 }
@@ -843,248 +658,190 @@ public machine copy_slice_clamped(
     destination: @mutable [u8]
 ) -> u64
     ensures result <= destination.length
-    terminates? {
-    let limit: u64 = match source.length < destination.length {
+    terminates?
+{
+    let copy_length: u64 = match source.length < destination.length {
         true -> source.length,
         false -> destination.length
     };
-    walk(source, destination, 0, limit);
-    limit
-
-    machine walk(
-        source: @[u8],
-        destination: @mutable [u8],
-        index: u64,
-        limit: u64
-    )
-        requires limit <= source.length && limit <= destination.length && index <= limit
-        terminates? {
-        transition index < limit {
-            true -> step(source, destination, index, limit),
-            false -> {}
-        }
-    }
-
-    machine step(
-        source: @[u8],
-        destination: @mutable [u8],
-        index: u64,
-        limit: u64
-    )
-        requires limit <= source.length && limit <= destination.length && index < limit
-        terminates? {
-        destination[index] = source[index];
-        transition {
-            _ -> walk(source, destination, index + 1, limit)
-        }
-    }
+    _ = |slice|::copy_bytes_range(source, destination, 0, 0, copy_length);
+    copy_length
 }
 
-// Find first occurrence of `needle` inside `haystack` starting at `start`.
+// Find first occurrence of `needle` inside `haystack` starting at `start_offset`.
 // Returns `haystack.length` when not found.
 public machine find_subslice(
     haystack: @[u8],
-    start: u64,
+    start_offset: u64,
     needle: @[u8]
 ) -> u64
-    requires start <= haystack.length
-    ensures result >= start && result <= haystack.length
-    terminates? {
-    let outcome: u64 = match needle.length == 0 || needle.length > haystack.length - start {
+    requires start_offset <= haystack.length
+    ensures result >= start_offset && result <= haystack.length
+    terminates?
+{
+    let outcome: u64 = match needle.length == 0 || needle.length > haystack.length - start_offset {
         true -> haystack.length,
-        false -> clamp_res(haystack, start, walk(haystack, start, needle, haystack.length - needle.length))
+        false -> walk(haystack, start_offset, needle, haystack.length - needle.length)
     };
     outcome
 
-    machine clamp_res(
-        handle: @[u8],
-        start: u64,
-        found: u64
-    ) -> u64
-        requires start <= handle.length
-        ensures result >= start && result <= handle.length
-        terminates? {
-        transition found >= start && found <= handle.length {
-            true -> found,
-            false -> handle.length
-        }
-    }
-
     machine walk(
-        handle: @[u8],
-        index: u64,
-        count: @[u8],
-        last: u64
+        haystack: @[u8],
+        byte_offset: u64,
+        needle: @[u8],
+        last_start: u64
     ) -> u64
-        requires last <= handle.length && count.length <= handle.length && index <= handle.length
-        terminates? {
-        transition index <= last && index < handle.length && count.length <= handle.length - index {
-            true -> check_at(handle, index, count, last),
-            false -> handle.length
+        requires byte_offset <= haystack.length && last_start <= haystack.length && needle.length <= haystack.length
+        ensures result >= byte_offset && result <= haystack.length
+        terminates?
+    {
+        transition byte_offset <= last_start && byte_offset < haystack.length && needle.length <= haystack.length - byte_offset {
+            true -> check_at(haystack, byte_offset, needle, last_start),
+            false -> haystack.length
         }
     }
 
     machine check_at(
-        handle: @[u8],
-        index: u64,
-        count: @[u8],
-        last: u64
+        haystack: @[u8],
+        byte_offset: u64,
+        needle: @[u8],
+        last_start: u64
     ) -> u64
-        requires index < handle.length && last <= handle.length && count.length <= handle.length - index
-        terminates? {
-        let selected_branch: bool8 = bytes_eq(@handle[index..(index + count.length)], count);
-        transition selected_branch {
-            true -> index,
-            false -> walk(handle, index + 1, count, last)
+        requires byte_offset < haystack.length && last_start <= haystack.length && needle.length <= haystack.length - byte_offset
+        ensures result >= byte_offset && result <= haystack.length
+        terminates?
+    {
+        let matched: bool8 = bytes_equal(@haystack[byte_offset..(byte_offset + needle.length)], needle);
+        transition matched {
+            true -> byte_offset,
+            false -> walk(haystack, byte_offset + 1, needle, last_start)
         }
     }
 }
 
-// Compute MiB/s * 10 (tenths of MiB/s) from `bytes` and `elapsed_ns`.
-public machine mib_per_sec_tenths(
-    bytes: u64,
+// Compute MiB/s * 10 (tenths of MiB/s) from `byte_count` and `elapsed_ns`.
+public machine mib_per_second_tenths(
+    byte_count: u64,
     elapsed_ns: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     let outcome: u64 = match elapsed_ns == 0 {
         true -> 0,
-        false ->
-            with_us(
-                bytes,
-                match elapsed_ns >= 1000 {
-                    true -> elapsed_ns / 1000,
-                    false -> 1
+        false -> {
+            let elapsed_us: u64 = match elapsed_ns >= 1000 {
+                true -> elapsed_ns / 1000,
+                false -> 1
+            };
+            let kib_count: u64 = byte_count / 1024;
+            match kib_count <= 100000000000 && elapsed_us <= 10000000000000 {
+                true -> (kib_count * 10000000) / (elapsed_us * 1024),
+                false -> {
+                    let quotient: u64 = kib_count / elapsed_us;
+                    match quotient <= 100000000000 {
+                        true -> (quotient * 10000000) / 1024,
+                        false -> 18446744073709551615
+                    }
                 }
-            )
+            }
+        }
     };
     outcome
-
-    machine with_us(
-        bytes: u64,
-        elapsed_us: u64
-    ) -> u64
-        terminates? {
-        transition elapsed_us > 0 {
-            true -> compute(bytes / 1024, elapsed_us),
-            false -> 0
-        }
-    }
-
-    machine compute(
-        kib: u64,
-        elapsed_us: u64
-    ) -> u64
-        requires elapsed_us > 0
-        terminates? {
-        transition kib <= 100000000000 && elapsed_us <= 10000000000000 {
-            true -> ((kib * 10000000) / (elapsed_us * 1024)),
-            false -> fallback(kib / elapsed_us)
-        }
-    }
-
-    machine fallback(
-        quotient: u64
-    ) -> u64
-        terminates? {
-        transition quotient <= 100000000000 {
-            true -> ((quotient * 10000000) / 1024),
-            false -> 18446744073709551615
-        }
-    }
 }
 
-// Insertion sort a small `u64` array prefix `[0..n]` in ascending order for median selection.
+// Insertion sort a small `u64` array prefix `[0..count]` in ascending order for median selection.
 public machine sort_u64_prefix(
     values: @mutable [u64; 16],
     count: u64
 )
     requires count <= 16
-    terminates? {
+    terminates?
+{
     outer(values, 1, count)
 
     machine outer(
         values: @mutable [u64; 16],
-        index: u64,
+        element_index: u64,
         count: u64
     )
-        requires count <= 16 && index <= 16
-        terminates? {
-        transition index < count {
-            true -> insert_elem(values, index, count),
+        requires count <= 16 && element_index <= 16
+        terminates?
+    {
+        transition element_index < count {
+            true -> insert_element(values, element_index, count),
             false -> {}
         }
     }
 
-    machine insert_elem(
+    machine insert_element(
         values: @mutable [u64; 16],
-        index: u64,
+        element_index: u64,
         count: u64
     )
-        requires count <= 16 && index < count
-        terminates? {
-        let key: u64 = values[index];
-        transition {
-            _ -> shift_loop(values, index, index, key, count)
-        }
+        requires count <= 16 && element_index < count
+        terminates?
+    {
+        let pivot_value: u64 = values[element_index];
+        shift_loop(values, element_index, element_index, pivot_value, count)
     }
 
     machine shift_loop(
         values: @mutable [u64; 16],
-        index: u64,
-        inner_index: u64,
-        key: u64,
+        element_index: u64,
+        slot_index: u64,
+        pivot_value: u64,
         count: u64
     )
-        requires count <= 16 && index < count && inner_index <= index
-        terminates? {
-        transition inner_index > 0 {
-            true -> check_prev(values, index, inner_index, key, count),
-            false -> place(values, index, 0, key, count)
+        requires count <= 16 && element_index < count && slot_index <= element_index
+        terminates?
+    {
+        transition slot_index > 0 {
+            true -> compare_previous(values, element_index, slot_index, pivot_value, count),
+            false -> place_value(values, element_index, 0, pivot_value, count)
         }
     }
 
-    machine check_prev(
+    machine compare_previous(
         values: @mutable [u64; 16],
-        index: u64,
-        inner_index: u64,
-        key: u64,
+        element_index: u64,
+        slot_index: u64,
+        pivot_value: u64,
         count: u64
     )
-        requires count <= 16 && index < count && inner_index > 0 && inner_index <= index
-        terminates? {
-        transition values[inner_index - 1] > key {
-            true -> do_shift(values, index, inner_index, key, count),
-            false -> place(values, index, inner_index, key, count)
+        requires count <= 16 && element_index < count && slot_index > 0 && slot_index <= element_index
+        terminates?
+    {
+        transition values[slot_index - 1] > pivot_value {
+            true -> shift_one(values, element_index, slot_index, pivot_value, count),
+            false -> place_value(values, element_index, slot_index, pivot_value, count)
         }
     }
 
-    machine do_shift(
+    machine shift_one(
         values: @mutable [u64; 16],
-        index: u64,
-        inner_index: u64,
-        key: u64,
+        element_index: u64,
+        slot_index: u64,
+        pivot_value: u64,
         count: u64
     )
-        requires count <= 16 && index < count && inner_index > 0 && inner_index <= index
-        terminates? {
-        values[inner_index] = values[inner_index - 1];
-        transition {
-            _ -> shift_loop(values, index, inner_index - 1, key, count)
-        }
+        requires count <= 16 && element_index < count && slot_index > 0 && slot_index <= element_index
+        terminates?
+    {
+        values[slot_index] = values[slot_index - 1];
+        shift_loop(values, element_index, slot_index - 1, pivot_value, count)
     }
 
-    machine place(
+    machine place_value(
         values: @mutable [u64; 16],
-        index: u64,
-        position: u64,
-        key: u64,
+        element_index: u64,
+        slot_index: u64,
+        pivot_value: u64,
         count: u64
     )
-        requires count <= 16 && index < count && position <= index
-        terminates? {
-        values[position] = key;
-        transition {
-            _ -> outer(values, index + 1, count)
-        }
+        requires count <= 16 && element_index < count && slot_index <= element_index
+        terminates?
+    {
+        values[slot_index] = pivot_value;
+        outer(values, element_index + 1, count)
     }
 }

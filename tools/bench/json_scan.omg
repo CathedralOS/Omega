@@ -2,176 +2,204 @@
 
 use text.omg;
 
-public data Span [copy] {
-    ok: bool8;
+public data JsonSpan [copy] {
+    valid: bool8;
     start: u64; // Inclusive byte offset in the scanned slice; for strings, points at the opening `"`.
     end: u64; // Exclusive byte offset; for strings, points immediately after the closing `"`.
 }
 
-public data KeyVal [copy] {
-    ok: bool8;
+public data JsonKeyValue [copy] {
+    valid: bool8;
     key_start: u64; // Quoted key span `[key_start..key_end)`.
     key_end: u64;
-    val_start: u64; // Raw JSON value span `[val_start..val_end)`.
-    val_end: u64;
-    next_pos: u64; // Byte cursor after the value's trailing whitespace and optional comma.
+    value_start: u64; // Raw JSON value span `[value_start..value_end)`.
+    value_end: u64;
+    next_offset: u64; // Byte cursor after the value's trailing whitespace and optional comma.
 }
 
-public data ArrayElem [copy] {
-    ok: bool8;
-    val_start: u64; // Raw JSON element span `[val_start..val_end)`.
-    val_end: u64;
-    next_pos: u64; // Byte cursor after trailing whitespace and optional comma.
+public data JsonArrayElement [copy] {
+    valid: bool8;
+    value_start: u64; // Raw JSON element span `[value_start..value_end)`.
+    value_end: u64;
+    next_offset: u64; // Byte cursor after trailing whitespace and optional comma.
 }
 
-public data KeyHeader [copy] {
-    ok: bool8;
+public data JsonKeyHeader [copy] {
+    valid: bool8;
     key_start: u64; // Quoted key span `[key_start..key_end)`.
     key_end: u64;
-    val_pos: u64; // Byte offset immediately after `:`, before scanning the value.
+    value_offset: u64; // Byte offset immediately after `:`, before scanning the value.
 }
 
 public machine empty_span(
-) -> Span
-    ensures !result.ok
-    terminates? {
-    Span { ok: false, start: 0, end: 0 }
+) -> JsonSpan
+    ensures !result.valid
+    terminates?
+{
+    JsonSpan { valid: false, start: 0, end: 0 }
 }
 
-public machine empty_kv(
-) -> KeyVal
-    ensures !result.ok
-    terminates? {
-    KeyVal {
-        ok: false,
+public machine empty_key_value(
+) -> JsonKeyValue
+    ensures !result.valid
+    terminates?
+{
+    JsonKeyValue {
+        valid: false,
         key_start: 0,
         key_end: 0,
-        val_start: 0,
-        val_end: 0,
-        next_pos: 0
+        value_start: 0,
+        value_end: 0,
+        next_offset: 0
     }
 }
 
-public machine empty_elem(
-) -> ArrayElem
-    ensures !result.ok
-    terminates? {
-    ArrayElem { ok: false, val_start: 0, val_end: 0, next_pos: 0 }
+public machine empty_array_element(
+) -> JsonArrayElement
+    ensures !result.valid
+    terminates?
+{
+    JsonArrayElement { valid: false, value_start: 0, value_end: 0, next_offset: 0 }
 }
 
 public machine empty_key_header(
-) -> KeyHeader
-    ensures !result.ok
-    terminates? {
-    KeyHeader { ok: false, key_start: 0, key_end: 0, val_pos: 0 }
+) -> JsonKeyHeader
+    ensures !result.valid
+    terminates?
+{
+    JsonKeyHeader { valid: false, key_start: 0, key_end: 0, value_offset: 0 }
 }
 
-public machine skip_ws(
+public machine skip_whitespace(
     source: @[u8],
-    position: u64,
+    byte_offset: u64,
     limit: u64
 ) -> u64
-    requires position <= limit && limit <= source.length
-    ensures result >= position && result <= limit
-    terminates? {
-    transition position < limit {
-        true -> skip_ws_advance(source, position, limit),
-        false -> position
+    requires byte_offset <= limit && limit <= source.length
+    ensures result >= byte_offset && result <= limit
+    terminates?
+{
+    transition byte_offset < limit {
+        true -> step_whitespace(source, byte_offset, limit),
+        false -> byte_offset
     }
 
-    machine skip_ws_advance(source: @[u8], position: u64, limit: u64) -> u64
-    requires position <= limit && limit <= source.length
-    ensures result >= position && result <= limit
-    terminates?
-        requires position < limit {
-            let ch: u8 = source[position];
-            transition ch == 32 || ch == 9 || ch == 10 || ch == 13 {
-                true -> skip_ws(source, position + 1, limit),
-                false -> position
-            }
+    machine step_whitespace(
+        source: @[u8],
+        byte_offset: u64,
+        limit: u64
+    ) -> u64
+        requires byte_offset < limit && limit <= source.length
+        ensures result >= byte_offset && result <= limit
+        terminates?
+    {
+        let is_space: bool8 = |text|::is_ascii_whitespace(source[byte_offset]);
+        transition is_space {
+            true -> skip_whitespace(source, byte_offset + 1, limit),
+            false -> byte_offset
         }
+    }
 }
 
-// Scan a JSON string literal starting at `pos` (where `src[pos] == '"'`).
-// Returns `[pos, end)` where `end` is the byte immediately after the closing `"`.
+// Advance past trailing whitespace and an optional comma after a JSON value.
+public machine after_value(
+    source: @[u8],
+    value_end: u64,
+    limit: u64
+) -> u64
+    requires value_end <= limit && limit <= source.length
+    ensures result >= value_end && result <= limit
+    terminates?
+{
+    let cursor: u64 = skip_whitespace(source, value_end, limit);
+    let outcome: u64 = match cursor < limit {
+        true ->
+            match source[cursor] == 44 {
+                true -> cursor + 1,
+                false -> cursor
+            },
+        false -> cursor
+    };
+    outcome
+}
+
+// Scan a JSON string literal starting at `byte_offset` (where `source[byte_offset] == '"'`).
+// Returns `[byte_offset, end)` where `end` is the byte immediately after the closing `"`.
 public machine scan_string(
     source: @[u8],
-    position: u64,
+    byte_offset: u64,
     limit: u64
-) -> Span
-    requires position <= limit && limit <= source.length
-    ensures (!result.ok) || (result.start == position && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
-    terminates? {
-    let outcome: Span = match position < limit {
-        true -> {
-            match source[position] == 34 {
-                true -> walk(source, position, position + 1, limit),
+) -> JsonSpan
+    requires byte_offset <= limit && limit <= source.length
+    ensures (!result.valid) || (result.start == byte_offset && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
+    terminates?
+{
+    let outcome: JsonSpan = match byte_offset < limit {
+        true ->
+            match source[byte_offset] == 34 {
+                true -> walk(source, byte_offset, byte_offset + 1, limit),
                 false -> empty_span()
-            }
-        },
+            },
         false -> empty_span()
     };
     outcome
 
     machine walk(
         source: @[u8],
-        start: u64,
-        index: u64,
+        start_offset: u64,
+        cursor: u64,
         limit: u64
-    ) -> Span
-        requires start < index && index <= limit && limit <= source.length
-        ensures (!result.ok) || (result.start == start && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
-        terminates? {
-        transition index < limit {
-            true -> walk_advance(source, start, index, limit),
+    ) -> JsonSpan
+        requires start_offset < cursor && cursor <= limit && limit <= source.length
+        ensures (!result.valid) || (result.start == start_offset && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
+        terminates?
+    {
+        transition cursor < limit {
+            true -> step_char(source, start_offset, cursor, limit),
             false -> empty_span()
         }
+    }
 
-        machine walk_advance(source: @[u8], start: u64, index: u64, limit: u64) -> Span
-        requires start < index && index <= limit && limit <= source.length
-        ensures (!result.ok) || (result.start == start && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
+    machine step_char(
+        source: @[u8],
+        start_offset: u64,
+        cursor: u64,
+        limit: u64
+    ) -> JsonSpan
+        requires start_offset < cursor && cursor < limit && limit <= source.length
+        ensures (!result.valid) || (result.start == start_offset && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
         terminates?
-            requires index < limit {
-                let ch: u8 = source[index];
-                transition ch {
-                    34 -> Span { ok: true, start: start, end: index + 1 },
-                    92 -> walk_step_2(source, start, index, limit),
-                    _ -> walk(source, start, index + 1, limit)
-                }
-
-                machine walk_step_2(source: @[u8], start: u64, index: u64, limit: u64) -> Span
-        requires start < index && index <= limit && limit <= source.length
-        ensures (!result.ok) || (result.start == start && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
-        terminates?
-            requires index < limit {
-                        transition limit > 1 && index < limit - 1 {
-                            true -> walk(source, start, index + 2, limit),
-                            false -> empty_span()
-                        }
-                    }
-            }
+    {
+        let byte: u8 = source[cursor];
+        transition {
+            byte == 34 -> JsonSpan { valid: true, start: start_offset, end: cursor + 1 },
+            byte == 92 && limit > 1 && cursor < limit - 1 -> walk(source, start_offset, cursor + 2, limit),
+            byte == 92 -> empty_span(),
+            _ -> walk(source, start_offset, cursor + 1, limit)
+        }
     }
 }
 
-// Scan any JSON value starting after whitespace at `pos` within `limit`.
+// Scan any JSON value starting after whitespace at `byte_offset` within `limit`.
 // Uses a single-hop iterative nesting depth loop for objects and arrays.
 public machine scan_value(
     source: @[u8],
-    position: u64,
+    byte_offset: u64,
     limit: u64
-) -> Span
-    requires position <= limit && limit <= source.length
-    ensures (!result.ok) || (result.start >= position && result.start < result.end && result.end <= limit)
-    terminates? {
-    let start: u64 = skip_ws(source, position, limit);
-    let outcome: Span = match start < limit {
+) -> JsonSpan
+    requires byte_offset <= limit && limit <= source.length
+    ensures (!result.valid) || (result.start >= byte_offset && result.start < result.end && result.end <= limit)
+    terminates?
+{
+    let start_offset: u64 = skip_whitespace(source, byte_offset, limit);
+    let outcome: JsonSpan = match start_offset < limit {
         true -> {
-            let ch: u8 = source[start];
-            match ch {
-                34 -> scan_string(source, start, limit),
-                123 -> scan_nested(source, start, start + 1, limit, 1),
-                91 -> scan_nested(source, start, start + 1, limit, 1),
-                _ -> scan_atom(source, start, start, limit)
+            let lead_byte: u8 = source[start_offset];
+            match lead_byte {
+                34 -> scan_string(source, start_offset, limit),
+                123 -> scan_nested(source, start_offset, start_offset + 1, limit, 1),
+                91 -> scan_nested(source, start_offset, start_offset + 1, limit, 1),
+                _ -> scan_atom(source, start_offset, start_offset, limit)
             }
         },
         false -> empty_span()
@@ -180,152 +208,188 @@ public machine scan_value(
 
     machine scan_nested(
         source: @[u8],
-        start: u64,
-        index: u64,
+        start_offset: u64,
+        cursor: u64,
         limit: u64,
         depth: u64
-    ) -> Span
-        requires start < index && index <= limit && limit <= source.length && depth >= 1
-        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
-        terminates? {
-        transition index < limit {
-            true -> scan_nested_advance(source, start, index, limit, depth),
+    ) -> JsonSpan
+        requires start_offset < cursor && cursor <= limit && limit <= source.length && depth >= 1
+        ensures (!result.valid) || (result.start == start_offset && result.start < result.end && result.end <= limit)
+        terminates?
+    {
+        transition cursor < limit {
+            true -> step_nested(source, start_offset, cursor, limit, depth),
             false -> empty_span()
         }
+    }
 
-        machine scan_nested_advance(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
-        requires start < index && index <= limit && limit <= source.length && depth >= 1
-        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
+    machine step_nested(
+        source: @[u8],
+        start_offset: u64,
+        cursor: u64,
+        limit: u64,
+        depth: u64
+    ) -> JsonSpan
+        requires start_offset < cursor && cursor < limit && limit <= source.length && depth >= 1
+        ensures (!result.valid) || (result.start == start_offset && result.start < result.end && result.end <= limit)
         terminates?
-            requires index < limit {
-                let ch: u8 = source[index];
-                transition ch {
-                    34 -> scan_nested_step_2(source, start, index, limit, depth),
-                    123 -> scan_nested_step_3(source, start, index, limit, depth),
-                    91 -> scan_nested_step_4(source, start, index, limit, depth),
-                    125 -> scan_nested_step_5(source, start, index, limit, depth),
-                    93 -> scan_nested_step_6(source, start, index, limit, depth),
-                    _ -> scan_nested(source, start, index + 1, limit, depth)
-                }
-
-                machine scan_nested_step_2(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
-        requires start < index && index <= limit && limit <= source.length && depth >= 1
-        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
-        terminates?
-            requires index < limit {
-                        let span: Span = scan_string(source, index, limit);
-                        transition span.ok {
-                            true -> scan_nested(source, start, span.end, limit, depth),
-                            false -> empty_span()
-                        }
-                    }
-
-                machine scan_nested_step_3(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
-        requires start < index && index <= limit && limit <= source.length && depth >= 1
-        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
-        terminates?
-            requires index < limit {
-                        transition depth < 1000000 {
-                            true -> scan_nested(source, start, index + 1, limit, depth + 1),
-                            false -> empty_span()
-                        }
-                    }
-
-                machine scan_nested_step_4(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
-        requires start < index && index <= limit && limit <= source.length && depth >= 1
-        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
-        terminates?
-            requires index < limit {
-                        transition depth < 1000000 {
-                            true -> scan_nested(source, start, index + 1, limit, depth + 1),
-                            false -> empty_span()
-                        }
-                    }
-
-                machine scan_nested_step_5(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
-        requires start < index && index <= limit && limit <= source.length && depth >= 1
-        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
-        terminates?
-            requires index < limit {
-                        transition depth == 1 {
-                            true -> Span { ok: true, start: start, end: index + 1 },
-                            false -> scan_nested(source, start, index + 1, limit, depth - 1)
-                        }
-                    }
-
-                machine scan_nested_step_6(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
-        requires start < index && index <= limit && limit <= source.length && depth >= 1
-        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
-        terminates?
-            requires index < limit {
-                        transition depth == 1 {
-                            true -> Span { ok: true, start: start, end: index + 1 },
-                            false -> scan_nested(source, start, index + 1, limit, depth - 1)
-                        }
-                    }
-            }
+    {
+        let byte: u8 = source[cursor];
+        let is_open: bool8 = byte == 123 || byte == 91;
+        let is_close: bool8 = byte == 125 || byte == 93;
+        let string_span: JsonSpan = match byte == 34 {
+            true -> scan_string(source, cursor, limit),
+            false -> empty_span()
+        };
+        transition {
+            byte == 34 && string_span.valid -> scan_nested(source, start_offset, string_span.end, limit, depth),
+            byte == 34 -> empty_span(),
+            is_open && depth < 1000000 -> scan_nested(source, start_offset, cursor + 1, limit, depth + 1),
+            is_open -> empty_span(),
+            is_close && depth == 1 -> JsonSpan { valid: true, start: start_offset, end: cursor + 1 },
+            is_close -> scan_nested(source, start_offset, cursor + 1, limit, depth - 1),
+            _ -> scan_nested(source, start_offset, cursor + 1, limit, depth)
+        }
     }
 
     machine scan_atom(
         source: @[u8],
-        start: u64,
-        index: u64,
+        start_offset: u64,
+        cursor: u64,
         limit: u64
-    ) -> Span
-        requires start <= index && index <= limit && limit <= source.length
-        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
-        terminates? {
-        transition index < limit {
-            true -> scan_atom_advance(source, start, index, limit),
-            false -> finish_atom(start, index)
-        }
-
-        machine scan_atom_advance(source: @[u8], start: u64, index: u64, limit: u64) -> Span
-        requires start <= index && index <= limit && limit <= source.length
-        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
+    ) -> JsonSpan
+        requires start_offset <= cursor && cursor <= limit && limit <= source.length
+        ensures (!result.valid) || (result.start == start_offset && result.start < result.end && result.end <= limit)
         terminates?
-            requires index < limit {
-                let ch: u8 = source[index];
-                let stop: bool8 = ch == 32 || ch == 9 || ch == 10 || ch == 13 || ch == 44 || ch == 125 || ch == 93 || ch == 58;
-                transition stop {
-                    true -> finish_atom(start, index),
-                    false -> scan_atom(source, start, index + 1, limit)
-                }
-            }
+    {
+        transition cursor < limit {
+            true -> step_atom(source, start_offset, cursor, limit),
+            false -> finish_atom(start_offset, cursor)
+        }
+    }
+
+    machine step_atom(
+        source: @[u8],
+        start_offset: u64,
+        cursor: u64,
+        limit: u64
+    ) -> JsonSpan
+        requires start_offset <= cursor && cursor < limit && limit <= source.length
+        ensures (!result.valid) || (result.start == start_offset && result.start < result.end && result.end <= limit)
+        terminates?
+    {
+        let byte: u8 = source[cursor];
+        let is_delimiter: bool8 = |text|::is_ascii_whitespace(byte) || byte == 44 || byte == 125 || byte == 93 || byte == 58;
+        transition is_delimiter {
+            true -> finish_atom(start_offset, cursor),
+            false -> scan_atom(source, start_offset, cursor + 1, limit)
+        }
     }
 
     machine finish_atom(
-        start: u64,
-        end: u64
-    ) -> Span
-        requires start <= end
-        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end == end)
-        terminates? {
-        transition end > start {
-            true -> Span { ok: true, start: start, end: end },
+        start_offset: u64,
+        end_offset: u64
+    ) -> JsonSpan
+        requires start_offset <= end_offset
+        ensures (!result.valid) || (result.start == start_offset && result.start < result.end && result.end == end_offset)
+        terminates?
+    {
+        transition end_offset > start_offset {
+            true -> JsonSpan { valid: true, start: start_offset, end: end_offset },
             false -> empty_span()
         }
     }
 }
 
-// Return the starting cursor inside a JSON object (`{ ... }`), or `obj_end` if invalid.
+machine container_start(
+    source: @[u8],
+    container_begin: u64,
+    container_end: u64,
+    open_byte: u8
+) -> u64
+    requires container_begin <= container_end && container_end <= source.length
+    ensures result >= container_begin && result <= container_end
+    terminates?
+{
+    let cursor: u64 = skip_whitespace(source, container_begin, container_end);
+    let outcome: u64 = match cursor < container_end {
+        true ->
+            match source[cursor] == open_byte {
+                true -> cursor + 1,
+                false -> container_end
+            },
+        false -> container_end
+    };
+    outcome
+}
+
+// Return the starting cursor inside a JSON object (`{ ... }`), or `object_end` if invalid.
 public machine object_start(
     source: @[u8],
-    obj_start: u64,
-    obj_end: u64
+    object_begin: u64,
+    object_end: u64
 ) -> u64
-    requires obj_start <= obj_end && obj_end <= source.length
-    ensures result >= obj_start && result <= obj_end
-    terminates? {
-    let position: u64 = skip_ws(source, obj_start, obj_end);
-    let outcome: u64 = match position < obj_end {
-        true -> {
-            match source[position] == 123 {
-                true -> (position + 1),
-                false -> obj_end
-            }
-        },
-        false -> obj_end
+    requires object_begin <= object_end && object_end <= source.length
+    ensures result >= object_begin && result <= object_end
+    terminates?
+{
+    container_start(source, object_begin, object_end, 123)
+}
+
+// Return the starting cursor inside a JSON array (`[ ... ]`), or `array_end` if invalid.
+public machine array_start(
+    source: @[u8],
+    array_begin: u64,
+    array_end: u64
+) -> u64
+    requires array_begin <= array_end && array_end <= source.length
+    ensures result >= array_begin && result <= array_end
+    terminates?
+{
+    container_start(source, array_begin, array_end, 91)
+}
+
+// Parse only the next `"key":` header inside a JSON object without scanning
+// the value, so callers can stream large array values in a single pass.
+public machine object_next_key(
+    source: @[u8],
+    byte_offset: u64,
+    object_end: u64
+) -> JsonKeyHeader
+    requires byte_offset <= object_end && object_end <= source.length
+    ensures (!result.valid)
+        || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= object_end && result.value_offset <= object_end && result.value_offset > byte_offset)
+    terminates?
+{
+    let cursor: u64 = skip_whitespace(source, byte_offset, object_end);
+    let outcome: JsonKeyHeader = match cursor < object_end {
+        true ->
+            match source[cursor] == 125 {
+                true -> empty_key_header(),
+                false -> {
+                    let key_span: JsonSpan = scan_string(source, cursor, object_end);
+                    match key_span.valid {
+                        true -> {
+                            let colon_offset: u64 = skip_whitespace(source, key_span.end, object_end);
+                            match colon_offset < object_end {
+                                true ->
+                                    match source[colon_offset] == 58 {
+                                        true -> JsonKeyHeader {
+                                                valid: true,
+                                                key_start: key_span.start,
+                                                key_end: key_span.end,
+                                                value_offset: colon_offset + 1
+                                            },
+                                        false -> empty_key_header()
+                                    },
+                                false -> empty_key_header()
+                            }
+                        },
+                        false -> empty_key_header()
+                    }
+                }
+            },
+        false -> empty_key_header()
     };
     outcome
 }
@@ -333,414 +397,196 @@ public machine object_start(
 // Parse the next `"key": value` pair inside a JSON object.
 public machine object_next(
     source: @[u8],
-    position: u64,
-    obj_end: u64
-) -> KeyVal
-    requires position <= obj_end && obj_end <= source.length
-    ensures (!result.ok)
-        || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_start < result.val_end && result.val_end <= obj_end && result.next_pos <= obj_end && result.next_pos > position)
-    terminates? {
-    let pointer: u64 = skip_ws(source, position, obj_end);
-    let outcome: KeyVal = match pointer < obj_end {
+    byte_offset: u64,
+    object_end: u64
+) -> JsonKeyValue
+    requires byte_offset <= object_end && object_end <= source.length
+    ensures (!result.valid)
+        || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= object_end && result.value_start < result.value_end && result.value_end <= object_end && result.next_offset <= object_end && result.next_offset > byte_offset)
+    terminates?
+{
+    let header: JsonKeyHeader = object_next_key(source, byte_offset, object_end);
+    let outcome: JsonKeyValue = match header.valid {
         true -> {
-            match source[pointer] == 125 {
-                true -> empty_kv(),
-                false -> parse_pair(source, pointer, obj_end)
+            let value_span: JsonSpan = scan_value(source, header.value_offset, object_end);
+            match value_span.valid {
+                true ->
+                    JsonKeyValue {
+                        valid: true,
+                        key_start: header.key_start,
+                        key_end: header.key_end,
+                        value_start: value_span.start,
+                        value_end: value_span.end,
+                        next_offset: after_value(source, value_span.end, object_end)
+                    },
+                false -> empty_key_value()
             }
         },
-        false -> empty_kv()
+        false -> empty_key_value()
     };
     outcome
-
-    machine parse_pair(
-        source: @[u8],
-        position: u64,
-        obj_end: u64
-    ) -> KeyVal
-        requires position < obj_end && obj_end <= source.length
-        ensures (!result.ok)
-            || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_start < result.val_end && result.val_end <= obj_end && result.next_pos <= obj_end && result.next_pos > position)
-        terminates? {
-        let key: Span = scan_string(source, position, obj_end);
-        transition key.ok {
-            true -> parse_colon(source, position, key.start, key.end, obj_end),
-            false -> empty_kv()
-        }
-    }
-
-    machine parse_colon(
-        source: @[u8],
-        position: u64,
-        ks: u64,
-        ke: u64,
-        obj_end: u64
-    ) -> KeyVal
-        requires position == ks && ke >= 2 && ks <= ke - 2 && ke <= obj_end && obj_end <= source.length
-        ensures (!result.ok)
-            || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_start < result.val_end && result.val_end <= obj_end && result.next_pos <= obj_end && result.next_pos > position)
-        terminates? {
-        let count: u64 = skip_ws(source, ke, obj_end);
-        let outcome: KeyVal = match count < obj_end {
-            true -> {
-                match source[count] == 58 {
-                    true -> parse_val(source, position, ks, ke, count + 1, obj_end),
-                    false -> empty_kv()
-                }
-            },
-            false -> empty_kv()
-        };
-        outcome
-    }
-
-    machine parse_val(
-        source: @[u8],
-        position: u64,
-        ks: u64,
-        ke: u64,
-        after_colon: u64,
-        obj_end: u64
-    ) -> KeyVal
-        requires position == ks && ke >= 2 && ks <= ke - 2 && ke < after_colon && after_colon <= obj_end && obj_end <= source.length
-        ensures (!result.ok)
-            || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_start < result.val_end && result.val_end <= obj_end && result.next_pos <= obj_end && result.next_pos > position)
-        terminates? {
-        let value: Span = scan_value(source, after_colon, obj_end);
-        let outcome: KeyVal = match value.ok {
-            true -> {
-                let after_v: u64 = skip_ws(source, value.end, obj_end);
-                let next_p: u64 = skip_comma(source, after_v, obj_end);
-                KeyVal {
-                    ok: true,
-                    key_start: ks,
-                    key_end: ke,
-                    val_start: value.start,
-                    val_end: value.end,
-                    next_pos: next_p
-                }
-            },
-            false -> empty_kv()
-        };
-        outcome
-    }
-
-    machine skip_comma(
-        source: @[u8],
-        position: u64,
-        limit: u64
-    ) -> u64
-        requires position <= limit && limit <= source.length
-        ensures result >= position && result <= limit
-        terminates? {
-        let outcome: u64 = match position < limit {
-            true -> {
-                match source[position] == 44 {
-                    true -> (position + 1),
-                    false -> position
-                }
-            },
-            false -> position
-        };
-        outcome
-    }
 }
 
-// Compare the unquoted contents of a JSON string token `[s_start..s_end)` to `expected`.
-public machine string_eq(
+// Compare the unquoted contents of a JSON string token `[string_start..string_end)` to `expected`.
+public machine string_equals(
     source: @[u8],
-    s_start: u64,
-    s_end: u64,
+    string_start: u64,
+    string_end: u64,
     expected: @[u8]
 ) -> bool8
-    requires s_end >= 2 && s_start <= s_end - 2 && s_end <= source.length
-    terminates? {
-    |text|::bytes_eq(@source[(s_start + 1)..(s_end - 1)], expected)
+    requires string_end >= 2 && string_start <= string_end - 2 && string_end <= source.length
+    terminates?
+{
+    |text|::bytes_equal(@source[(string_start + 1)..(string_end - 1)], expected)
 }
 
 // Look up a top-level field by exact ASCII key name inside a JSON object span.
 public machine object_get(
     source: @[u8],
-    obj_start: u64,
-    obj_end: u64,
-    key: @[u8]
-) -> Span
-    requires obj_start <= obj_end && obj_end <= source.length
-    ensures (!result.ok) || (result.start < result.end && result.end <= obj_end)
-    terminates? {
-    let current: u64 = object_start(source, obj_start, obj_end);
-    walk(source, current, obj_end, key)
+    object_begin: u64,
+    object_end: u64,
+    target_key: @[u8]
+) -> JsonSpan
+    requires object_begin <= object_end && object_end <= source.length
+    ensures (!result.valid) || (result.start < result.end && result.end <= object_end)
+    terminates?
+{
+    let cursor: u64 = object_start(source, object_begin, object_end);
+    walk(source, cursor, object_end, target_key)
 
     machine walk(
         source: @[u8],
-        position: u64,
-        obj_end: u64,
-        key: @[u8]
-    ) -> Span
-        requires position <= obj_end && obj_end <= source.length
-        ensures (!result.ok) || (result.start < result.end && result.end <= obj_end)
-        terminates? {
-        let kv: KeyVal = object_next(source, position, obj_end);
-        transition kv.ok {
-            true -> walk_advance(source, position, obj_end, key, kv),
-            false -> empty_span()
-        }
-
-        machine walk_advance(source: @[u8], position: u64, obj_end: u64, key: @[u8], kv: KeyVal) -> Span
-        requires position <= obj_end && obj_end <= source.length
-        ensures (!result.ok) || (result.start < result.end && result.end <= obj_end)
+        byte_offset: u64,
+        object_end: u64,
+        target_key: @[u8]
+    ) -> JsonSpan
+        requires byte_offset <= object_end && object_end <= source.length
+        ensures (!result.valid) || (result.start < result.end && result.end <= object_end)
         terminates?
-            requires kv.ok && kv.key_end >= 2 && kv.key_start <= kv.key_end - 2 && kv.key_end <= obj_end && kv.val_start < kv.val_end && kv.val_end <= obj_end && kv.next_pos <= obj_end {
-                let selected_branch: bool8 = string_eq(source, kv.key_start, kv.key_end, key);
-                transition selected_branch {
-                    true -> Span { ok: true, start: kv.val_start, end: kv.val_end },
-                    false -> walk(source, kv.next_pos, obj_end, key)
-                }
-            }
+    {
+        let entry: JsonKeyValue = object_next(source, byte_offset, object_end);
+        let matched: bool8 = match entry.valid {
+            true -> string_equals(source, entry.key_start, entry.key_end, target_key),
+            false -> false
+        };
+        transition {
+            !entry.valid -> empty_span(),
+            matched -> JsonSpan { valid: true, start: entry.value_start, end: entry.value_end },
+            _ -> walk(source, entry.next_offset, object_end, target_key)
+        }
     }
-}
-
-// Return the starting cursor inside a JSON array (`[ ... ]`), or `arr_end` if invalid.
-public machine array_start(
-    source: @[u8],
-    arr_start: u64,
-    arr_end: u64
-) -> u64
-    requires arr_start <= arr_end && arr_end <= source.length
-    ensures result >= arr_start && result <= arr_end
-    terminates? {
-    let position: u64 = skip_ws(source, arr_start, arr_end);
-    let outcome: u64 = match position < arr_end {
-        true -> {
-            match source[position] == 91 {
-                true -> (position + 1),
-                false -> arr_end
-            }
-        },
-        false -> arr_end
-    };
-    outcome
 }
 
 // Parse the next element inside a JSON array.
 public machine array_next(
     source: @[u8],
-    position: u64,
-    arr_end: u64
-) -> ArrayElem
-    requires position <= arr_end && arr_end <= source.length
-    ensures (!result.ok) || (result.val_start < result.val_end && result.val_end <= arr_end && result.next_pos <= arr_end && result.next_pos > position)
-    terminates? {
-    let pointer: u64 = skip_ws(source, position, arr_end);
-    let outcome: ArrayElem = match pointer < arr_end {
-        true -> {
-            match source[pointer] == 93 {
-                true -> empty_elem(),
-                false -> parse_elem(source, pointer, arr_end)
-            }
-        },
-        false -> empty_elem()
+    byte_offset: u64,
+    array_end: u64
+) -> JsonArrayElement
+    requires byte_offset <= array_end && array_end <= source.length
+    ensures (!result.valid)
+        || (result.value_start < result.value_end && result.value_end <= array_end && result.next_offset <= array_end && result.next_offset > byte_offset)
+    terminates?
+{
+    let cursor: u64 = skip_whitespace(source, byte_offset, array_end);
+    let outcome: JsonArrayElement = match cursor < array_end {
+        true ->
+            match source[cursor] == 93 {
+                true -> empty_array_element(),
+                false -> {
+                    let value_span: JsonSpan = scan_value(source, cursor, array_end);
+                    match value_span.valid {
+                        true ->
+                            JsonArrayElement {
+                                valid: true,
+                                value_start: value_span.start,
+                                value_end: value_span.end,
+                                next_offset: after_value(source, value_span.end, array_end)
+                            },
+                        false -> empty_array_element()
+                    }
+                }
+            },
+        false -> empty_array_element()
     };
     outcome
-
-    machine parse_elem(
-        source: @[u8],
-        position: u64,
-        arr_end: u64
-    ) -> ArrayElem
-        requires position < arr_end && arr_end <= source.length
-        ensures (!result.ok) || (result.val_start < result.val_end && result.val_end <= arr_end && result.next_pos <= arr_end && result.next_pos > position)
-        terminates? {
-        let value: Span = scan_value(source, position, arr_end);
-        let outcome: ArrayElem = match value.ok {
-            true -> {
-                let after_v: u64 = skip_ws(source, value.end, arr_end);
-                let next_p: u64 = skip_comma(source, after_v, arr_end);
-                ArrayElem {
-                    ok: true,
-                    val_start: value.start,
-                    val_end: value.end,
-                    next_pos: next_p
-                }
-            },
-            false -> empty_elem()
-        };
-        outcome
-    }
-
-    machine skip_comma(
-        source: @[u8],
-        position: u64,
-        limit: u64
-    ) -> u64
-        requires position <= limit && limit <= source.length
-        ensures result >= position && result <= limit
-        terminates? {
-        let outcome: u64 = match position < limit {
-            true -> {
-                match source[position] == 44 {
-                    true -> (position + 1),
-                    false -> position
-                }
-            },
-            false -> position
-        };
-        outcome
-    }
 }
 
 public machine is_null(
     source: @[u8],
-    start: u64,
-    end: u64
+    start_offset: u64,
+    end_offset: u64
 ) -> bool8
-    requires start <= end && end <= source.length
-    terminates? {
-    |text|::bytes_eq(@source[start..end], "null")
+    requires start_offset <= end_offset && end_offset <= source.length
+    terminates?
+{
+    |text|::bytes_equal(@source[start_offset..end_offset], "null")
 }
 
 // Find the top-level `{ ... }` bounds in O(1) by trimming outer whitespace,
 // avoiding a full-document scan when the caller will stream top-level keys.
 public machine object_bounds(
     source: @[u8]
-) -> Span
-    ensures (!result.ok) || (result.start < result.end && result.end <= source.length)
-    terminates? {
-    let slice: u64 = skip_ws(source, 0, source.length);
-    let entry: u64 = trim_ws_end(source, slice, source.length);
-    transition slice < entry && source[slice] == 123 && source[entry - 1] == 125 {
-        true -> Span { ok: true, start: slice, end: entry },
+) -> JsonSpan
+    ensures (!result.valid) || (result.start < result.end && result.end <= source.length)
+    terminates?
+{
+    let start_offset: u64 = skip_whitespace(source, 0, source.length);
+    let end_offset: u64 = trim_trailing_whitespace(source, start_offset, source.length);
+    transition start_offset < end_offset && source[start_offset] == 123 && source[end_offset - 1] == 125 {
+        true -> JsonSpan { valid: true, start: start_offset, end: end_offset },
         false -> empty_span()
     }
 
-    machine trim_ws_end(
+    machine trim_trailing_whitespace(
         source: @[u8],
-        min_pos: u64,
-        end: u64
+        min_offset: u64,
+        end_offset: u64
     ) -> u64
-        requires min_pos <= end && end <= source.length
-        ensures result >= min_pos && result <= end
-        terminates? {
-        transition end > min_pos {
-            true -> trim_ws_end_advance(source, min_pos, end),
-            false -> end
-        }
-
-        machine trim_ws_end_advance(source: @[u8], min_pos: u64, end: u64) -> u64
-        requires min_pos <= end && end <= source.length
-        ensures result >= min_pos && result <= end
+        requires min_offset <= end_offset && end_offset <= source.length
+        ensures result >= min_offset && result <= end_offset
         terminates?
-            requires end > min_pos {
-                let ch: u8 = source[end - 1];
-                transition ch == 32 || ch == 9 || ch == 10 || ch == 13 {
-                    true -> trim_ws_end(source, min_pos, end - 1),
-                    false -> end
-                }
-            }
-    }
-}
-
-// Parse only the next `"key":` header inside a JSON object without scanning
-// the value, so callers can stream large array values in a single pass.
-public machine object_next_key(
-    source: @[u8],
-    position: u64,
-    obj_end: u64
-) -> KeyHeader
-    requires position <= obj_end && obj_end <= source.length
-    ensures (!result.ok)
-        || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_pos <= obj_end && result.val_pos > position)
-    terminates? {
-    let pointer: u64 = skip_ws(source, position, obj_end);
-    let outcome: KeyHeader = match pointer < obj_end {
-        true -> {
-            match source[pointer] == 125 {
-                true -> empty_key_header(),
-                false -> parse_key(source, pointer, obj_end)
-            }
-        },
-        false -> empty_key_header()
-    };
-    outcome
-
-    machine parse_key(
-        source: @[u8],
-        position: u64,
-        obj_end: u64
-    ) -> KeyHeader
-        requires position < obj_end && obj_end <= source.length
-        ensures (!result.ok)
-            || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_pos <= obj_end && result.val_pos > position)
-        terminates? {
-        let key: Span = scan_string(source, position, obj_end);
-        transition key.ok {
-            true -> parse_colon(source, position, key.start, key.end, obj_end),
-            false -> empty_key_header()
+    {
+        transition end_offset > min_offset {
+            true -> step_trim(source, min_offset, end_offset),
+            false -> end_offset
         }
     }
 
-    machine parse_colon(
+    machine step_trim(
         source: @[u8],
-        position: u64,
-        ks: u64,
-        ke: u64,
-        obj_end: u64
-    ) -> KeyHeader
-        requires position == ks && ke >= 2 && ks <= ke - 2 && ke <= obj_end && obj_end <= source.length
-        ensures (!result.ok)
-            || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_pos <= obj_end && result.val_pos > position)
-        terminates? {
-        let count: u64 = skip_ws(source, ke, obj_end);
-        let outcome: KeyHeader = match count < obj_end {
-            true -> {
-                match source[count] == 58 {
-                    true -> KeyHeader { ok: true, key_start: ks, key_end: ke, val_pos: count + 1 },
-                    false -> empty_key_header()
-                }
-            },
-            false -> empty_key_header()
-        };
-        outcome
+        min_offset: u64,
+        end_offset: u64
+    ) -> u64
+        requires min_offset < end_offset && end_offset <= source.length
+        ensures result >= min_offset && result <= end_offset
+        terminates?
+    {
+        let is_space: bool8 = |text|::is_ascii_whitespace(source[end_offset - 1]);
+        transition is_space {
+            true -> trim_trailing_whitespace(source, min_offset, end_offset - 1),
+            false -> end_offset
+        }
     }
-}
-
-// Advance past trailing whitespace and an optional comma after a JSON value.
-public machine after_value(
-    source: @[u8],
-    val_end: u64,
-    limit: u64
-) -> u64
-    requires val_end <= limit && limit <= source.length
-    ensures result >= val_end && result <= limit
-    terminates? {
-    let position: u64 = skip_ws(source, val_end, limit);
-    let outcome: u64 = match position < limit {
-        true -> {
-            match source[position] == 44 {
-                true -> (position + 1),
-                false -> position
-            }
-        },
-        false -> position
-    };
-    outcome
 }
 
 // Advance past whitespace, a closing `]`, and an optional comma after streaming an array.
 public machine array_close_after(
     source: @[u8],
-    position: u64,
+    byte_offset: u64,
     limit: u64
 ) -> u64
-    requires position <= limit && limit <= source.length
-    ensures result >= position && result <= limit
-    terminates? {
-    let pointer: u64 = skip_ws(source, position, limit);
-    let outcome: u64 = match pointer < limit {
-        true -> {
-            match source[pointer] == 93 {
-                true -> after_value(source, pointer + 1, limit),
+    requires byte_offset <= limit && limit <= source.length
+    ensures result >= byte_offset && result <= limit
+    terminates?
+{
+    let cursor: u64 = skip_whitespace(source, byte_offset, limit);
+    let outcome: u64 = match cursor < limit {
+        true ->
+            match source[cursor] == 93 {
+                true -> after_value(source, cursor + 1, limit),
                 false -> limit
-            }
-        },
+            },
         false -> limit
     };
     outcome

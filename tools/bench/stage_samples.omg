@@ -1,31 +1,34 @@
 // Multi-run stage-timing median accumulator and work-count consistency checker for `tools/bench/`.
-use timings_tsv.omg as tsv;
+
 use text.omg;
+use timings_tsv.omg;
 
 public data StageSamples {
-    elapsed: [[u64; 16]; |tsv|::MAX_STAGE_ROWS]; // `elapsed[row_idx][sample_idx]` in microseconds; sorted in place by `finish`.
+    elapsed: [[u64; 16]; |timings_tsv|::MAX_STAGE_ROWS]; // `elapsed[row_index][sample_index]` in microseconds; sorted in place by `finish`.
     stage_totals: [u64; 16]; // Sum of stage rows per sample, in microseconds.
     compiler_totals: [u64; 16]; // Reported `total_elapsed_us` counter per sample.
 }
 
 machine same_label(
     left: @[u8],
-    left_len: u64,
+    left_length: u64,
     right: @[u8],
-    right_len: u64
+    right_length: u64
 ) -> bool8
-    terminates? {
-    transition left_len == right_len && left_len <= left.length && right_len <= right.length {
-        true -> |text|::bytes_eq(@left[0..left_len], @right[0..right_len]),
+    terminates?
+{
+    transition left_length == right_length && left_length <= left.length && right_length <= right.length {
+        true -> |text|::bytes_equal(@left[0..left_length], @right[0..right_length]),
         false -> false
     }
 }
 
 machine same_work(
-    left: @|tsv|::StageRow,
-    right: @|tsv|::StageRow
+    left: @|timings_tsv|::StageRow,
+    right: @|timings_tsv|::StageRow
 ) -> bool8
-    terminates? {
+    terminates?
+{
     left.measurements == right.measurements && left.has_input == right.has_input && left.input_units == right.input_units && left.has_output == right.has_output
         && left.output_units == right.output_units && same_label(@left.scope[..], left.scope_len, @right.scope[..], right.scope_len) && same_label(
         @left.stage[..],
@@ -41,108 +44,128 @@ machine same_work(
 }
 
 machine same_counters(
-    left: @|tsv|::WorkCounters,
-    right: @|tsv|::WorkCounters
+    left: @|timings_tsv|::WorkCounters,
+    right: @|timings_tsv|::WorkCounters
 ) -> bool8
-    terminates? {
+    terminates?
+{
     left.present == right.present && left.kernel_verifications == right.kernel_verifications && left.join_prepares == right.join_prepares && left.join_plan_discards == right.join_plan_discards
         && left.result_summary_evals == right.result_summary_evals && left.compile_time_judgments == right.compile_time_judgments && left.lowered_machines == right.lowered_machines
 }
 
-// Record sample `k` into `times`, rejecting it if stage count, labels,
+// Record sample `sample_index` into `samples`, rejecting it if stage count, labels,
 // ordering, or work counters drifted from sample 0 so we never take a median
 // across mismatched stages.
 public machine record(
-    reference: @|tsv|::TimingsProfile,
-    sample: @|tsv|::TimingsProfile,
-    key: u64,
-    times: @mutable StageSamples
+    reference: @|timings_tsv|::TimingsProfile,
+    sample: @|timings_tsv|::TimingsProfile,
+    sample_index: u64,
+    samples: @mutable StageSamples
 ) -> bool8
-    requires key < 16
-    terminates? {
-    let outcome: bool8 = match reference.row_count == sample.row_count && sample.row_count <= |tsv|::MAX_STAGE_ROWS && same_counters(@reference.counters, @sample.counters) {
+    requires sample_index < 16
+    terminates?
+{
+    let outcome: bool8 = match reference.row_count == sample.row_count && sample.row_count <= |timings_tsv|::MAX_STAGE_ROWS && same_counters(
+            @reference.counters,
+            @sample.counters
+        ) {
         true -> {
-            times.stage_totals[key] = sample.total_stage_us;
-            times.compiler_totals[key] = sample.counters.total_elapsed_us;
-            rows(reference, sample, key, times, 0)
+            samples.stage_totals[sample_index] = sample.total_stage_us;
+            samples.compiler_totals[sample_index] = sample.counters.total_elapsed_us;
+            record_rows(reference, sample, sample_index, samples, 0)
         },
         false -> false
     };
     outcome
 
-    machine rows(
-        reference: @|tsv|::TimingsProfile,
-        sample: @|tsv|::TimingsProfile,
-        key: u64,
-        times: @mutable StageSamples,
-        index: u64
+    machine record_rows(
+        reference: @|timings_tsv|::TimingsProfile,
+        sample: @|timings_tsv|::TimingsProfile,
+        sample_index: u64,
+        samples: @mutable StageSamples,
+        row_index: u64
     ) -> bool8
-        requires key < 16 && index <= |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        transition index < sample.row_count && index < |tsv|::MAX_STAGE_ROWS {
-            true -> rows_advance(reference, sample, key, times, index),
+        requires sample_index < 16 && row_index <= |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        transition row_index < sample.row_count && row_index < |timings_tsv|::MAX_STAGE_ROWS {
+            true -> record_one_row(reference, sample, sample_index, samples, row_index),
             false -> true
         }
+    }
 
-        machine rows_advance(reference: @|tsv|::TimingsProfile, sample: @|tsv|::TimingsProfile, key: u64, times: @mutable StageSamples, index: u64) -> bool8
-        requires key < 16 && index < |tsv|::MAX_STAGE_ROWS
-        terminates? {
-                let selected_branch: bool8 = key == 0 || same_work(@reference.rows[index], @sample.rows[index]);
-                transition selected_branch {
-                    true -> rows_step_2(reference, sample, key, times, index, selected_branch),
-                    false -> false
-                }
-
-                machine rows_step_2(reference: @|tsv|::TimingsProfile, sample: @|tsv|::TimingsProfile, key: u64, times: @mutable StageSamples, index: u64, selected_branch: bool8) -> bool8
-        requires key < 16 && index < |tsv|::MAX_STAGE_ROWS
+    machine record_one_row(
+        reference: @|timings_tsv|::TimingsProfile,
+        sample: @|timings_tsv|::TimingsProfile,
+        sample_index: u64,
+        samples: @mutable StageSamples,
+        row_index: u64
+    ) -> bool8
+        requires sample_index < 16 && row_index < |timings_tsv|::MAX_STAGE_ROWS
         terminates?
-                    requires selected_branch {
-                        times.elapsed[index][key] = sample.rows[index].elapsed_us;
-                        rows(reference, sample, key, times, index + 1)
-                    }
-            }
+    {
+        let consistent: bool8 = sample_index == 0 || same_work(@reference.rows[row_index], @sample.rows[row_index]);
+        match consistent {
+            true -> {
+                samples.elapsed[row_index][sample_index] = sample.rows[row_index].elapsed_us;
+            },
+            false -> {}
+        };
+        transition consistent {
+            true -> record_rows(reference, sample, sample_index, samples, row_index + 1),
+            false -> false
+        }
     }
 }
 
 public machine finish(
-    profile: @mutable |tsv|::TimingsProfile,
-    times: @mutable StageSamples,
-    count: u64
+    profile: @mutable |timings_tsv|::TimingsProfile,
+    samples: @mutable StageSamples,
+    sample_count: u64
 )
-    requires count >= 1 && count <= 15
-    terminates? {
-    profile.total_stage_us = median(@mutable times.stage_totals, count);
-    profile.counters.total_elapsed_us = median(@mutable times.compiler_totals, count);
-    rows(profile, times, count, 0)
+    requires sample_count >= 1 && sample_count <= 15
+    terminates?
+{
+    profile.total_stage_us = median(@mutable samples.stage_totals, sample_count);
+    profile.counters.total_elapsed_us = median(@mutable samples.compiler_totals, sample_count);
+    finish_rows(profile, samples, sample_count, 0)
 
-    machine rows(
-        profile: @mutable |tsv|::TimingsProfile,
-        times: @mutable StageSamples,
-        count: u64,
-        index: u64
+    machine finish_rows(
+        profile: @mutable |timings_tsv|::TimingsProfile,
+        samples: @mutable StageSamples,
+        sample_count: u64,
+        row_index: u64
     )
-        requires count >= 1 && count <= 15 && index <= |tsv|::MAX_STAGE_ROWS
-        terminates? {
-        transition index < profile.row_count && index < |tsv|::MAX_STAGE_ROWS {
-            true -> rows_advance(profile, times, count, index),
+        requires sample_count >= 1 && sample_count <= 15 && row_index <= |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        transition row_index < profile.row_count && row_index < |timings_tsv|::MAX_STAGE_ROWS {
+            true -> finish_one_row(profile, samples, sample_count, row_index),
             false -> {}
         }
+    }
 
-        machine rows_advance(profile: @mutable |tsv|::TimingsProfile, times: @mutable StageSamples, count: u64, index: u64)
-        requires count >= 1 && count <= 15 && index < |tsv|::MAX_STAGE_ROWS
-        terminates? {
-                profile.rows[index].elapsed_us = median(@mutable times.elapsed[index], count);
-                rows(profile, times, count, index + 1)
-            }
+    machine finish_one_row(
+        profile: @mutable |timings_tsv|::TimingsProfile,
+        samples: @mutable StageSamples,
+        sample_count: u64,
+        row_index: u64
+    )
+        requires sample_count >= 1 && sample_count <= 15 && row_index < |timings_tsv|::MAX_STAGE_ROWS
+        terminates?
+    {
+        profile.rows[row_index].elapsed_us = median(@mutable samples.elapsed[row_index], sample_count);
+        finish_rows(profile, samples, sample_count, row_index + 1)
     }
 }
 
 machine median(
     values: @mutable [u64; 16],
-    count: u64
+    sample_count: u64
 ) -> u64
-    requires count >= 1 && count <= 15
-    terminates? {
-    |text|::sort_u64_prefix(values, count);
-    values[count / 2]
+    requires sample_count >= 1 && sample_count <= 15
+    terminates?
+{
+    |text|::sort_u64_prefix(values, sample_count);
+    values[sample_count / 2]
 }

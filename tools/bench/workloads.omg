@@ -21,74 +21,36 @@ public data WorkloadSpec [copy] {
 // 3..8 are generated into `out/generated/<name>/build.omg` by `scale_gen.omg`.
 // Reordering these indices requires updating `prepare_workload_if_generated` in `main.omg`.
 public machine workload_spec(
-    index: u64
+    workload_index: u64
 ) -> WorkloadSpec
-    requires index < WORKLOAD_COUNT
-    terminates? {
-    transition index {
-        0 -> WorkloadSpec {
-                id: 0,
-                ms_only: true,
-                scale_family: SCALE_NONE,
-                scale_tier: 0
-            },
-        1 -> WorkloadSpec {
-                id: 1,
-                ms_only: false,
-                scale_family: SCALE_NONE,
-                scale_tier: 0
-            },
-        2 -> WorkloadSpec {
-                id: 2,
-                ms_only: false,
-                scale_family: SCALE_NONE,
-                scale_tier: 0
-            },
-        3 -> WorkloadSpec {
-                id: 3,
-                ms_only: false,
-                scale_family: SCALE_FILES,
-                scale_tier: 0
-            },
-        4 -> WorkloadSpec {
-                id: 4,
-                ms_only: false,
-                scale_family: SCALE_FILES,
-                scale_tier: 1
-            },
-        5 -> WorkloadSpec {
-                id: 5,
-                ms_only: false,
-                scale_family: SCALE_FILES,
-                scale_tier: 2
-            },
-        6 -> WorkloadSpec {
-                id: 6,
-                ms_only: false,
-                scale_family: SCALE_JOINS,
-                scale_tier: 0
-            },
-        7 -> WorkloadSpec {
-                id: 7,
-                ms_only: false,
-                scale_family: SCALE_JOINS,
-                scale_tier: 1
-            },
-        _ -> WorkloadSpec {
-                id: 8,
-                ms_only: false,
-                scale_family: SCALE_JOINS,
-                scale_tier: 2
-            }
+    requires workload_index < WORKLOAD_COUNT
+    terminates?
+{
+    let family: u64 = match {
+        workload_index >= 3 && workload_index <= 5 -> SCALE_FILES,
+        workload_index >= 6 -> SCALE_JOINS,
+        _ -> SCALE_NONE
+    };
+    let tier: u64 = match {
+        workload_index >= 3 && workload_index <= 5 -> workload_index - 3,
+        workload_index >= 6 -> workload_index - 6,
+        _ -> 0
+    };
+    WorkloadSpec {
+        id: workload_index,
+        ms_only: workload_index == 0,
+        scale_family: family,
+        scale_tier: tier
     }
 }
 
 public machine workload_name(
-    index: u64
+    workload_index: u64
 ) -> @[u8]
-    requires index < WORKLOAD_COUNT
-    terminates? {
-    transition index {
+    requires workload_index < WORKLOAD_COUNT
+    terminates?
+{
+    transition workload_index {
         0 -> "floor",
         1 -> "generics_heavy",
         2 -> "codegen_heavy",
@@ -102,11 +64,12 @@ public machine workload_name(
 }
 
 public machine workload_build_path(
-    index: u64
+    workload_index: u64
 ) -> @[u8]
-    requires index < WORKLOAD_COUNT
-    terminates? {
-    transition index {
+    requires workload_index < WORKLOAD_COUNT
+    terminates?
+{
+    transition workload_index {
         0 -> "workloads/floor/build.omg",
         1 -> "workloads/generics_heavy/build.omg",
         2 -> "workloads/codegen_heavy/build.omg",
@@ -120,11 +83,12 @@ public machine workload_build_path(
 }
 
 public machine workload_summary(
-    index: u64
+    workload_index: u64
 ) -> @[u8]
-    requires index < WORKLOAD_COUNT
-    terminates? {
-    transition index {
+    requires workload_index < WORKLOAD_COUNT
+    terminates?
+{
+    transition workload_index {
         0 -> "1-machine executable floor (startup + Build + core; ms only)",
         1 -> "generic traits, const params, and monomorphization (Stages 02-05)",
         2 -> "fixed-limb wide arithmetic loops & ABI calls (Native 03-09)",
@@ -137,51 +101,32 @@ public machine workload_summary(
     }
 }
 
-// Match a `--only <filter>` string against workload index `idx`.
+// Match a `--only <filter>` string against workload index `workload_index`.
 // Empty filter selects every workload. Family names (`scale_files`, `scale_joins`)
 // match all three tiers (`1x`, `4x`, `16x`); exact names match one workload.
 public machine workload_matches_filter(
-    index: u64,
+    workload_index: u64,
     filter: @[u8]
 ) -> bool8
-    requires index < WORKLOAD_COUNT
-    terminates? {
-    transition filter.length == 0 {
-        true -> true,
-        false -> check_exact(index, filter)
-    }
-
-    machine check_exact(
-        index: u64,
-        filter: @[u8]
-    ) -> bool8
-        requires index < WORKLOAD_COUNT
-        terminates? {
-        let name: @[u8] = workload_name(index);
-        let outcome: bool8 = match |text|::bytes_eq(name, filter) {
-            true -> true,
-            false -> check_family(index, filter)
-        };
-        outcome
-    }
-
-    machine check_family(
-        index: u64,
-        filter: @[u8]
-    ) -> bool8
-        requires index < WORKLOAD_COUNT
-        terminates? {
-        let spec: WorkloadSpec = workload_spec(index);
-        let is_files: bool8 = spec.scale_family == SCALE_FILES && |text|::bytes_eq(filter, "scale_files");
-        let is_joins: bool8 = spec.scale_family == SCALE_JOINS && |text|::bytes_eq(filter, "scale_joins");
-        is_files || is_joins
-    }
+    requires workload_index < WORKLOAD_COUNT
+    terminates?
+{
+    let spec: WorkloadSpec = workload_spec(workload_index);
+    let outcome: bool8 = match {
+        filter.length == 0 -> true,
+        |text|::bytes_equal(workload_name(workload_index), filter) -> true,
+        spec.scale_family == SCALE_FILES && |text|::bytes_equal(filter, "scale_files") -> true,
+        spec.scale_family == SCALE_JOINS && |text|::bytes_equal(filter, "scale_joins") -> true,
+        _ -> false
+    };
+    outcome
 }
 
 public machine scale_family_name(
     family: u64
 ) -> @[u8]
-    terminates? {
+    terminates?
+{
     transition family {
         1 -> "scale_files",
         2 -> "scale_joins",
@@ -192,6 +137,7 @@ public machine scale_family_name(
 public machine is_ms_only_name(
     name: @[u8]
 ) -> bool8
-    terminates? {
-    |text|::bytes_eq(name, "floor")
+    terminates?
+{
+    |text|::bytes_equal(name, "floor")
 }
