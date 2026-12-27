@@ -109,7 +109,7 @@ jobs:
           cargo build --locked --release -p omega < /dev/null
           OMEGA_LIBRARY_ROOT="$PWD/source/library" ./target/release/omega build \
             --build-dir target/release/omega-xtask-build tools/xtask/build.omg < /dev/null
-          cp target/release/omega-xtask-build/omega-program target/release/xtask
+          cp target/release/omega-xtask-build/xtask target/release/xtask
           chmod +x target/release/xtask
           output="$(./target/release/xtask release-bundle "$VERSION" < /dev/null)"
           printf '%s\n' "$output"
@@ -139,7 +139,7 @@ jobs:
           & "$PWD\target\release\omega.exe" build --build-dir target/release/omega-xtask-build tools/xtask/build.omg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item Env:OMEGA_LIBRARY_ROOT
-          Copy-Item -Force target\release\omega-xtask-build\omega-program.exe target\release\xtask.exe
+          Copy-Item -Force target\release\omega-xtask-build\xtask.exe target\release\xtask.exe
           $lines = & "$PWD\target\release\xtask.exe" release-bundle $env:VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $lines | ForEach-Object { Write-Host $_ }

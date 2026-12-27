@@ -237,7 +237,7 @@ machine semantic_entry(
         String::from_utf8_lossy(&direct.stdout),
         String::from_utf8_lossy(&direct.stderr),
     );
-    let direct_pe = std::fs::read(direct_dir.join("omega-program.exe")).unwrap();
+    let direct_pe = std::fs::read(direct_dir.join("uefi_returning.exe")).unwrap();
     let pe_offset = u32::from_le_bytes(direct_pe[0x3c..0x40].try_into().unwrap()) as usize;
     assert_eq!(&direct_pe[pe_offset..pe_offset + 6], b"PE\0\0\x64\x86");
     let subsystem = u16::from_le_bytes(
@@ -826,9 +826,9 @@ public machine main()
         String::from_utf8_lossy(&native_build.stderr),
     );
     let exe = if cfg!(windows) {
-        out_dir.join("omega-program.exe")
+        out_dir.join("uefi_grants_host_check.exe")
     } else {
-        out_dir.join("omega-program")
+        out_dir.join("uefi_grants_host_check")
     };
     let native_run = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
     assert!(

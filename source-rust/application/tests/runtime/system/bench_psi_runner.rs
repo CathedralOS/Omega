@@ -249,9 +249,9 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
     assert!(built.status.success(), "{}", show(&built));
 
     let exe_name = if cfg!(windows) {
-        "omega-program.exe"
+        "bench_runtime_call_heavy.exe"
     } else {
-        "omega-program"
+        "bench_runtime_call_heavy"
     };
     let bin_name = if cfg!(windows) {
         "bench_runtime_call_heavy.exe"
@@ -485,9 +485,9 @@ fn tools_bench_runtime_simd_agrees_between_psi_and_native() {
     }
 
     let exe_name = if cfg!(windows) {
-        "omega-program.exe"
+        "bench_runtime_simd.exe"
     } else {
-        "omega-program"
+        "bench_runtime_simd"
     };
     let bin_name = if cfg!(windows) {
         "bench_runtime_simd.exe"

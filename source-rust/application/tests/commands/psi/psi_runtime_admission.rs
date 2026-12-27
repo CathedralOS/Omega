@@ -166,7 +166,7 @@ machine main() reaches |process_authority|::StandardInput + |process_exit|::Proc
     let (input, mut writer) = UnixStream::pair().unwrap();
     input.set_nonblocking(true).unwrap();
     writer.write_all(b"AB").unwrap();
-    let result = Command::new(output.join("omega-program"))
+    let result = Command::new(output.join("partial_read_error"))
         .stdin(Stdio::from(OwnedFd::from(input)))
         .status()
         .unwrap();

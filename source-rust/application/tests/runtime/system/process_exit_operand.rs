@@ -232,9 +232,9 @@ machine build(builder: @mutable BuildPlan) {
             "target {target} failed to emit native ProcessExit image:\n{report}"
         );
         let expected_artifact = if target.starts_with("windows_") {
-            "omega-program.exe"
+            "exit_all_targets.exe"
         } else {
-            "omega-program"
+            "exit_all_targets"
         };
         assert!(
             scratch

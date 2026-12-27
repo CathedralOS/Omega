@@ -45,7 +45,7 @@ fn independent_stores_allow_explicit_polling_but_cannot_rank_retries() {
         assert!(ok, "{report}");
         let listing = fs::read_to_string(root.join("out/omega-components.tsv")).unwrap();
         assert!(listing.contains(".so"), "{listing}");
-        project::assert_native_returns(&root.join("out/omega-program"), provider);
+        project::assert_native_returns(&root.join("out/viewer"), provider);
     }
 }
 

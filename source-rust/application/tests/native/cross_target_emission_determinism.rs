@@ -80,9 +80,9 @@ machine build(builder: @mutable BuildPlan) {{
 
 fn artifact_filename(target: &str, product_name: &str) -> String {
     match target {
-        "windows_x86_64" | "windows_arm64" => "omega-program.exe".to_owned(),
+        "windows_x86_64" | "windows_arm64" => format!("{product_name}.exe"),
         "wasm32_wasi" | "wasm32_wasi_p2" | "wasm64_wasi" => format!("{product_name}.wasm"),
-        _ => "omega-program".to_owned(),
+        _ => product_name.to_owned(),
     }
 }
 

@@ -477,7 +477,7 @@ stderr: {}",
             String::from_utf8_lossy(&output.stderr)
         );
 
-        let image_bytes = std::fs::read(build_dir.join("omega-program")).unwrap();
+        let image_bytes = std::fs::read(build_dir.join("arm64_mem_fences")).unwrap();
         let instruction_words: Vec<u32> = image_bytes
             .as_chunks::<4>()
             .0

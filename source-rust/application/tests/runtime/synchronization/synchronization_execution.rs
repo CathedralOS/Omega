@@ -45,7 +45,7 @@ fn verify_host(root: &Path) {
         let (accepted, report) = project::status(&project::omega(root, arguments));
         assert!(accepted, "{arguments:?}: {report}");
     }
-    let executable = format!("omega-program{}", std::env::consts::EXE_SUFFIX);
+    let executable = format!("linear_waits{}", std::env::consts::EXE_SUFFIX);
     project::assert_native_returns(&root.join("out").join(executable), "protected counter");
 }
 

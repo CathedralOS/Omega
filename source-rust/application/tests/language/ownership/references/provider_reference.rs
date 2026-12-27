@@ -158,7 +158,7 @@ fn compiled_program(
             .arg(&published)
             .arg("build.omg"),
     );
-    Command::new(published.join("omega-program"))
+    Command::new(published.join("provider_reference"))
         .current_dir(root)
         .output()
         .unwrap()

@@ -146,7 +146,7 @@ fn a_windows_arm64_consumer_imports_the_slot_exported_by_its_component() {
         panic!("{row}");
     };
     assert!(library.ends_with(".dll") && export.starts_with("__omega_slot_"));
-    for (name, is_dll) in [("omega-program.exe", false), (*library, true)] {
+    for (name, is_dll) in [("number_application.exe", false), (*library, true)] {
         let bytes = fs::read(output.join(name)).unwrap();
         let pe = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
         assert_eq!(&bytes[pe..pe + 4], b"PE\0\0");
@@ -166,7 +166,7 @@ fn a_windows_arm64_consumer_imports_the_slot_exported_by_its_component() {
     #[cfg(target_os = "windows")]
     {
         // The source traps if the imported supplier returns the wrong value.
-        let native = Command::new(output.join("omega-program.exe"))
+        let native = Command::new(output.join("number_application.exe"))
             .output()
             .unwrap();
         assert!(native.status.success(), "{native:?}");
@@ -183,9 +183,12 @@ fn a_windows_arm64_consumer_imports_the_slot_exported_by_its_component() {
 
 #[cfg(target_os = "linux")]
 fn require_native_suppliers(consumer: &Path, output: &Path, expected: usize) {
+    let report_path = output.with_extension("report");
     let build = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["build", "--target", "linux_x86_64", "--build-dir"])
         .arg(output)
+        .arg("--report-file")
+        .arg(&report_path)
         .arg(consumer.join("build.omg"))
         .output()
         .unwrap();
@@ -204,7 +207,13 @@ fn require_native_suppliers(consumer: &Path, output: &Path, expected: usize) {
         expected,
         "published suppliers: {components:?}"
     );
-    let executable = output.join("omega-program");
+    let publication = std::fs::read_to_string(report_path).unwrap();
+    let executable = Path::new(
+        publication
+            .lines()
+            .find_map(|line| line.strip_prefix("published native output to "))
+            .expect("published executable"),
+    );
     let run = || {
         Command::new(&executable)
             .env_remove("LD_LIBRARY_PATH")
@@ -447,7 +456,7 @@ fn independent_poll_requires_a_ranking_even_for_a_clear_cell() {
                 "expected an independent native supplier: {suppliers}"
             );
             project::assert_native_returns(
-                &application.join("out/omega-program"),
+                &application.join("out/reader"),
                 &format!("{provider}, {value}"),
             );
         }

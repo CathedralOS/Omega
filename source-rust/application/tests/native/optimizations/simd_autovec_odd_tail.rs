@@ -161,7 +161,7 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
                 &["vpadd", "vpmulld", "vpsadbw", "ymm"][..],
             ),
         ] {
-            let bin = scratch.path().join(out_dir).join("omega-program");
+            let bin = scratch.path().join(out_dir).join("simd_autovec_odd_tail");
             let run = std::process::Command::new(&bin)
                 .stdin(std::process::Stdio::null())
                 .output()
@@ -198,7 +198,7 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
             ("linux-x86_64-sse41", "out-linux-x86_64-sse41"),
             ("linux-x86_64-avx2", "out-linux-x86_64-avx2"),
         ] {
-            let bin = scratch.path().join(out_dir).join("omega-program");
+            let bin = scratch.path().join(out_dir).join("simd_autovec_odd_tail");
             let run = std::process::Command::new(&bin)
                 .stdin(std::process::Stdio::null())
                 .output()
@@ -215,7 +215,9 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        let bin = scratch.path().join("out-macos-arm64-neon/omega-program");
+        let bin = scratch
+            .path()
+            .join("out-macos-arm64-neon/simd_autovec_odd_tail");
         let run = std::process::Command::new(&bin)
             .stdin(std::process::Stdio::null())
             .output()
@@ -231,7 +233,9 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     {
-        let bin = scratch.path().join("out-linux-arm64-dotprod/omega-program");
+        let bin = scratch
+            .path()
+            .join("out-linux-arm64-dotprod/simd_autovec_odd_tail");
         let run = std::process::Command::new(&bin)
             .stdin(std::process::Stdio::null())
             .output()

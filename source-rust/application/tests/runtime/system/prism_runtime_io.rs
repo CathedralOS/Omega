@@ -60,6 +60,7 @@ fn show(output: &Output) -> String {
 }
 
 fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
+    let report_path = out_dir.with_extension("report");
     let output = Command::new(omega_bin())
         .current_dir(project_dir)
         .env("OMEGA_LIBRARY_ROOT", library_root())
@@ -72,6 +73,8 @@ fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
             target,
             "--build-dir",
             out_dir.to_str().unwrap(),
+            "--report-file",
+            report_path.to_str().unwrap(),
             "build.omg",
         ])
         .output()
@@ -81,11 +84,13 @@ fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
         "build failed for target {target}:\n{}",
         show(&output)
     );
-    let exe = out_dir.join(if target.starts_with("windows") {
-        "omega-program.exe"
-    } else {
-        "omega-program"
-    });
+    let publication = std::fs::read_to_string(report_path).unwrap();
+    let exe = PathBuf::from(
+        publication
+            .lines()
+            .find_map(|line| line.strip_prefix("published native output to "))
+            .expect("published executable"),
+    );
     assert!(exe.is_file(), "missing native executable {}", exe.display());
     exe
 }
@@ -2025,9 +2030,9 @@ machine build(plan: @mutable BuildPlan) {
     );
     for target in all_targets() {
         let exe = out_dir.join(target).join(if target.starts_with("windows") {
-            "omega-program.exe"
+            "zeroed_run_pos.exe"
         } else {
-            "omega-program"
+            "zeroed_run_pos"
         });
         assert!(exe.is_file(), "missing native executable {}", exe.display());
         if target == host_target() {

@@ -102,11 +102,6 @@ fn two_borrow_provider_call_agrees_across_native_and_psi_and_passes_target_valid
     let host = target::TargetProfile::from_omega_target_name(None)
         .unwrap()
         .target_name();
-    let binary_name = if cfg!(windows) {
-        "omega-program.exe"
-    } else {
-        "omega-program"
-    };
     for (variant, signature) in [
         ("elided", "write(left: @mutable i64, right: @mutable i64)"),
         (
@@ -188,11 +183,14 @@ machine build(builder: @mutable BuildPlan) {{
             "{variant}: {report}"
         );
 
-        let native = Command::new(directory.join("build").join(binary_name))
-            .current_dir(&directory)
-            .stdin(Stdio::null())
-            .output()
-            .expect("native two-borrow provider binary executes on the host");
+        let native = Command::new(directory.join("build").join(format!(
+            "two_borrow_{variant}{}",
+            std::env::consts::EXE_SUFFIX
+        )))
+        .current_dir(&directory)
+        .stdin(Stdio::null())
+        .output()
+        .expect("native two-borrow provider binary executes on the host");
         assert!(
             native.status.success(),
             "{variant}: native exit {:?}, stderr={}",
@@ -320,7 +318,7 @@ fn selected_call_inlining_produces_identical_executables_across_processes() {
             .output()
             .unwrap();
         assert!(run.status.success(), "compiler failed: {run:?}");
-        let bytes = std::fs::read(output.path().join("omega-program")).unwrap();
+        let bytes = std::fs::read(output.path().join("inlined_multiple_returns")).unwrap();
         assert!(!bytes.is_empty());
         bytes
     };
@@ -532,7 +530,9 @@ fn multi_target_multi_root_project_passes_stage_validators_and_agrees_with_psi_o
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
-        let native_exe = outputs.path().join("linux_x86_64/omega-program");
+        let native_exe = outputs
+            .path()
+            .join("linux_x86_64/scalar_contract_route_exit");
         let native = Command::new(&native_exe)
             .stdin(std::process::Stdio::null())
             .output()

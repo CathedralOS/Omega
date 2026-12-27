@@ -242,7 +242,7 @@ fn linux_native_network_loopback_tcp_udp_and_refused() {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(dir.join("out/omega-program"))
+    let ran = Command::new(dir.join("out/linux_net_test"))
         .current_dir(dir)
         .output()
         .unwrap();
@@ -520,7 +520,7 @@ crashes? Abort {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(dir.join("out/omega-program"))
+    let ran = Command::new(dir.join("out/linux_net_run_live"))
         .current_dir(dir)
         .output()
         .unwrap();

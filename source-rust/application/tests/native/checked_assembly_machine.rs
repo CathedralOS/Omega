@@ -1161,7 +1161,7 @@ reaches |assembly|::MachineControl
         String::from_utf8_lossy(&native_build.stdout),
         String::from_utf8_lossy(&native_build.stderr),
     );
-    let image = std::fs::read(scratch.path().join("out/omega-program.exe")).unwrap();
+    let image = std::fs::read(scratch.path().join("out/syscall_stub_efi.exe")).unwrap();
     // Emitted machine code must contain `swapgs; swapgs` (`0f 01 f8 0f 01 f8`) and `sysretq` (`48 0f 07`).
     assert!(
         image

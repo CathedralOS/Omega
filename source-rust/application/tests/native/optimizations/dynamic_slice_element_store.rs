@@ -134,7 +134,9 @@ machine build(builder: @mutable BuildPlan) {
 
     // Disassembly check on `macos_arm64` (available on macOS hosts via `objdump -d`).
     if cfg!(target_os = "macos") {
-        let arm64_bin = scratch.path().join("out-macos-arm64/omega-program");
+        let arm64_bin = scratch
+            .path()
+            .join("out-macos-arm64/dynamic_slice_element_store");
         if cfg!(target_arch = "aarch64") {
             let run = std::process::Command::new(&arm64_bin).output().unwrap();
             assert_eq!(
@@ -178,7 +180,9 @@ machine build(builder: @mutable BuildPlan) {
         );
 
         // Also disassemble the cross-compiled `linux_x86_64` ELF binary on macOS.
-        let x64_bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let x64_bin = scratch
+            .path()
+            .join("out-linux-x86_64/dynamic_slice_element_store");
         let x64_disasm = std::process::Command::new("objdump")
             .args(["-d"])
             .arg(&x64_bin)
@@ -207,7 +211,9 @@ machine build(builder: @mutable BuildPlan) {
             "expected direct `vmovq` for `[f64]` store in linux_x86_64 disassembly:\n{x64_text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let x64_bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let x64_bin = scratch
+            .path()
+            .join("out-linux-x86_64/dynamic_slice_element_store");
         let run = std::process::Command::new(&x64_bin).output().unwrap();
         assert_eq!(
             run.status.code(),
@@ -307,7 +313,9 @@ machine build(builder: @mutable BuildPlan) {
     }
 
     if cfg!(target_os = "macos") {
-        let arm64_bin = scratch.path().join("out-macos-arm64/omega-program");
+        let arm64_bin = scratch
+            .path()
+            .join("out-macos-arm64/dynamic_slice_element_store_unopt");
         if cfg!(target_arch = "aarch64") {
             let run = std::process::Command::new(&arm64_bin).output().unwrap();
             assert_eq!(run.status.code(), Some(0));

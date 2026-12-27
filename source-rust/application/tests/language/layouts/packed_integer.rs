@@ -132,8 +132,9 @@ fn counted_integer_maps_follow_x86_deployment() {
 
         #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
         {
-            let assembly =
-                disassemble_linux_x86_64(&scratch.path().join("images/linux_x86_64/omega-program"));
+            let assembly = disassemble_linux_x86_64(
+                &scratch.path().join("images/linux_x86_64/x86_integer_maps"),
+            );
             let expected: &[&str] = if wide {
                 &[
                     "vpbroadcastd",
@@ -7134,7 +7135,7 @@ public machine main() crashes? Trap {
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let executable = scratch.path().join("out-macos_arm64/omega-program");
+        let executable = scratch.path().join("out-macos_arm64/simd_lane_add");
         let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
@@ -7194,7 +7195,7 @@ public machine main() crashes? Trap {
             "expected reverse_f32x4_helper with rev64.4s in disassembly:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let executable = scratch.path().join("out-linux_x86_64/omega-program");
+        let executable = scratch.path().join("out-linux_x86_64/simd_lane_add");
         let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
@@ -7656,7 +7657,7 @@ public machine main() crashes? Trap {
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let executable = scratch.path().join("out-macos_arm64/omega-program");
+        let executable = scratch.path().join("out-macos_arm64/simd_lane_add");
         let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
@@ -7736,7 +7737,7 @@ public machine main() crashes? Trap {
             "expected chroma_mla_loop with coalesced mla.8h in macos_arm64 disassembly:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let executable = scratch.path().join("out-linux_x86_64/omega-program");
+        let executable = scratch.path().join("out-linux_x86_64/simd_lane_add");
         let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
@@ -8361,7 +8362,7 @@ public machine main() crashes? Trap {
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let executable = scratch.path().join("out-macos_arm64/omega-program");
+        let executable = scratch.path().join("out-macos_arm64/simd_lane_add");
         let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
@@ -8833,7 +8834,7 @@ public machine main() crashes? Trap {
 
     // 3. Execute macos_arm64 binary and pin exact NEON disassembly!
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let executable = scratch.path().join("out-macos_arm64/omega-program");
+        let executable = scratch.path().join("out-macos_arm64/simd_lane_add");
         let run = std::process::Command::new(&executable).output().unwrap();
         assert_eq!(
             run.status.code(),
@@ -9040,7 +9041,7 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
                 &["build.omg"],
             );
             assert!(output.status.success(), "{report}");
-            let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+            let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
             if scratch.path() == baseline.path() {
                 let code = disassembly
                     .split_once("Disassembly of section .data:")
@@ -9125,7 +9126,7 @@ fn counted_f32_keeps_separate_rounding_and_nan_order_through_cleanup() {
         // A scalar fallback would also pass the bit comparisons.
         let disassembly = std::process::Command::new("otool")
             .arg("-tvV")
-            .arg(project.path().join("build/omega-program"))
+            .arg(project.path().join("build/neon_edges"))
             .output()
             .unwrap();
         assert!(disassembly.status.success(), "{disassembly:?}");
@@ -9175,7 +9176,7 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
             &["build.omg"],
         );
         assert!(output.status.success(), "{report}");
-        let binary = scratch.path().join("build/omega-program");
+        let binary = scratch.path().join("build/simd_lane_add");
         let disassembly = disassemble_linux_x86_64(&binary);
         assert!(!disassembly.contains("vpdpbusd"), "{disassembly}");
         // Returning a 32-byte result in one YMM store requires an AVX-capable
@@ -9201,7 +9202,7 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
             &["build.omg"],
         );
         assert!(output.status.success(), "{report}");
-        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
         assert!(!disassembly.contains("vpdpbusd"), "{disassembly}");
         let register_only_dots = disassembly
             .split("\tret\n")
@@ -9362,7 +9363,7 @@ fn check_vnni_tensor_dot(deployment: &str, prefix: u8, available: bool) {
         &["build.omg"],
     );
     assert!(output.status.success(), "{report}");
-    let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+    let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
     let expected_prefix = format!("{prefix:02x} ");
     let dot_count = |body: &str| {
         body.lines()
@@ -9628,7 +9629,7 @@ fn columnar_lane_operations_agree_in_psi_and_native() {
             &["build.omg"],
         );
         assert!(output.status.success(), "{report}");
-        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
         assert!(disassembly.contains("vpermd"), "{disassembly}");
     }
 
@@ -9767,7 +9768,7 @@ public machine main() crashes? Trap {
             &["build.omg"],
         );
         assert!(output.status.success(), "{report}");
-        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
         assert!(disassembly.contains("vpmulhw"), "{disassembly}");
         assert!(disassembly.contains("vpmaddubsw"), "{disassembly}");
     }
@@ -9807,7 +9808,7 @@ fn tagged_atomic_u128_matches_psi_and_emits_cmpxchg16b() {
         &["build.omg"],
     );
     assert!(emitted.status.success(), "{report}");
-    let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+    let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
     assert!(disassembly.contains("lock cmpxchg16b"), "{disassembly}");
 }
 
@@ -9953,7 +9954,7 @@ public machine main() crashes? Trap {
             &["build.omg"],
         );
         assert!(output.status.success(), "{report}");
-        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
         assert!(disassembly.contains("vpalignr"), "{disassembly}");
         assert!(disassembly.contains("vperm2i128"), "{disassembly}");
     }
@@ -9985,7 +9986,7 @@ fn runtime_feature_listing(source: &str, selected: &[&str]) -> String {
         &["build.omg"],
     );
     assert!(output.status.success(), "{report}");
-    let listing = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+    let listing = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
     let build = fs::read_to_string(&build_path).unwrap().replacen(
         "    Build::bind(",
         "    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind(",
@@ -10121,7 +10122,7 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
             &["build.omg"],
         );
         assert!(output.status.success(), "{deployment}: {report}");
-        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
         for (mnemonic, expected) in [
             ("vmovups", wide_float),
             ("vaddps", wide_float),
@@ -10141,7 +10142,7 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
             assert_resident_accumulators(&disassembly, "vpdpbusd", 2);
         }
         if available {
-            let execution = std::process::Command::new(scratch.path().join("build/omega-program"))
+            let execution = std::process::Command::new(scratch.path().join("build/simd_lane_add"))
                 .stdin(std::process::Stdio::null())
                 .output()
                 .unwrap();
@@ -10177,7 +10178,7 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
             assert!(output.status.success(), "{report}");
             let listing = std::process::Command::new("objdump")
                 .args(["-d", "-M", "intel"])
-                .arg(scratch.path().join("build/omega-program.exe"))
+                .arg(scratch.path().join("build/simd_lane_add.exe"))
                 .output()
                 .unwrap();
             assert!(listing.status.success(), "{listing:?}");
@@ -10392,7 +10393,7 @@ fn standard_integer_widths_follow_the_deployment_guarantee() {
         let (output, report) = observations::run(&scratch, &build, &["build.omg"]);
         assert!(output.status.success(), "{report}");
         let assembly =
-            disassemble_linux_x86_64(&scratch.path().join("images/linux_x86_64/omega-program"));
+            disassemble_linux_x86_64(&scratch.path().join("images/linux_x86_64/standard_integer"));
         for mnemonic in [
             "vpaddsb", "vpsubsb", "vpminsb", "vpmaxsb", "vpaddusw", "vpsubusw", "vpminuw",
             "vpmaxuw", "vpaddq", "vpsubq", "vpcmpeqq", "vpcmpgtq",
@@ -10567,7 +10568,7 @@ public machine main()
     );
     assert!(output.status.success(), "build failed: {report}");
 
-    let binary = scratch.path().join("build/omega-program");
+    let binary = scratch.path().join("build/simd_lane_add");
     let disassembly = disassemble_linux_x86_64(&binary);
 
     // Split disassembly into individual function bodies using `call <addr>` targets

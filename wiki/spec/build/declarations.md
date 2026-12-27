@@ -41,7 +41,7 @@ The invoker starts `plan.product` at `BuildProduct::Unselected`, and the Build (
 | Product | Meaning |
 | --- | --- |
 | `BuildProduct::Package { name: "kit" }` | Publish the named package. |
-| `BuildProduct::Application { name: "editor" }` | Build the named application. |
+| `BuildProduct::Application { name: "editor" }` | Build the application as `editor.exe` on Windows, `editor` on Linux or macOS, or `editor.wasm` on Wasm targets. |
 | `BuildProduct::SharedLibrary { name: "synth" }` | Build the named foreign-facing shared library (`.dll`, `.so`, or `.dylib`). |
 | `BuildProduct::Workspace { members: paths }` | Declare the workspace's member paths. |
 | `BuildProduct::InterpretedBuild { entry: "configure.omg" }` | Run another Build in the selected package source. |

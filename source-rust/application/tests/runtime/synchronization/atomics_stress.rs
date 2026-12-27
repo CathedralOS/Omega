@@ -190,12 +190,12 @@ fn verify_psi_native_validators_and_cross_targets(
     );
 
     // 3. Host native execution + Psi agreement
-    let executable_name = if host_target.starts_with("windows") {
-        "omega-program.exe"
-    } else {
-        "omega-program"
-    };
-    let executable_path = host_build_dir.join(executable_name);
+    let executable_path = PathBuf::from(
+        host_report
+            .lines()
+            .find_map(|line| line.strip_prefix("published native output to "))
+            .expect("published executable"),
+    );
     assert!(
         executable_path.is_file(),
         "{label}: missing native executable at {}",

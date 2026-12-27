@@ -207,6 +207,8 @@ Runnable binding joins the Terminal object/image, canonical installation, linear
 
 The output owner consumes a deployment-finalized runnable—never selected plans or compiler trust labels—derives the target destination from the build output and sealed image filename, and delegates consuming publication.
 
+For a flat application, use the final Build product name as the executable stem, with the target's suffix (`.exe` for PE, `.wasm` for Wasm, none for ELF or Mach-O). The name is a single filename component, never a path. Reject names that would address a reserved device. Choose the path before checking companion collisions and binding the installation receipt. An unnamed standalone build retains the target default (`omega-program`, `omega-program.exe`, or `program.wasm`). This does not rename packages, libraries, Psi artifacts, or Alpha tapes.
+
 Publishing a flat executable replays the installation/image binding, stages the exact sealed bytes and executable mode, validates before atomic rename, and replays the visible file before reporting success. Failure returns the runnable and requested path for retry, and receipt replay catches subsequent byte or mode drift.
 
 Flat installation v1 keeps its fixed `0` destination byte under the existing digest domain, needing no destination enum or optional second-copy receipt. Whole [macOS packages](macos_application.md) have their own scope and cannot reuse the flat executable receipt. Flat installation, output-kind, and general report checks remain independently required.

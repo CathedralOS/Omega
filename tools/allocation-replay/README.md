@@ -10,7 +10,7 @@ Run from the repository root with Bash and an installed Omega compiler.
 ```bash
 timeout 130 omega build --target linux_x86_64 tools/allocation-replay/build.omg </dev/null
 gaps=source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_research/positive/structure/gaps.csv
-tail -n +2 "$gaps" | cut -d, -f5-10 | timeout 45 tools/allocation-replay/build/omega-program > /tmp/placements.csv
+tail -n +2 "$gaps" | cut -d, -f5-10 | timeout 45 tools/allocation-replay/build/allocation_replay > /tmp/placements.csv
 diff -u <(tail -n +2 "$gaps" | cut -d, -f11,12) <(cut -d, -f1,2 /tmp/placements.csv)
 ```
 
@@ -18,7 +18,7 @@ For a Rust allocation-research capture, select attempt zero and compare
 with the corresponding optimal rows in homes.csv in the same order.
 
 ```bash
-awk -F, 'FNR>1 && $2==0 {print $3 "," $4 "," $5 "," $6 "," $7 "," $8}' problems.csv | timeout 45 tools/allocation-replay/build/omega-program > /tmp/placements.csv
+awk -F, 'FNR>1 && $2==0 {print $3 "," $4 "," $5 "," $6 "," $7 "," $8}' problems.csv | timeout 45 tools/allocation-replay/build/allocation_replay > /tmp/placements.csv
 diff -u <(awk -F, 'FNR>1 && $2==0 && $17=="optimal" {print $18 "," $19}' homes.csv) <(cut -d, -f1,2 /tmp/placements.csv)
 ```
 

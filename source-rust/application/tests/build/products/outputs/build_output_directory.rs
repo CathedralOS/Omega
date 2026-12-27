@@ -5,6 +5,53 @@ use super::project;
 use std::env::consts::EXE_SUFFIX;
 
 #[test]
+fn build_dir_publishes_the_declared_name_with_target_suffix() {
+    let scratch = project::stage(
+        "named-product",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "named_output" };
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#,
+            ),
+            ("main.omg", "machine main() {}\n"),
+        ],
+    );
+    for (target, suffix) in [("windows_x86_64", ".exe"), ("linux_x86_64", "")] {
+        let build = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                target,
+                "--report-file",
+                "report.txt",
+                "build.omg",
+            ],
+        );
+        assert!(build.status.success(), "{build:?}");
+        let output = scratch.path().join(target);
+        let expected = output.join(format!("named_output{suffix}"));
+        let report = std::fs::read_to_string(scratch.path().join("report.txt")).unwrap();
+        let published = report
+            .lines()
+            .find_map(|line| line.strip_prefix("published native output to "))
+            .expect("published executable");
+        assert_eq!(
+            std::fs::canonicalize(published).unwrap(),
+            expected.canonicalize().unwrap()
+        );
+        assert!(!output.join(format!("omega-program{suffix}")).exists());
+    }
+}
+
+#[test]
 fn build_dir_accepts_one_destination_and_refuses_two() {
     let scratch = project::stage(
         "build-output-directory",

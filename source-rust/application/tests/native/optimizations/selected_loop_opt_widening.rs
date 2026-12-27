@@ -91,10 +91,10 @@ fn selected_loop_optimization_portable_128b_parity_across_targets() {
         if *target != host {
             continue;
         }
-        let bin = scratch
-            .path()
-            .join(out_dir)
-            .join(format!("omega-program{}", std::env::consts::EXE_SUFFIX));
+        let bin = scratch.path().join(out_dir).join(format!(
+            "selected_loop_opt_widening{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         let run = std::process::Command::new(&bin)
             .stdin(std::process::Stdio::null())
             .output()

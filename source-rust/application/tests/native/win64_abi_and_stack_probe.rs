@@ -56,8 +56,11 @@ fn build_windows_x64(
     } else {
         "build.omg"
     };
+    let report_path = directory.join(format!("{out_dir}.report"));
     let args = [
         "build",
+        "--report-file",
+        report_path.to_str().unwrap(),
         "--every-validator",
         "--target",
         "windows_x86_64",
@@ -71,7 +74,13 @@ fn build_windows_x64(
         ok,
         "[{case}] windows_x86_64 build (disable_optimizations={disable_optimizations}) failed:\n{report}"
     );
-    directory.join(out_dir).join("omega-program.exe")
+    let publication = std::fs::read_to_string(report_path).unwrap();
+    std::path::PathBuf::from(
+        publication
+            .lines()
+            .find_map(|line| line.strip_prefix("published native output to "))
+            .expect("published executable"),
+    )
 }
 
 fn run_windows_x64_if_host(executable: &Path, case: &str) {

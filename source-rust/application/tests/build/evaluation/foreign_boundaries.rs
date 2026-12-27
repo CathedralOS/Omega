@@ -69,7 +69,7 @@ machine main() reaches |handles|::AddressParts {
             "{main}: {report}"
         );
         assert_eq!(
-            project.path().join("out/omega-program").is_file(),
+            project.path().join("out/opaque_by_value_abi").is_file(),
             reason.is_none()
         );
         if let Some(expected) = reason {

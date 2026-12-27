@@ -47,8 +47,8 @@ ensure_bootstrap_tool() {
   PKG_DIR=$2
   OUT_DIR="$OMEGA_REPO_ROOT/build/bootstrap-tools/$TOOL_NAME"
   case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) BIN_PATH="$OUT_DIR/omega-program.exe" ;;
-    *) BIN_PATH="$OUT_DIR/omega-program" ;;
+    MINGW*|MSYS*|CYGWIN*) BIN_PATH="$OUT_DIR/$TOOL_NAME.exe" ;;
+    *) BIN_PATH="$OUT_DIR/$TOOL_NAME" ;;
   esac
   NEEDS_BUILD=0
   if [ ! -x "$BIN_PATH" ] || [ "${OMEGA_BOOTSTRAP_FORCE_REBUILD:-0}" = 1 ]; then

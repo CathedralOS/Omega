@@ -57,7 +57,7 @@ fn check_with_build(source: &str, build: &str, refusal: Option<&str>) {
         ],
     ));
     assert!(ran, "{report}");
-    project::assert_native_returns(&root.join("out/omega-program"), "linear guards");
+    project::assert_native_returns(&root.join("out/linear_waits"), "linear guards");
 }
 
 #[test]

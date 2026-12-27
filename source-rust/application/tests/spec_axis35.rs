@@ -79,9 +79,14 @@ fn compare(source: &str, build: Option<&str>, input: &[u8], expected: i32) {
         &["build", "--every-validator", "--build-dir", "out", entry],
     );
     assert!(built.status.success(), "{built:?}");
+    let product = if build.is_some() {
+        "streams"
+    } else {
+        "omega-program"
+    };
     let executable = root
         .join("out")
-        .join(format!("omega-program{}", std::env::consts::EXE_SUFFIX));
+        .join(format!("{product}{}", std::env::consts::EXE_SUFFIX));
     let native = run(&mut Command::new(executable), root);
     assert_eq!(native.status.code(), Some(expected), "{native:?}");
     assert!(
@@ -282,7 +287,7 @@ fn macos_grows_the_loader_stack_only_when_the_checked_path_exceeds_the_default()
         ];
         let output = project::omega(scratch.path(), &arguments);
         assert!(output.status.success(), "{output:?}");
-        macho_stack_size(&std::fs::read(scratch.path().join("out/omega-program")).unwrap())
+        macho_stack_size(&std::fs::read(scratch.path().join("out/streams")).unwrap())
     };
     // Inlining shortens the call path. LC_MAIN stays zero at each exact
     // boundary and requests one extra 64 KiB granule on the next byte.

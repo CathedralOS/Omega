@@ -4779,31 +4779,17 @@ public machine run_bench_cli(
                                                     let copied_ok: bool8 = match built_ok {
                                                         false -> false,
                                                         true -> {
-                                                            let exe_name_out: |page_arena|::ArenaOpenOutcome = join_with_suffix(
-                                                                "omega-program",
-                                                                exe_suffix_for_host(is_windows)
-                                                            );
-                                                            match exe_name_out {
+                                                            match kernel_staged_binary_path(arena_slice(@build_dir), kernel_name, is_windows) {
                                                                 |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                                                |page_arena|::ArenaOpenOutcome::Ready { arena as exe_name } -> {
-                                                                    let built_bin_out: |page_arena|::ArenaOpenOutcome = join_repo_relative(
-                                                                        arena_slice(@build_dir),
-                                                                        arena_slice(@exe_name)
+                                                                |page_arena|::ArenaOpenOutcome::Ready { arena as built_bin } -> {
+                                                                    let copied: bool8 = blocks? copy_executable_file(
+                                                                        repo_root,
+                                                                        arena_slice(@built_bin),
+                                                                        arena_slice(@staged_path),
+                                                                        is_windows
                                                                     );
-                                                                    |page_arena|::arena_close(move exe_name);
-                                                                    match built_bin_out {
-                                                                        |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                                                        |page_arena|::ArenaOpenOutcome::Ready { arena as built_bin } -> {
-                                                                            let copied: bool8 = blocks? copy_executable_file(
-                                                                                repo_root,
-                                                                                arena_slice(@built_bin),
-                                                                                arena_slice(@staged_path),
-                                                                                is_windows
-                                                                            );
-                                                                            |page_arena|::arena_close(move built_bin);
-                                                                            copied
-                                                                        }
-                                                                    }
+                                                                    |page_arena|::arena_close(move built_bin);
+                                                                    copied
                                                                 }
                                                             }
                                                         }

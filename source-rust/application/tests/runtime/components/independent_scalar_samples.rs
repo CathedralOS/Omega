@@ -67,7 +67,7 @@ fn provider_observations_are_specific_to_one_invocation() {
         assert!(accepted, "{case}: {diagnostic}");
         let installed = fs::read_to_string(root.join("out/omega-components.tsv")).unwrap();
         assert!(installed.contains(".so"), "{case}: {installed}");
-        project::assert_native_returns(&root.join("out/omega-program"), case);
+        project::assert_native_returns(&root.join("out/viewer"), case);
     }
 }
 

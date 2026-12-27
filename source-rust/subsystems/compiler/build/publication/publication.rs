@@ -414,6 +414,22 @@ fn prepare_flat_companions<'file>(
 #[cfg(test)]
 mod tests {
     use super::publish_flat_companions;
+
+    #[test]
+    fn application_filename_rejects_paths_and_windows_devices() {
+        for name in [
+            "", ".", "..", "/abs", "../other", "a\\b", "C:other", "CON", "com1", "LPT9",
+        ] {
+            assert!(
+                super::executable_leaf(Some(name), "omega-program.exe", ".exe").is_err(),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            super::executable_leaf(Some("example"), "program.wasm", ".wasm").unwrap(),
+            "example.wasm"
+        );
+    }
     use platform_custody::temporary_directory::TemporaryDirectory;
 
     #[test]

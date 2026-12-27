@@ -36,8 +36,11 @@ fn run_psi_and_native(dir: &Path) {
     );
 
     let out_dir = dir.join("native-out");
+    let report_path = dir.join("native.report");
     let build = omega_cmd(dir)
-        .args(["build", "--build-dir"])
+        .args(["build", "--report-file"])
+        .arg(&report_path)
+        .arg("--build-dir")
         .arg(&out_dir)
         .arg("build.omg")
         .output()
@@ -48,11 +51,13 @@ fn run_psi_and_native(dir: &Path) {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr),
     );
-    let exe = if cfg!(windows) {
-        out_dir.join("omega-program.exe")
-    } else {
-        out_dir.join("omega-program")
-    };
+    let publication = std::fs::read_to_string(report_path).unwrap();
+    let exe = Path::new(
+        publication
+            .lines()
+            .find_map(|line| line.strip_prefix("published native output to "))
+            .expect("published executable"),
+    );
     let native = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
     assert!(
         native.status.success(),

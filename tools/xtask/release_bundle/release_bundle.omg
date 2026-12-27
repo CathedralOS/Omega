@@ -3678,8 +3678,8 @@ machine run_smoke_and_tamper_refusal(
             ReleaseStepOutcome::Failed -> ReleaseStepOutcome::Failed,
             ReleaseStepOutcome::Succeeded -> {
                 let binary_name: @[u8] = match |byte_text|::contains_bytes(target_triple, "windows") {
-                    true -> "native/omega-program.exe",
-                    false -> "native/omega-program"
+                    true -> "native/bubble_sort.exe",
+                    false -> "native/bubble_sort"
                 };
                 match join_path_exact(scratch_dir, binary_name) {
                     |page_arena|::ArenaOpenOutcome::Failed -> ReleaseStepOutcome::Failed,

@@ -112,7 +112,7 @@ machine build(build: @mutable BuildPlan) {{
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(output.status.success(), "{report}");
-        let executable = destination.join("omega-program");
+        let executable = destination.join("pinned");
         let status = Command::new(executable).current_dir(&app).status().unwrap();
         assert!(status.success(), "{status}");
     }
@@ -153,7 +153,7 @@ machine build(plan: @mutable BuildPlan) suspends? {{
         String::from_utf8_lossy(&result.stderr)
     );
     assert!(
-        Command::new(destination.join("omega-program"))
+        Command::new(destination.join("pinned"))
             .status()
             .unwrap()
             .success()
@@ -293,7 +293,7 @@ machine build(plan: @mutable BuildPlan) {{
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(
-            Command::new(destination.join("omega-program"))
+            Command::new(destination.join("siblings"))
                 .status()
                 .unwrap()
                 .success()

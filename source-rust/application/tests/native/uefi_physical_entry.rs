@@ -401,7 +401,7 @@ terminates?
         String::from_utf8_lossy(&direct.stdout),
         String::from_utf8_lossy(&direct.stderr),
     );
-    let direct_bytes = std::fs::read(direct_dir.join("omega-program.exe")).unwrap();
+    let direct_bytes = std::fs::read(direct_dir.join("uefi_direct_loader.exe")).unwrap();
     check_pe32_plus_efi_image(&direct_bytes);
 
     // 2. Emit saved Psi artifact.
@@ -825,7 +825,7 @@ terminates?
         String::from_utf8_lossy(&direct.stdout),
         String::from_utf8_lossy(&direct.stderr),
     );
-    let direct_bytes = std::fs::read(direct_dir.join("omega-program.exe")).unwrap();
+    let direct_bytes = std::fs::read(direct_dir.join("uefi_direct_loader.exe")).unwrap();
     check_pe32_plus_efi_image(&direct_bytes);
 
     // 2. Emit checked saved Psi artifact and verify retained UEFI boundary declarations.
@@ -998,7 +998,7 @@ terminates?
         String::from_utf8_lossy(&repeat.stdout),
         String::from_utf8_lossy(&repeat.stderr),
     );
-    let repeat_bytes = std::fs::read(repeat_dir.join("omega-program.exe")).unwrap();
+    let repeat_bytes = std::fs::read(repeat_dir.join("uefi_direct_loader.exe")).unwrap();
     assert_eq!(
         direct_bytes, repeat_bytes,
         "UEFI handoff PE32+ build must be byte-identical across repeated builds"
@@ -1817,7 +1817,7 @@ public machine efi_main(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let exe = std::fs::read(out_dir.join("omega-program.exe")).unwrap();
+    let exe = std::fs::read(out_dir.join("uefi_fx_state.exe")).unwrap();
     check_pe32_plus_efi_image(&exe);
     for (from, to, expected) in [
         ("align: 16", "align: 8", "16-byte"),
@@ -1842,7 +1842,7 @@ public machine efi_main(
             !output.status.success() && report.contains(expected),
             "{to}: {report}"
         );
-        assert!(!dir.join("invalid/omega-program.exe").exists());
+        assert!(!dir.join("invalid/uefi_fx_state.exe").exists());
     }
 }
 
@@ -1981,7 +1981,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let firmware_image = std::fs::read(out_dir.join("omega-program.exe")).unwrap();
+    let firmware_image = std::fs::read(out_dir.join("uefi_full_context_exits.exe")).unwrap();
     check_pe32_plus_efi_image(&firmware_image);
 
     // Follow every direct `CALL rel32` (`0xe8`) in the PE32+ image to confirm

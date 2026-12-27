@@ -86,7 +86,7 @@ fn a_windows_image_reserves_the_stack_its_frames_need() {
     for (bytes, reserve) in [(2_000_000, 2_097_152), (512_000, 1_048_576)] {
         let (status, report, scratch) = build("loader-stack-reserve", "windows_x86_64", bytes);
         assert_eq!(status, Some(0), "{report}");
-        let image = std::fs::read(scratch.path().join("out/omega-program.exe")).unwrap();
+        let image = std::fs::read(scratch.path().join("out/loader_stack_reserve.exe")).unwrap();
         assert_eq!(stack_reserve(&image), reserve, "{report}");
     }
 }
@@ -128,7 +128,7 @@ fn linux_uses_a_guarded_mapping_only_above_the_loader_budget() {
         for (bytes, mapped) in [(4096, false), (9_000_000, true)] {
             let (status, report, scratch) = build("linux-stack", target, bytes);
             assert_eq!(status, Some(0), "{report}");
-            let executable = scratch.path().join("out/omega-program");
+            let executable = scratch.path().join("out/linux_stack");
             let image = std::fs::read(&executable).unwrap();
             let entry = elf_entry(&image);
             check_linux_entry(target, entry, mapped);
@@ -185,7 +185,7 @@ fn linux_large_cli_entry_preserves_the_argument_view() {
         ],
     );
     assert!(output.status.success(), "{output:?}");
-    let executable = scratch.path().join("out/omega-program");
+    let executable = scratch.path().join("out/linux_cli_entry");
     let image = std::fs::read(&executable).unwrap();
     let prefix: &[u8] = if cfg!(target_arch = "x86_64") {
         &[0x57, 0x56, 0x31, 0xff, 0x48, 0xbe]
@@ -270,8 +270,12 @@ public machine main()
             "{target}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let image =
-            std::fs::read(scratch.path().join(format!("out-{target}/omega-program"))).unwrap();
+        let image = std::fs::read(
+            scratch
+                .path()
+                .join(format!("out-{target}/linux_child_stack")),
+        )
+        .unwrap();
         check_linux_entry(target, elf_entry(&image), true);
     }
 }

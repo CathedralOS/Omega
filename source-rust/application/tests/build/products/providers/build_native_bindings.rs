@@ -97,7 +97,7 @@ fn windows_fixture(name: &str) -> Vec<u8> {
         ],
     );
     assert!(output.status.success(), "{output:?}");
-    std::fs::read(build.path().join("omega-program.exe")).unwrap()
+    std::fs::read(build.path().join("bound.exe")).unwrap()
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn compile_windows_console(target: &str, machine: u16) -> TemporaryDirectory {
         ],
     );
     assert!(output.status.success(), "{output:?}");
-    let image = std::fs::read(build.path().join("omega-program.exe")).unwrap();
+    let image = std::fs::read(build.path().join("bound_user.exe")).unwrap();
     assert!(image.starts_with(b"MZ"), "{target}");
     let pe = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
     assert_eq!(&image[pe..pe + 4], b"PE\0\0", "{target}");
@@ -293,7 +293,7 @@ fn windows_arm64_console_emits_with_its_authored_imports() {
 fn windows_console_emits_with_its_authored_imports() {
     let build = compile_windows_console("windows_x86_64", 0x8664);
     if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        let compiled = std::process::Command::new(build.path().join("omega-program.exe"))
+        let compiled = std::process::Command::new(build.path().join("bound_user.exe"))
             .output()
             .unwrap();
         assert!(compiled.status.success(), "{compiled:?}");

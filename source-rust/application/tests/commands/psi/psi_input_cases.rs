@@ -130,7 +130,7 @@ fn compiled_program_preserves_binary_input_and_separate_streams_for_each_process
         .unwrap();
     assert!(compiled.status.success(), "{compiled:?}");
     for bytes in [b"Z\0", b"\xffB"] {
-        let mut child = Command::new(scratch.path().join("compiled/omega-program"))
+        let mut child = Command::new(scratch.path().join("compiled/psi_input_cases"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

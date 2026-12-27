@@ -41,7 +41,7 @@ fn a_foreign_call_receives_the_established_bytes_and_their_extent() {
             "{row}"
         );
     }
-    let native = Command::new(scratch.path().join("omega-program"))
+    let native = Command::new(scratch.path().join("established_foreign_view"))
         .current_dir(scratch.path())
         .stdin(Stdio::null())
         .output()

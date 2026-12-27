@@ -61,7 +61,7 @@ fn rematerialization_with_nothing_to_rewrite_builds_and_runs() {
             let (ok, report) = project::status(&output);
             assert!(ok, "{name} on {target}: {report}");
             if cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64" {
-                let run = std::process::Command::new(scratch.path().join("out/omega-program"))
+                let run = std::process::Command::new(scratch.path().join("out/remat"))
                     .output()
                     .unwrap();
                 assert_eq!(run.status.code(), Some(0), "{name}: {run:?}");

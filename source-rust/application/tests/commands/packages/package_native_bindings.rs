@@ -27,7 +27,7 @@ fn native_callback_keeps_its_own_boundary_dependencies() {
     };
     let built = build();
     assert!(built.status.success(), "{built:?}");
-    let run = Command::new(output.join(format!("omega-program{}", std::env::consts::EXE_SUFFIX)))
+    let run = Command::new(output.join(format!("callback_only{}", std::env::consts::EXE_SUFFIX)))
         .output()
         .unwrap();
     assert!(run.status.success(), "{run:?}");
@@ -791,7 +791,7 @@ machine build(plan: @mutable BuildPlan) {{
         String::from_utf8_lossy(&ok.stderr)
     );
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let run = Command::new(build_dir.join("omega-program"))
+        let run = Command::new(build_dir.join("r10_stack_probe"))
             .output()
             .unwrap();
         assert!(
@@ -1116,7 +1116,7 @@ machine build(plan: @mutable BuildPlan) {
             minimal_windows_x64_r10_stack_dll(),
         )
         .unwrap();
-        let run = Command::new(build_dir.join("omega-program.exe"))
+        let run = Command::new(build_dir.join("r10_stack_win_probe.exe"))
             .current_dir(&build_dir)
             .output()
             .unwrap();
@@ -1341,9 +1341,7 @@ machine build(plan: @mutable BuildPlan) {{
         String::from_utf8_lossy(&built.stdout),
         String::from_utf8_lossy(&built.stderr)
     );
-    let run = Command::new(build_dir.join("omega-program"))
-        .output()
-        .unwrap();
+    let run = Command::new(build_dir.join("timer_app")).output().unwrap();
     assert!(
         run.status.success(),
         "native callback execution failed: {run:?}"
