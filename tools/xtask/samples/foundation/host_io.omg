@@ -49,21 +49,24 @@ public data FileStatInfo [copy] {
 public machine stdout_write(
     text: @[u8]
 )
-    reaches |process_authority|::StandardOutput {
+    reaches |process_authority|::StandardOutput
+{
     |console|::Console::write(text);
 }
 
 public machine stdout_write_line(
     text: @[u8]
 )
-    reaches |process_authority|::StandardOutput {
+    reaches |process_authority|::StandardOutput
+{
     |console|::Console::write_line(text);
 }
 
 public machine write_arena_stdout(
     arena: @|page_arena|::PageArena
 )
-    reaches |process_authority|::StandardOutput {
+    reaches |process_authority|::StandardOutput
+{
     let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     |console|::Console::write(@full[0..used]);
@@ -76,7 +79,8 @@ public machine read_file_exact(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: FileReadOutcome = match |byte_observation|::no_nul(path) {
         false -> FileReadOutcome::Failed { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? read_valid_path(path)
@@ -91,7 +95,8 @@ public machine read_file_exact(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let typed_path: @[u8] in |filesystem_host|::Path = valid_path as + |filesystem_host|::Path;
         let outcome: FileReadOutcome = match blocks? |filesystem|::Filesystem::metadata_path(typed_path) {
             |filesystem|::MetadataResult::Error { kind } -> FileReadOutcome::Failed { kind: kind },
@@ -125,7 +130,8 @@ public machine read_file_exact(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: FileReadOutcome = match blocks? |filesystem|::Filesystem::open(typed_path) {
             |filesystem|::OpenResult::Error { kind } -> {
                 |page_arena|::arena_close(move arena);
@@ -148,7 +154,8 @@ public machine read_file_exact(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: FileReadOutcome = match blocks? |filesystem|::Filesystem::read(file, @mutable scratch[..], 4096u64) {
             |filesystem|::IoResult::Error { kind } ->
                 match kind {
@@ -196,7 +203,8 @@ public machine read_file_exact(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let _close_outcome: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
         |page_arena|::arena_close(move arena);
         FileReadOutcome::Failed { kind: kind }
@@ -209,7 +217,8 @@ public machine write_file_exact(
 ) -> bool8
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
     let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> blocks? write_valid_path(path, bytes, false)
@@ -223,7 +232,8 @@ public machine create_new_file_exact(
 ) -> bool8
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
     let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> blocks? write_valid_path(path, bytes, true)
@@ -239,7 +249,8 @@ machine write_valid_path(
     requires |byte_observation|::no_nul(valid_path)
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
     let typed_path: @[u8] in |filesystem_host|::Path = valid_path as + |filesystem_host|::Path;
     let opened: |filesystem|::OpenResult = match exclusive_new {
         true -> blocks? |filesystem|::Filesystem::create_new(typed_path),
@@ -258,7 +269,8 @@ machine write_valid_path(
         requires written_offset <= bytes.length
         blocks?
         terminates?
-        reaches |filesystem_authority|::FilesystemContentWrite {
+        reaches |filesystem_authority|::FilesystemContentWrite
+    {
         let outcome: bool8 = match written_offset == bytes.length {
             true -> {
                 match blocks? |filesystem|::Filesystem::close(file) {
@@ -306,7 +318,8 @@ machine write_valid_path(
     ) -> bool8
         blocks?
         terminates?
-        reaches |filesystem_authority|::FilesystemContentWrite {
+        reaches |filesystem_authority|::FilesystemContentWrite
+    {
         let _close_outcome: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
         false
     }
@@ -316,7 +329,8 @@ public machine path_is_file(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |filesystem_authority|::FilesystemMetadataQuery {
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
     let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> blocks? check_valid_file(path)
@@ -328,7 +342,8 @@ public machine path_is_file(
     ) -> bool8
         requires |byte_observation|::no_nul(valid_path)
         blocks?
-        reaches |filesystem_authority|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
         let outcome: bool8 = match blocks? |filesystem|::Filesystem::metadata_path(valid_path as + |filesystem_host|::Path) {
             |filesystem|::MetadataResult::Error { kind as _error_kind } -> false,
             |filesystem|::MetadataResult::Ok { meta } ->
@@ -349,7 +364,8 @@ public machine list_dir_sorted(
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |page_arena|::TextListOutcome = match |byte_observation|::no_nul(path) {
         false -> |page_arena|::TextListOutcome::Failed { list: move destination },
         true -> blocks? collect_and_sort(path, move destination)
@@ -365,7 +381,8 @@ public machine list_dir_sorted(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOutcome::Failed { list: move destination },
             |page_arena|::TextListOpenOutcome::Ready { list as unsorted } ->
@@ -403,7 +420,8 @@ public machine list_dir_sorted(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(directory) {
             |filesystem|::DirEntryResult::Error { kind as _error_kind } -> |page_arena|::TextListOutcome::Failed { list: move list },
             |filesystem|::DirEntryResult::End -> |page_arena|::TextListOutcome::Ready { list: move list },
@@ -430,7 +448,8 @@ public machine list_dir_sorted(
     ) -> |page_arena|::TextListOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         sort_text_list_into(source, move destination)
     }
 }
@@ -439,7 +458,8 @@ public machine read_sort_index_at(
     order_arena: @|page_arena|::PageArena,
     slot: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let slice: @[u8] = |pages|::as_slice::<u8>(@order_arena.run);
     let safe_slot_index: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
     let byte_offset: u64 = safe_slot_index * 8u64;
@@ -454,7 +474,8 @@ machine write_sort_index_at(
     slot: u64,
     item_index: u64
 )
-    reaches none {
+    reaches none
+{
     let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
     let safe_slot_index: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
     let byte_offset: u64 = safe_slot_index * 8u64;
@@ -471,7 +492,8 @@ public machine init_sort_indices(
 ) -> bool8
     requires position <= count
     terminates by count - position
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match position >= count {
         true -> true,
         false -> {
@@ -495,7 +517,8 @@ machine sort_item_less(
     left_item: u64,
     right_item: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let backing: @[u8] = |pages|::as_slice::<u8>(@source.payload.run);
     let span_left: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, left_item, backing.length);
     let left_end: u64 = |page_arena|::minimum_u64(span_left.end, backing.length);
@@ -515,7 +538,8 @@ machine sift_down_heap_indices(
     steps_left: u64
 )
     terminates by steps_left
-    reaches none {
+    reaches none
+{
     match steps_left == 0u64 {
         true -> {},
         false -> {
@@ -556,7 +580,8 @@ machine heapify_sort_indices(
     remaining: u64
 )
     terminates by remaining
-    reaches none {
+    reaches none
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -573,7 +598,8 @@ machine heapsort_extract_indices(
     end: u64
 )
     terminates by end
-    reaches none {
+    reaches none
+{
     match end <= 1u64 {
         true -> {},
         false -> {
@@ -594,7 +620,8 @@ public machine sort_text_list_indices(
     order_arena: @mutable |page_arena|::PageArena,
     count: u64
 )
-    reaches none {
+    reaches none
+{
     match count > 1u64 {
         false -> {},
         true -> {
@@ -611,7 +638,8 @@ public machine sort_text_list_into(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let count: u64 = |page_arena|::text_list_count(source);
     let outcome: |page_arena|::TextListOutcome = match count == 0u64 {
         true -> |page_arena|::TextListOutcome::Ready { list: move destination },
@@ -658,7 +686,8 @@ public machine sort_text_list_into(
         terminates by count - position
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOutcome = match position >= count {
             true -> |page_arena|::TextListOutcome::Ready { list: move destination },
             false -> {
@@ -682,7 +711,8 @@ public machine path_exists(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |filesystem_authority|::FilesystemMetadataQuery {
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
     let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> blocks? check_valid_exists(path)
@@ -694,7 +724,8 @@ public machine path_exists(
     ) -> bool8
         requires |byte_observation|::no_nul(valid_path)
         blocks?
-        reaches |filesystem_authority|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
         let outcome: bool8 = match blocks? |filesystem|::Filesystem::exists(valid_path as + |filesystem_host|::Path) {
             true -> true,
             false -> false
@@ -707,7 +738,8 @@ public machine symlink_stat(
     path: @[u8]
 ) -> FileStatInfo
     blocks?
-    reaches |filesystem_authority|::FilesystemMetadataQuery {
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
     let outcome: FileStatInfo = match |byte_observation|::no_nul(path) {
         false -> FileStatInfo::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? query_valid(path)
@@ -719,7 +751,8 @@ public machine symlink_stat(
     ) -> FileStatInfo
         requires |byte_observation|::no_nul(valid_path)
         blocks?
-        reaches |filesystem_authority|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
         let outcome: FileStatInfo = match blocks? |filesystem|::Filesystem::symlink_metadata(valid_path as + |filesystem_host|::Path) {
             |filesystem|::MetadataResult::Error { kind } ->
                 match kind {
@@ -752,7 +785,8 @@ public machine ensure_dir_all(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery {
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+{
     let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> blocks? create_valid_dir(path)
@@ -764,7 +798,8 @@ public machine ensure_dir_all(
     ) -> bool8
         requires |byte_observation|::no_nul(valid_path)
         blocks?
-        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
         let outcome: bool8 = match blocks? |filesystem|::Filesystem::create_dir_all(valid_path as + |filesystem_host|::Path) {
             |filesystem|::UnitResult::Ok -> true,
             |filesystem|::UnitResult::Error { kind as _error_kind } -> false
@@ -778,7 +813,8 @@ public machine remove_path_if_exists(
 ) -> bool8
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
+{
     let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> blocks? remove_valid(path)
@@ -791,7 +827,8 @@ public machine remove_path_if_exists(
         requires |byte_observation|::no_nul(valid_path)
         blocks?
         terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
+    {
         let typed_path: @[u8] in |filesystem_host|::Path = valid_path as + |filesystem_host|::Path;
         let outcome: bool8 = match blocks? |filesystem|::Filesystem::symlink_metadata(typed_path) {
             |filesystem|::MetadataResult::Error { kind } ->
@@ -829,7 +866,8 @@ public machine remove_path_if_exists(
     ) -> bool8
         blocks?
         terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
+    {
         let outcome: bool8 = match blocks? |filesystem|::Filesystem::remove_dir_all(typed_path) {
             |filesystem|::UnitResult::Ok -> true,
             |filesystem|::UnitResult::Error { kind as _error_kind } -> false
@@ -842,7 +880,8 @@ public machine remove_path_if_exists(
     ) -> bool8
         blocks?
         terminates?
-        reaches |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
         let outcome: bool8 = match blocks? |filesystem|::Filesystem::remove(typed_path) {
             |filesystem|::UnitResult::Ok -> true,
             |filesystem|::UnitResult::Error { kind as _error_kind } -> false
@@ -856,7 +895,8 @@ public machine read_argument_exact(
 ) -> ArgReadOutcome
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ArgReadOutcome = match |page_arena|::open_arena(4096u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> ArgReadOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as initial_arena } -> attempt_read_argument(argument_index, move initial_arena, 1u64)
@@ -872,7 +912,8 @@ public machine read_argument_exact(
         terminates by retry_budget
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable work_arena: |page_arena|::PageArena = move arena;
         let read_outcome: |arguments|::ArgumentRead = read_arg_into_arena(argument_index, @mutable work_arena);
         let outcome: ArgReadOutcome = match read_outcome {
@@ -917,7 +958,8 @@ public machine collect_all_arguments(
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ArgListOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> ArgListOutcome::OpenFailed,
         |page_arena|::TextListOpenOutcome::Ready { list } -> collect_loop(move list, 0u64)
@@ -931,7 +973,8 @@ public machine collect_all_arguments(
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ArgListOutcome = match read_argument_exact(argument_index) {
             ArgReadOutcome::End -> ArgListOutcome::Ready { list: move list },
             ArgReadOutcome::Failed -> ArgListOutcome::Failed { list: move list },
@@ -957,7 +1000,8 @@ public machine read_env_exact(
 ) -> EnvReadOutcome
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: EnvReadOutcome = match |page_arena|::open_arena(4096u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> EnvReadOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as initial_arena } -> attempt_read_env(variable_name, move initial_arena, 1u64)
@@ -973,7 +1017,8 @@ public machine read_env_exact(
         terminates by retry_budget
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable work_arena: |page_arena|::PageArena = move arena;
         let read_outcome: |arguments|::EnvironmentRead = read_env_into_arena(variable_name, @mutable work_arena);
         let outcome: EnvReadOutcome = match read_outcome {
@@ -1021,8 +1066,11 @@ public machine push_standard_inherited_env(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
-    let vars: [@[u8]; 36] = [
+    crashes? Abort
+{
+    let vars: [@[u8]; 38] = [
+        "OS",
+        "PROCESSOR_ARCHITECTURE",
         "PATH",
         "Path",
         "SystemRoot",
@@ -1074,7 +1122,8 @@ public machine push_standard_inherited_env(
         terminates by names.length - position
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOutcome = match position >= names.length {
             true -> |page_arena|::TextListOutcome::Ready { list: move list },
             false -> {
@@ -1107,7 +1156,8 @@ public machine push_standard_inherited_env(
     ) -> |page_arena|::TextListOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let value_full: @[u8] = |pages|::as_slice::<u8>(@env_value_arena.run);
         let value_used: u64 = |page_arena|::minimum_u64(env_value_arena.used_bytes, value_full.length);
         let pair_size: u64 = |page_arena|::checked_add_u64(var_name.length, |page_arena|::checked_add_u64(value_used, 2u64));
@@ -1157,7 +1207,8 @@ public machine read_executable_path_exact(
 ) -> EnvReadOutcome
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: EnvReadOutcome = match |page_arena|::open_arena(4096u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> EnvReadOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as initial_arena } -> attempt_read_executable(move initial_arena, 1u64)
@@ -1172,7 +1223,8 @@ public machine read_executable_path_exact(
         terminates by retry_budget
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable work_arena: |page_arena|::PageArena = move arena;
         let read_outcome: |arguments|::EnvironmentRead = read_executable_into_arena(@mutable work_arena);
         let outcome: EnvReadOutcome = match read_outcome {
@@ -1214,7 +1266,8 @@ public machine read_executable_path_exact(
     machine read_executable_into_arena(
         arena: @mutable |page_arena|::PageArena
     ) -> |arguments|::EnvironmentRead
-        reaches |process_authority|::ProcessArguments {
+        reaches |process_authority|::ProcessArguments
+    {
         let capacity_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
         |arguments|::ProcessEnvironmentReader::read_executable_path(capacity_slice)
     }
@@ -1224,7 +1277,8 @@ machine read_arg_into_arena(
     argument_index: u64,
     arena: @mutable |page_arena|::PageArena
 ) -> |arguments|::ArgumentRead
-    reaches |process_authority|::ProcessArguments {
+    reaches |process_authority|::ProcessArguments
+{
     let capacity_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
     |arguments|::ProcessArgumentReader::read_argument(argument_index, capacity_slice)
 }
@@ -1233,7 +1287,8 @@ machine read_env_into_arena(
     variable_name: @[u8],
     arena: @mutable |page_arena|::PageArena
 ) -> |arguments|::EnvironmentRead
-    reaches |process_authority|::ProcessArguments {
+    reaches |process_authority|::ProcessArguments
+{
     let capacity_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
     |arguments|::ProcessEnvironmentReader::read_variable(variable_name, capacity_slice)
 }
@@ -1241,7 +1296,8 @@ machine read_env_into_arena(
 public machine sha256_bytes_32(
     payload: @[u8]
 ) -> [u8; 32]
-    reaches none {
+    reaches none
+{
     mutable state: |sha256|::Sha256;
     |sha256|::digest_slice(@mutable state, payload);
     state.out32
@@ -1253,7 +1309,8 @@ public machine push_sha256_hex(
 ) -> |page_arena|::ArenaGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let digest: [u8; 32] = sha256_bytes_32(payload);
     |page_arena|::arena_push_hex_slice(move arena, @digest[..])
 }
@@ -1265,7 +1322,8 @@ public machine path_join_into(
 ) -> |page_arena|::ArenaGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let is_verbatim_windows: bool8 = base_path.length >= 4u64 && base_path[0] == 92u8 && base_path[1] == 92u8 && (base_path[2] == 63u8 || base_path[2] == 46u8)
         && base_path[3] == 92u8;
     let join_separator: u8 = match is_verbatim_windows {
@@ -1305,7 +1363,8 @@ public machine path_join_into(
         terminates by child_slice.length - offset
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::ArenaGrowOutcome = match offset >= child_slice.length {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move target_arena },
             false -> {
@@ -1331,7 +1390,8 @@ public machine canonicalize_exact(
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |page_arena|::ArenaOpenOutcome = match |byte_observation|::no_nul(path) {
         false -> |page_arena|::ArenaOpenOutcome::Failed,
         true -> blocks? try_canonical_size(path, 4096u64, 1u64)
@@ -1348,7 +1408,8 @@ public machine canonicalize_exact(
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let typed_path: @[u8] in |filesystem_host|::Path = valid_path as + |filesystem_host|::Path;
         let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(buffer_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -1393,7 +1454,8 @@ public machine canonicalize_exact(
         arena: @mutable |page_arena|::PageArena
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |filesystem_authority|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
         let buffer_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
         blocks? |filesystem|::Filesystem::canonicalize(typed_path, buffer_mut)
     }
@@ -1403,7 +1465,8 @@ public machine canonicalize_exact(
     ) -> |page_arena|::ArenaOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable working_arena: |page_arena|::PageArena = move arena;
         let resolved_bytes: u64 = find_nul_length(@working_arena);
         let outcome: |page_arena|::ArenaOpenOutcome = match resolved_bytes > 0u64 {
@@ -1426,7 +1489,8 @@ public machine canonicalize_exact(
     machine find_nul_length(
         arena: @|page_arena|::PageArena
     ) -> u64
-        reaches none {
+        reaches none
+    {
         let slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
         |byte_text|::find_byte(slice, 0u8, 0u64)
     }
@@ -1436,7 +1500,8 @@ public machine path_has_parent_dir(
     child_path: @[u8],
     parent_dir: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let slash_offset: u64 = rfind_separator(child_path, child_path.length);
     transition slash_offset < child_path.length {
         false -> false,
@@ -1448,7 +1513,8 @@ public machine path_is_inside_directory(
     candidate_path: @[u8],
     directory_path: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match directory_path.length == 0u64 || candidate_path.length <= directory_path.length {
         true -> false,
         false ->
@@ -1471,7 +1537,8 @@ machine rfind_separator(
     requires limit <= path.length
     ensures result <= path.length
     terminates by limit
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match limit == 0u64 {
         true -> path.length,
         false -> {

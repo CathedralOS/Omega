@@ -67,7 +67,8 @@ public machine sample_outcome_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition outcome {
         SampleOutcome::AllocationFailed -> {},
         SampleOutcome::Failed { message } -> |page_arena|::arena_close(move message),
@@ -85,7 +86,8 @@ public machine accept_review_outcome_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition outcome {
         AcceptReviewResult::AllocationFailed -> {},
         AcceptReviewResult::Ready { accepted_any as _accepted_any, rewritten } -> |page_arena|::arena_close(move rewritten)
@@ -95,7 +97,8 @@ public machine accept_review_outcome_close(
 machine arena_slice<'arena>(
     arena: @'arena |page_arena|::PageArena
 ) -> @'arena [u8]
-    reaches none {
+    reaches none
+{
     let full: @'arena [u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
@@ -105,7 +108,8 @@ machine text_item_slice<'list>(
     list: @'list |page_arena|::TextList,
     index: u64
 ) -> @'list [u8]
-    reaches none {
+    reaches none
+{
     let backing: @'list [u8] = |pages|::as_slice::<u8>(@list.payload.run);
     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, index, backing.length);
     let safe_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
@@ -118,7 +122,8 @@ machine copy_bytes_arena(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let reserve: u64 = match bytes.length == 0u64 {
         true -> 64u64,
         false -> bytes.length
@@ -143,7 +148,8 @@ machine grow_slice(
 ) -> |page_arena|::ArenaGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition state {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
         |page_arena|::ArenaGrowOutcome::Ready { arena } -> |page_arena|::arena_push_slice(move arena, bytes)
@@ -156,7 +162,8 @@ machine grow_byte(
 ) -> |page_arena|::ArenaGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition state {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
         |page_arena|::ArenaGrowOutcome::Ready { arena } -> |page_arena|::arena_push_byte(move arena, byte_value)
@@ -169,7 +176,8 @@ machine grow_i64(
 ) -> |page_arena|::ArenaGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition state {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
         |page_arena|::ArenaGrowOutcome::Ready { arena } -> |page_arena|::arena_push_i64_decimal(move arena, value)
@@ -182,7 +190,8 @@ machine grow_u64(
 ) -> |page_arena|::ArenaGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition state {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
         |page_arena|::ArenaGrowOutcome::Ready { arena } -> |page_arena|::arena_push_u64_decimal(move arena, value)
@@ -195,7 +204,8 @@ machine grow_json_escaped(
 ) -> |page_arena|::ArenaGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition state {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
         |page_arena|::ArenaGrowOutcome::Ready { arena } -> |json_codec|::json_push_escaped_string(move arena, bytes)
@@ -208,7 +218,8 @@ machine grow_hex_slice(
 ) -> |page_arena|::ArenaGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition state {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
         |page_arena|::ArenaGrowOutcome::Ready { arena } -> |page_arena|::arena_push_hex_slice(move arena, bytes)
@@ -221,7 +232,8 @@ machine grow_sha256_hex(
 ) -> |page_arena|::ArenaGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition state {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
         |page_arena|::ArenaGrowOutcome::Ready { arena } -> |host_io|::push_sha256_hex(move arena, bytes)
@@ -234,7 +246,8 @@ machine list_push_step(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition state {
         |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
         |page_arena|::TextListOutcome::Ready { list } -> |page_arena|::text_list_push(move list, item)
@@ -247,7 +260,8 @@ machine resolve_path_open(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |page_arena|::ArenaOpenOutcome = match is_absolute_host_path(candidate_path) {
         true -> copy_bytes_arena(candidate_path),
         false -> join_path_open(base_directory, candidate_path)
@@ -257,7 +271,8 @@ machine resolve_path_open(
     machine is_absolute_host_path(
         path: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let starts_forward_slash: bool8 = path.length >= 1u64 && path[0] == 47u8;
         let starts_unc_or_verbatim: bool8 = path.length >= 2u64 && path[0] == 92u8 && path[1] == 92u8;
         let has_drive_colon: bool8 = path.length >= 3u64 && ((path[0] >= 65u8 && path[0] <= 90u8) || (path[0] >= 97u8 && path[0] <= 122u8)) && path[1] == 58u8
@@ -272,7 +287,8 @@ machine join_path_open(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let reserve: u64 = |page_arena|::checked_add_u64(base_directory.length, |page_arena|::checked_add_u64(child_relative.length, 16u64));
     let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -291,7 +307,8 @@ machine join_path_open(
 machine process_error_kind_label(
     kind: |console_process|::ProcessErrorKind
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition kind {
         |console_process|::ProcessErrorKind::Other -> "Other",
         |console_process|::ProcessErrorKind::NotFound -> "NotFound",
@@ -312,7 +329,8 @@ machine format_pair_message(
 ) -> SampleOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let reserve: u64 = |page_arena|::checked_add_u64(prefix.length, |page_arena|::checked_add_u64(detail.length, 16u64));
     let outcome: SampleOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
@@ -336,7 +354,8 @@ machine make_ready_state(
 ) -> SampleOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: SampleOutcome = match copy_bytes_arena(label) {
         |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> SampleOutcome::Ready { state: move arena }
@@ -350,7 +369,8 @@ public machine pending_non_row_decisions(
 ) -> |page_arena|::ArenaGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     scan_review_lines(review_bytes, 0u64, move output_arena, false)
 
     machine scan_review_lines(
@@ -363,7 +383,8 @@ public machine pending_non_row_decisions(
         terminates by bytes.length - offset
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::ArenaGrowOutcome = match offset >= bytes.length {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
             false -> {
@@ -406,7 +427,8 @@ public machine accept_pending_row_decisions(
 ) -> AcceptReviewResult
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let initial_bytes: u64 = match review_bytes.length < 4096u64 {
         true -> 4096u64,
         false -> review_bytes.length
@@ -427,7 +449,8 @@ public machine accept_pending_row_decisions(
         terminates by bytes.length - offset
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: AcceptReviewResult = match offset >= bytes.length {
             true -> AcceptReviewResult::Ready { accepted_any: changed, rewritten: move arena },
             false -> {
@@ -474,7 +497,8 @@ public machine accept_pending_row_decisions(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::ArenaGrowOutcome = match is_row_pending && body.length >= 8u64 {
             false -> |page_arena|::arena_push_slice(move arena, body),
             true -> {
@@ -500,7 +524,8 @@ data FlagMatch [copy] {
 machine is_forbidden_cli_flag(
     token: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let equals_index: u64 = |byte_text|::find_byte(token, 61u8, 0u64);
     let flag_name: @[u8] = @token[0..equals_index];
     |byte_text|::bytes_equal(flag_name, "--entry-ram") || |byte_text|::bytes_equal(flag_name, "--engine") || |byte_text|::bytes_equal(flag_name, "--both")
@@ -527,7 +552,8 @@ machine inspect_cli_flag(
     flag_name: @[u8],
     command_kind: CliCommand
 ) -> FlagMatch
-    reaches none {
+    reaches none
+{
     let is_check: bool8 = match command_kind {
         CliCommand::Check -> true,
         CliCommand::Build -> false,
@@ -691,7 +717,8 @@ machine inspect_cli_flag(
 machine is_nonempty_nonblank_no_nul(
     text: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let trimmed: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(text);
     let has_content: bool8 = text.length > 0u64 && trimmed.end > trimmed.start;
     let outcome: bool8 = match has_content {
@@ -705,7 +732,8 @@ machine validate_manifest_cli_arguments(
     cli_arguments: @|page_arena|::TextList,
     role: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let total: u64 = |page_arena|::text_list_count(cli_arguments);
     let is_check_role: bool8 = |byte_text|::bytes_equal(role, "check-only") || |byte_text|::bytes_equal(role, "intended-invalid") || |byte_text|::bytes_equal(
         role,
@@ -724,7 +752,8 @@ machine validate_manifest_cli_arguments(
     ) -> bool8
         requires position <= total
         terminates by total - position
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match position >= total {
             true -> true,
             false ->
@@ -744,7 +773,8 @@ machine validate_manifest_cli_arguments(
     ) -> bool8
         requires remaining <= total
         terminates by remaining
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false ->
@@ -770,7 +800,8 @@ machine validate_manifest_cli_arguments(
     ) -> bool8
         requires position <= total
         terminates by total - position
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match position >= total {
             true -> true,
             false -> {
@@ -807,7 +838,8 @@ machine validate_manifest_cli_arguments(
 public machine has_check_only_command_argument(
     cli_arguments: @|page_arena|::TextList
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let total: u64 = |page_arena|::text_list_count(cli_arguments);
     scan_arguments(cli_arguments, 0u64, total)
 
@@ -818,7 +850,8 @@ public machine has_check_only_command_argument(
     ) -> bool8
         requires position <= total
         terminates by total - position
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match position >= total {
             true -> false,
             false -> {
@@ -848,7 +881,8 @@ public machine has_cli_arguments_for_command(
     cli_arguments: @|page_arena|::TextList,
     command_kind: CliCommand
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let total: u64 = |page_arena|::text_list_count(cli_arguments);
     scan_arguments(cli_arguments, command_kind, 0u64, total)
 
@@ -860,7 +894,8 @@ public machine has_cli_arguments_for_command(
     ) -> bool8
         requires position <= total
         terminates by total - position
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match position >= total {
             true -> false,
             false -> {
@@ -893,7 +928,8 @@ machine append_filtered_cli_arguments(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let total: u64 = |page_arena|::text_list_count(cli_arguments);
     walk_flags(move list, cli_arguments, command_kind, 0u64, total)
 
@@ -908,7 +944,8 @@ machine append_filtered_cli_arguments(
         terminates by total - position
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOutcome = match position >= total {
             true -> |page_arena|::TextListOutcome::Ready { list: move accumulated },
             false -> {
@@ -950,7 +987,8 @@ machine append_filtered_cli_arguments(
         terminates by end_position - cursor
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOutcome = match cursor >= end_position {
             true -> |page_arena|::TextListOutcome::Ready { list: move accumulated },
             false -> {
@@ -972,7 +1010,8 @@ machine append_source_inputs(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let total: u64 = |page_arena|::text_list_count(source_inputs);
     loop_inputs(move list, source_inputs, 0u64, total)
 
@@ -986,7 +1025,8 @@ machine append_source_inputs(
         terminates by total - position
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOutcome = match position >= total {
             true -> |page_arena|::TextListOutcome::Ready { list: move accumulated },
             false -> {
@@ -1012,7 +1052,8 @@ machine maybe_configure_loader_environment(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition has_fixture {
         false -> |page_arena|::TextListOutcome::Ready { list: move environment_list },
         true -> |foreign_fixture|::configure_loader_env(move environment_list, fixture_reference, is_windows, is_darwin)
@@ -1026,7 +1067,8 @@ machine list_push_flag_if(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition enabled {
         false -> move state,
         true -> list_push_step(move state, flag)
@@ -1040,7 +1082,8 @@ machine list_append_filtered_cli_arguments_step(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition state {
         |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
         |page_arena|::TextListOutcome::Ready { list as ready } -> append_filtered_cli_arguments(move ready, cli_arguments, command)
@@ -1053,7 +1096,8 @@ machine list_append_source_inputs_step(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition state {
         |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
         |page_arena|::TextListOutcome::Ready { list as ready } -> append_source_inputs(move ready, source_inputs)
@@ -1067,7 +1111,8 @@ machine list_append_optional_source_inputs_step(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition skip_inputs {
         true -> move state,
         false -> list_append_source_inputs_step(move state, source_inputs)
@@ -1132,7 +1177,8 @@ machine sample_manifest_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |page_arena|::text_list_close(move manifest.cli_arguments);
     |page_arena|::text_list_close(move manifest.source_inputs);
     |page_arena|::text_list_close(move manifest.output_keys);
@@ -1157,7 +1203,8 @@ machine push_trimmed_nonempty_lines(
 ) -> |page_arena|::TextListOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     scan_lines(move list, text, 0u64)
 
     machine scan_lines(
@@ -1169,7 +1216,8 @@ machine push_trimmed_nonempty_lines(
         terminates by bytes.length - offset
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOutcome = match offset >= bytes.length {
             true -> |page_arena|::TextListOutcome::Ready { list: move accumulated },
             false -> {
@@ -1304,7 +1352,8 @@ machine parse_json_string_array(
 ) -> JsonStringArrayOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let total: u64 = |json_codec|::json_container_length(document, node_id);
     loop_array(document, node_id, move list, 0u64, total, reject_empty_strings)
 
@@ -1320,7 +1369,8 @@ machine parse_json_string_array(
         terminates by total - position
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: JsonStringArrayOutcome = match position >= total {
             true -> JsonStringArrayOutcome::Ready { list: move accumulated },
             false -> {
@@ -1367,7 +1417,8 @@ machine parse_json_string_array(
 machine parse_termination_bytes(
     bytes: @[u8]
 ) -> TerminationParseOutcome
-    reaches none {
+    reaches none
+{
     let span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(bytes);
     let safe_end: u64 = |page_arena|::minimum_u64(span.end, bytes.length);
     let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
@@ -1394,7 +1445,8 @@ machine make_manifest_error(
 ) -> ManifestLoadOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ManifestLoadOutcome = match copy_bytes_arena(message) {
         |page_arena|::ArenaOpenOutcome::Failed -> ManifestLoadOutcome::AllocationFailed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> ManifestLoadOutcome::Error { message: move arena }
@@ -1408,7 +1460,8 @@ machine make_manifest_offset_error(
 ) -> ManifestLoadOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ManifestLoadOutcome = match |page_arena|::open_arena(|page_arena|::checked_add_u64(prefix.length, 32u64)) {
         |page_arena|::ArenaOpenOutcome::Failed -> ManifestLoadOutcome::AllocationFailed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
@@ -1430,7 +1483,8 @@ machine open_empty_sample_manifest(
 ) -> ManifestLoadOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ManifestLoadOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> {
             |page_arena|::text_list_close(move cli_arguments);
@@ -1458,7 +1512,8 @@ machine open_empty_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ManifestLoadOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 close_three_lists(move cli_arguments, move source_inputs, move output_keys);
@@ -1497,7 +1552,8 @@ machine open_empty_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ManifestLoadOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 close_five_lists(move cli_arguments, move source_inputs, move output_keys, move output_fixtures, move output_present);
@@ -1551,7 +1607,8 @@ machine open_empty_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ManifestLoadOutcome = match |page_arena|::open_arena(64u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_all_lists(
@@ -1659,7 +1716,8 @@ machine open_empty_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ManifestLoadOutcome = match |page_arena|::open_arena(64u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_lists_and_four_arenas(
@@ -1792,7 +1850,8 @@ machine open_empty_sample_manifest(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         |page_arena|::text_list_close(move first);
         |page_arena|::text_list_close(move second);
         |page_arena|::text_list_close(move third);
@@ -1807,7 +1866,8 @@ machine open_empty_sample_manifest(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         close_three_lists(move first, move second, move third);
         |page_arena|::text_list_close(move fourth);
         |page_arena|::text_list_close(move fifth);
@@ -1825,7 +1885,8 @@ machine open_empty_sample_manifest(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         close_five_lists(move first, move second, move third, move fourth, move fifth);
         close_three_lists(move sixth, move seventh, move eighth);
     }
@@ -1846,7 +1907,8 @@ machine open_empty_sample_manifest(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         close_all_lists(move first, move second, move third, move fourth, move fifth, move sixth, move seventh, move eighth);
         |page_arena|::arena_close(move arena_one);
         |page_arena|::arena_close(move arena_two);
@@ -1866,7 +1928,8 @@ machine load_sample_manifest(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let default_workflow: PackageWorkflow = match has_build {
         true -> PackageWorkflow::Locked,
         false -> PackageWorkflow::Staged
@@ -1894,7 +1957,8 @@ machine load_sample_manifest(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ManifestLoadOutcome = match has_manifest {
             false -> blocks? load_entry_and_companion_files(sample_directory, role, entry_name, move manifest),
             true ->
@@ -1917,7 +1981,8 @@ machine load_sample_manifest(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ManifestLoadOutcome = match join_path_open(sample_directory, "sample.json") {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 sample_manifest_close(move manifest);
@@ -1955,7 +2020,8 @@ machine load_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable current: SampleManifest = move manifest;
         let root: u64 = owned_document.root_node;
         let is_obj: bool8 = |json_codec|::json_node_kind(@owned_document, root) == |json_codec|::JSON_OBJECT && !|json_codec|::json_object_has_duplicate_keys(
@@ -2009,7 +2075,8 @@ machine load_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable current: SampleManifest = move manifest;
         let budget_node: u64 = |json_codec|::json_object_get(@owned_document, root, "psi_work_budget");
         let budget_valid: bool8 = match budget_node == |json_codec|::JSON_INVALID_NODE || |json_codec|::json_node_kind(@owned_document, budget_node) == |json_codec|::JSON_NULL {
@@ -2059,7 +2126,8 @@ machine load_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable current: SampleManifest = move manifest;
         let cli_arguments_node: u64 = |json_codec|::json_object_get(@owned_document, root, "cli_args");
         let outcome: ManifestLoadOutcome = match cli_arguments_node == |json_codec|::JSON_INVALID_NODE {
@@ -2110,7 +2178,8 @@ machine load_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable current: SampleManifest = move manifest;
         let sources_node: u64 = |json_codec|::json_object_get(@owned_document, root, "source_inputs");
         let outcome: ManifestLoadOutcome = match sources_node == |json_codec|::JSON_INVALID_NODE {
@@ -2157,7 +2226,8 @@ machine load_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable current: SampleManifest = move manifest;
         let rejection_contains_node: u64 = |json_codec|::json_object_get(@owned_document, root, "rejection_contains");
         let outcome: ManifestLoadOutcome = match rejection_contains_node == |json_codec|::JSON_INVALID_NODE {
@@ -2200,7 +2270,8 @@ machine load_sample_manifest(
         ) -> ManifestLoadOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             mutable current: SampleManifest = move manifest;
             let rejection_any_node: u64 = |json_codec|::json_object_get(@owned_document, root, "rejection_any_contains");
             let outcome: ManifestLoadOutcome = match rejection_any_node == |json_codec|::JSON_INVALID_NODE {
@@ -2245,7 +2316,8 @@ machine load_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable current: SampleManifest = move manifest;
         let output_node: u64 = |json_codec|::json_object_get(@owned_document, root, "output_files");
         let has_outputs: bool8 = output_node != |json_codec|::JSON_INVALID_NODE;
@@ -2297,7 +2369,8 @@ machine load_sample_manifest(
         terminates by total - position
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ManifestStepOutcome = match position >= total {
             true -> ManifestStepOutcome { invalid: false, oom: false, manifest: move manifest },
             false ->
@@ -2393,7 +2466,8 @@ machine load_sample_manifest(
     ) -> ManifestStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable updated: SampleManifest = move manifest;
         let outcome: ManifestStepOutcome = match |page_arena|::text_list_push(move updated.output_keys, relative_key) {
             |page_arena|::TextListOutcome::Failed { list as kept_keys } -> {
@@ -2434,7 +2508,8 @@ machine load_sample_manifest(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let site_node: u64 = |json_codec|::json_object_get(@owned_document, root, "rejection_at");
         let step_site: ManifestStepOutcome = parse_rejection_site_node(@owned_document, site_node, move manifest);
         let incomplete_node: u64 = |json_codec|::json_object_get(@owned_document, root, "incomplete");
@@ -2468,7 +2543,8 @@ machine load_sample_manifest(
     ) -> ManifestStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let is_valid_object: bool8 = |json_codec|::json_node_kind(document, site_node) == |json_codec|::JSON_OBJECT && !|json_codec|::json_object_has_duplicate_keys(
             document,
             site_node
@@ -2530,7 +2606,8 @@ machine load_sample_manifest(
     ) -> ManifestStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let is_valid_incomplete_object: bool8 = |json_codec|::json_node_kind(document, incomplete_node) == |json_codec|::JSON_OBJECT && !|json_codec|::json_object_has_duplicate_keys(
             document,
             incomplete_node
@@ -2594,7 +2671,8 @@ machine load_sample_manifest(
     ) -> ManifestStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition previous.invalid || previous.oom || saved_psi_node == |json_codec|::JSON_INVALID_NODE {
             true -> move previous,
             false -> parse_saved_psi_inner(document, saved_psi_node, role, move previous.manifest)
@@ -2609,7 +2687,8 @@ machine load_sample_manifest(
     ) -> ManifestStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable current: SampleManifest = move manifest;
         let is_obj: bool8 = |json_codec|::json_node_kind(document, saved_psi_node) == |json_codec|::JSON_OBJECT && !|json_codec|::json_object_has_duplicate_keys(
             document,
@@ -2708,7 +2787,8 @@ machine load_sample_manifest(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable updated: SampleManifest = move manifest;
         let outcome: ManifestLoadOutcome = match |page_arena|::text_list_count(@updated.source_inputs) == 0u64 {
             false -> blocks? load_header_then_companions(sample_directory, role, entry_name, move updated),
@@ -2737,7 +2817,8 @@ machine load_sample_manifest(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: ManifestLoadOutcome = match entry_name.length > 0u64 {
                 false -> blocks? load_optional_companion_files(sample_directory, role, move manifest),
                 true -> {
@@ -2771,7 +2852,8 @@ machine load_sample_manifest(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ManifestStepOutcome = match join_path_open(sample_directory, entry_name) {
             |page_arena|::ArenaOpenOutcome::Failed -> ManifestStepOutcome { invalid: false, oom: true, manifest: move manifest },
             |page_arena|::ArenaOpenOutcome::Ready { arena as entry_path } -> {
@@ -2830,7 +2912,8 @@ machine load_sample_manifest(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable updated: SampleManifest = move manifest;
         let should_load_rejection_fallback: bool8 = |byte_text|::bytes_equal(role, "intended-invalid") && |page_arena|::text_list_count(@updated.rejection_contains) == 0u64
             && |page_arena|::text_list_count(@updated.rejection_any_contains) == 0u64;
@@ -2863,7 +2946,8 @@ machine load_sample_manifest(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: TryLoadListOutcome = match blocks? try_load_rejection_file(sample_directory, "expected_diagnostic.txt", move destination_list) {
                 TryLoadListOutcome::Failed { list as kept } -> TryLoadListOutcome::Failed { list: move kept },
                 TryLoadListOutcome::Loaded { list as loaded_diagnostic } -> TryLoadListOutcome::Loaded { list: move loaded_diagnostic },
@@ -2885,7 +2969,8 @@ machine load_sample_manifest(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let native_step: ManifestStepOutcome = blocks? load_native_rejection_file(sample_directory, move manifest);
             let outcome: ManifestLoadOutcome = match native_step.oom {
                 true -> {
@@ -2913,7 +2998,8 @@ machine load_sample_manifest(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ManifestStepOutcome = match join_path_open(sample_directory, "expected_native_error.txt") {
             |page_arena|::ArenaOpenOutcome::Failed -> ManifestStepOutcome { invalid: false, oom: true, manifest: move manifest },
             |page_arena|::ArenaOpenOutcome::Ready { arena as native_rejection_path } -> {
@@ -2964,7 +3050,8 @@ machine load_sample_manifest(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         blocks? load_expected_stdout(sample_directory, move manifest)
 
         machine load_expected_stdout(
@@ -2975,7 +3062,8 @@ machine load_sample_manifest(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             mutable updated: SampleManifest = move manifest;
             let outcome: ManifestLoadOutcome = match blocks? try_load_exact_arena(sample_directory, "expected_stdout.txt", move updated.expected_stdout) {
                 TryLoadArenaOutcome::Failed { arena } -> {
@@ -3004,7 +3092,8 @@ machine load_sample_manifest(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             mutable updated: SampleManifest = move manifest;
             let outcome: ManifestLoadOutcome = match blocks? try_load_exact_arena(sample_directory, "expected_stderr.txt", move updated.expected_stderr) {
                 TryLoadArenaOutcome::Failed { arena } -> {
@@ -3033,7 +3122,8 @@ machine load_sample_manifest(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: ManifestLoadOutcome = match join_path_open(sample_directory, "input.txt") {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     sample_manifest_close(move manifest);
@@ -3067,7 +3157,8 @@ machine load_sample_manifest(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: TryLoadListOutcome = match join_path_open(sample_directory, filename) {
             |page_arena|::ArenaOpenOutcome::Failed -> TryLoadListOutcome::Failed { list: move target_list },
             |page_arena|::ArenaOpenOutcome::Ready { arena as file_path } -> {
@@ -3107,7 +3198,8 @@ machine load_sample_manifest(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: TryLoadArenaOutcome = match join_path_open(sample_directory, filename) {
             |page_arena|::ArenaOpenOutcome::Failed -> TryLoadArenaOutcome::Failed { arena: move target_arena },
             |page_arena|::ArenaOpenOutcome::Ready { arena as file_path } -> {
@@ -3158,7 +3250,8 @@ public machine parsed_observation_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |page_arena|::arena_close(move observation.error_message);
     |page_arena|::arena_close(move observation.termination);
     |page_arena|::arena_close(move observation.exit_limitation);
@@ -3175,7 +3268,8 @@ machine format_channel_diff_arena(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let common_length: u64 = |page_arena|::minimum_u64(left.length, right.length);
     let offset: u64 = find_first_diff(left, right, 0u64, common_length);
     let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(|page_arena|::checked_add_u64(channel.length, 96u64)) {
@@ -3222,7 +3316,8 @@ machine format_channel_diff_arena(
         requires position <= limit, limit <= left.length, limit <= right.length
         ensures result <= limit
         terminates by limit - position
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match position >= limit {
             true -> limit,
             false ->
@@ -3240,7 +3335,8 @@ machine format_channel_diff_arena(
     ) -> |page_arena|::ArenaGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let digits: @[u8] = "0123456789abcdef";
         let high_nibble: u64 = ((value as u64) >> 4u64) & 15u64;
         let low_nibble: u64 = (value as u64) & 15u64;
@@ -3256,7 +3352,8 @@ public machine compare_observations_agreement(
 ) -> ObservationAgreementOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let native_stdout: @[u8] = arena_slice(@native_observation.stdout);
     let psi_stdout: @[u8] = arena_slice(@psi_observation.stdout);
     let outcome: ObservationAgreementOutcome = match !|byte_text|::bytes_equal(native_stdout, psi_stdout) {
@@ -3279,7 +3376,8 @@ public machine compare_observations_agreement(
     ) -> ObservationAgreementOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ObservationAgreementOutcome = match format_channel_diff_arena(channel, left, right) {
             |page_arena|::ArenaOpenOutcome::Failed -> ObservationAgreementOutcome::AllocationFailed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> ObservationAgreementOutcome::Mismatch { message: move arena }
@@ -3292,7 +3390,8 @@ public machine compare_observations_agreement(
     ) -> ObservationAgreementOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ObservationAgreementOutcome = match copy_bytes_arena(message) {
             |page_arena|::ArenaOpenOutcome::Failed -> ObservationAgreementOutcome::AllocationFailed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> ObservationAgreementOutcome::Mismatch { message: move arena }
@@ -3306,7 +3405,8 @@ public machine compare_observations_agreement(
     ) -> ObservationAgreementOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ObservationAgreementOutcome = match limitation.length == 0u64 {
             true -> mismatch_outcome(prefix),
             false -> {
@@ -3339,7 +3439,8 @@ public machine compare_observations_agreement(
     ) -> ObservationAgreementOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let limitation_slice: @[u8] = arena_slice(@native_observation.exit_limitation);
         let outcome: ObservationAgreementOutcome = match psi_observation.has_exit {
             false ->
@@ -3418,7 +3519,8 @@ machine close_arena_outcome(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition outcome {
         |page_arena|::ArenaOpenOutcome::Failed -> {},
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> |page_arena|::arena_close(move arena)
@@ -3429,7 +3531,8 @@ machine open_empty_fixture(
 ) -> EmptyFixtureOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let binary_open: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(64u64);
     let sha_open: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(64u64);
     let lib_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
@@ -3490,7 +3593,8 @@ machine open_empty_fixture(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition outcome {
             |page_arena|::TextListOpenOutcome::Failed -> {},
             |page_arena|::TextListOpenOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
@@ -3504,7 +3608,8 @@ public machine open_observation_record(
 ) -> ParsedObservationOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ParsedObservationOutcome = match copy_bytes_arena(message) {
         |page_arena|::ArenaOpenOutcome::Failed -> ParsedObservationOutcome::AllocationFailed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as message_arena } -> open_termination(is_error, move message_arena)
@@ -3517,7 +3622,8 @@ public machine open_observation_record(
     ) -> ParsedObservationOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ParsedObservationOutcome = match |page_arena|::open_arena(64u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move message_arena);
@@ -3535,7 +3641,8 @@ public machine open_observation_record(
     ) -> ParsedObservationOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ParsedObservationOutcome = match |page_arena|::open_arena(64u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move message_arena);
@@ -3556,7 +3663,8 @@ public machine open_observation_record(
     ) -> ParsedObservationOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ParsedObservationOutcome = match |page_arena|::open_arena(64u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move message_arena);
@@ -3579,7 +3687,8 @@ public machine open_observation_record(
     ) -> ParsedObservationOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ParsedObservationOutcome = match |page_arena|::open_arena(64u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move message_arena);
@@ -3604,7 +3713,8 @@ public machine open_observation_record(
     ) -> ParsedObservationOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ParsedObservationOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move message_arena);
@@ -3631,7 +3741,8 @@ public machine open_observation_record(
     ) -> ParsedObservationOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ParsedObservationOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move message_arena);
@@ -3672,7 +3783,8 @@ machine make_error_observation(
 ) -> ParsedObservationOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     open_observation_record(true, message)
 }
 
@@ -3684,7 +3796,8 @@ machine parse_termination_tsv_directory(
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ParsedObservationOutcome = match open_observation_record(false, "") {
         ParsedObservationOutcome::AllocationFailed -> ParsedObservationOutcome::AllocationFailed,
         ParsedObservationOutcome::Ready { observation as initial_observation } -> {
@@ -3714,7 +3827,8 @@ machine parse_termination_tsv_directory(
     ) -> ObservationUpdateResult
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable updated: ParsedObservation = move observation;
         let outcome: ObservationUpdateResult = match |page_arena|::arena_push_slice(move updated.error_message, message) {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
@@ -3745,7 +3859,8 @@ machine parse_termination_tsv_directory(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable updated: ParsedObservation = move observation;
         let stdout_step: ChannelReadOutcome = blocks? read_channel_file(directory_path, "stdout", true, move updated.stdout);
         let stderr_step: ChannelReadOutcome = blocks? read_channel_file(directory_path, "stderr", true, move updated.stderr);
@@ -3781,7 +3896,8 @@ machine parse_termination_tsv_directory(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ObservationUpdateResult = match join_path_open(directory_path, "termination.tsv") {
             |page_arena|::ArenaOpenOutcome::Failed -> observation_append_error(move observation, "out of memory opening termination.tsv"),
             |page_arena|::ArenaOpenOutcome::Ready { arena as tsv_path } -> {
@@ -3825,7 +3941,8 @@ machine parse_termination_tsv_directory(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ChannelReadOutcome = match join_path_open(directory_path, filename) {
             |page_arena|::ArenaOpenOutcome::Failed -> ChannelReadOutcome { succeeded: false, arena: move fallback },
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } -> {
@@ -3859,7 +3976,8 @@ machine parse_termination_tsv_directory(
     ) -> ObservationUpdateResult
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let trim_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(record_bytes);
         let safe_end: u64 = |page_arena|::minimum_u64(trim_span.end, record_bytes.length);
         let trimmed: @[u8] = @record_bytes[0..safe_end];
@@ -3903,7 +4021,8 @@ machine parse_termination_tsv_directory(
         terminates by text.length - position
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::ArenaGrowOutcome = match position >= text.length {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move destination },
             false -> {
@@ -3926,7 +4045,8 @@ machine parse_termination_tsv_directory(
     ) -> ObservationUpdateResult
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable updated: ParsedObservation = move observation;
         let outcome: ObservationUpdateResult = match push_spaces_for_tabs(termination_body, 0u64, move updated.error_message) {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
@@ -3955,7 +4075,8 @@ machine parse_termination_tsv_directory(
     ) -> ObservationUpdateResult
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable current: ParsedObservation = move observation;
         let outcome: ObservationUpdateResult = match |byte_text|::bytes_equal(termination_body, "return") {
             true -> {
@@ -4019,7 +4140,8 @@ machine parse_termination_tsv_directory(
     ) -> ObservationUpdateResult
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable current: ParsedObservation = move observation;
         let excluded: bool8 = |byte_text|::ends_with(termination_body, "\tprocess-exit-excluded");
         let possible: bool8 = |byte_text|::ends_with(termination_body, "\tprocess-exit-possible");
@@ -4170,7 +4292,8 @@ machine resolve_native_termination_tsv(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let admission_text: @[u8] = match admission {
         |native_report|::ProcessExitAdmission::Excluded -> "process-exit-excluded",
         |native_report|::ProcessExitAdmission::Possible -> "process-exit-possible",
@@ -4263,7 +4386,8 @@ public machine verify_single_sample_full(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: SampleOutcome = match entry_name.length == 0u64 {
         true -> format_pair_message("missing unambiguous entry for ", relative_path),
         false ->
@@ -4311,7 +4435,8 @@ public machine verify_single_sample_full(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable current: SampleManifest = move manifest;
         let outcome: ManifestLoadOutcome = match build_target_exit_filename(target_name) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
@@ -4403,7 +4528,8 @@ public machine verify_single_sample_full(
         ) -> |page_arena|::ArenaOpenOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let needed: u64 = |page_arena|::checked_add_u64(target_name.length, 32u64);
             let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(needed) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -4439,7 +4565,8 @@ public machine verify_single_sample(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: SampleOutcome = match open_empty_fixture() {
         EmptyFixtureOutcome::Failed -> SampleOutcome::AllocationFailed,
         EmptyFixtureOutcome::Ready { fixture as empty_fixture } -> {
@@ -4476,7 +4603,8 @@ machine build_compiler_environment(
 ) -> |page_arena|::TextListOpenOutcome
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |page_arena|::TextListOpenOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
         |page_arena|::TextListOpenOutcome::Ready { list as empty_environment } ->
@@ -4532,7 +4660,8 @@ machine build_compiler_environment(
     ) -> |page_arena|::TextListOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let count: u64 = match worker_threads == 0u64 {
             true -> 1u64,
             false -> worker_threads
@@ -4600,7 +4729,8 @@ machine run_verified_sample(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let evidence_directory_created: bool8 = blocks? |host_io|::ensure_dir_all(evidence_directory);
     transition evidence_directory_created {
         false -> format_pair_message("failed creating evidence directory: ", evidence_directory),
@@ -4650,7 +4780,8 @@ machine run_verified_sample_in_evidence(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let is_source_only: bool8 = match gate_mode {
         GateMode::SourceOnly -> true,
         GateMode::Full -> false,
@@ -4850,7 +4981,8 @@ machine run_verified_sample_in_evidence(
     ) -> SampleOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match required {
             false -> make_ready_state("ok"),
             true -> {
@@ -4879,7 +5011,8 @@ machine run_verified_sample_in_evidence(
         ) -> bool8
             requires position <= total
             terminates by total - position
-            reaches none {
+            reaches none
+        {
             let outcome: bool8 = match position >= total {
                 true -> false,
                 false -> {
@@ -4925,7 +5058,8 @@ machine run_verified_sample_in_evidence(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match |byte_text|::bytes_equal(arena_slice(@saved_psi_state), "rejected") {
             true -> SampleOutcome::Ready { state: move saved_psi_state },
             false -> {
@@ -4987,7 +5121,8 @@ machine run_verified_sample_in_evidence(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let is_invalid: bool8 = |byte_text|::bytes_equal(role, "intended-invalid");
         let outcome: SampleOutcome = match is_invalid || manifest.has_incomplete {
             true ->
@@ -5193,7 +5328,8 @@ machine run_verified_sample_in_evidence(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition has_build {
             true ->
                 blocks? verify_with_product_entry(
@@ -5270,7 +5406,8 @@ machine run_verified_sample_in_evidence(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match mode_executes && manifest.has_native_rejection {
             true -> {
                 let rust_native_rejection: SampleOutcome = blocks? verify_native_rejection_standalone(
@@ -5401,7 +5538,8 @@ machine run_verified_sample_in_evidence(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let wasm_ready: bool8 = match |wasm|::is_wasm_target(target_name) {
             false -> true,
             true -> {
@@ -5513,7 +5651,8 @@ machine compare_status_outcomes(
 ) -> SampleOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: SampleOutcome = match peer_outcome {
         SampleOutcome::AllocationFailed -> {
             |page_arena|::arena_close(move rust_state);
@@ -5550,7 +5689,8 @@ machine compare_status_outcomes_with_literal(
 ) -> SampleOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: SampleOutcome = match copy_bytes_arena(rust_label) {
         |page_arena|::ArenaOpenOutcome::Failed -> {
             match peer_outcome {
@@ -5577,7 +5717,8 @@ machine compare_check_verdicts(
 ) -> SampleOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: SampleOutcome = match rust_verdict_outcome {
         CheckVerdictOutcome::AllocationFailed -> {
             close_check_verdict_outcome(move peer_verdict_outcome);
@@ -5647,7 +5788,8 @@ machine compare_check_verdicts(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition outcome {
             CheckVerdictOutcome::AllocationFailed -> {},
             CheckVerdictOutcome::Failed { message } -> |page_arena|::arena_close(move message),
@@ -5671,7 +5813,8 @@ machine run_plain_check_with_peer(
     terminates?
     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let rust_outcome: CheckVerdictOutcome = blocks? run_plain_check_verdict(
         omega_bin,
         library_root,
@@ -5727,7 +5870,8 @@ machine run_plain_check(
     terminates?
     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? run_plain_check_with_peer(omega_bin, "", library_root, worker_threads, sample_directory, entry_relative, target_name, source_inputs, cli_arguments)
 }
 
@@ -5745,7 +5889,8 @@ machine run_plain_check_verdict(
     terminates?
     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: CheckVerdictOutcome = match join_path_open(sample_directory, entry_relative) {
         |page_arena|::ArenaOpenOutcome::Failed -> CheckVerdictOutcome::AllocationFailed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as entry_path } ->
@@ -5896,7 +6041,8 @@ machine build_no_oracle_native(
     terminates?
     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: SampleOutcome = match join_path_open(sample_directory, entry_relative) {
         |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as entry_path } ->
@@ -5959,7 +6105,8 @@ machine finalize_status_capture(
 ) -> SampleOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let selected_outcome: SampleOutcome = match capture {
         |process_runner|::CommandCapture::Failed { kind } -> {
             let detail_label: @[u8] = process_error_kind_label(kind);
@@ -6015,7 +6162,8 @@ machine verify_negative_or_incomplete(
     terminates?
     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let rust_outcome: CheckVerdictOutcome = blocks? verify_negative_single_verdict(
         omega_bin,
         library_root,
@@ -6071,7 +6219,8 @@ machine verify_negative_single_verdict(
     terminates?
     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let _unused_evidence_directory: @[u8] = evidence_directory;
     let outcome: CheckVerdictOutcome = match join_path_open(sample_directory, entry_name) {
         |page_arena|::ArenaOpenOutcome::Failed -> CheckVerdictOutcome::AllocationFailed,
@@ -6136,7 +6285,8 @@ machine verify_negative_single_verdict(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: CheckVerdictOutcome = match capture {
             |process_runner|::CommandCapture::Failed { kind as _ignored_kind } ->
                 match copy_bytes_arena("check spawn failed") {
@@ -6243,7 +6393,8 @@ machine verify_negative_single_verdict(
         ) -> CheckVerdictOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let diagnostics: @[u8] = arena_slice(@stderr_arena);
             let failure_outcome: SampleOutcome = format_negative_verdict(verdict, diagnostics, has_incomplete);
             |page_arena|::arena_close(move stdout_arena);
@@ -6266,7 +6417,8 @@ machine verify_negative_single_verdict(
         ) -> SampleOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: SampleOutcome = match verdict {
                 |rejection|::RejectionVerdict::Accepted ->
                     match has_incomplete {
@@ -6296,7 +6448,8 @@ machine judge_manifest_rejection(
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let verdict: |rejection|::RejectionVerdict = match manifest.has_rejection_at {
         true -> {
             let site_relative: @[u8] = arena_slice(@manifest.rejection_at_file);
@@ -6361,7 +6514,8 @@ machine settle_review(
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let initial_capture: |process_runner|::CommandCapture = blocks? run_pkg_update(
         omega_bin,
         library_root,
@@ -6447,7 +6601,8 @@ machine settle_review(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match review_succeeded {
             false -> SampleOutcome::Failed { message: move final_error },
             true -> {
@@ -6468,7 +6623,8 @@ machine settle_review(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::ArenaOpenOutcome = match capture {
             |process_runner|::CommandCapture::Failed { kind as _ignored_kind } ->
                 match |page_arena|::open_arena(|page_arena|::checked_add_u64(failure_label.length, 32u64)) {
@@ -6518,7 +6674,8 @@ machine settle_review(
             terminates?
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let diagnostic_limit: u64 = 16777216u64;
             let reserve: u64 = |page_arena|::checked_add_u64(failure_label.length, |page_arena|::checked_add_u64(stdout_bytes.length, 128u64));
             let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
@@ -6563,7 +6720,8 @@ machine settle_review(
                 terminates by bytes.length - offset
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |page_arena|::ArenaOpenOutcome = match offset >= bytes.length {
                     true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move output_arena },
                     false -> {
@@ -6632,7 +6790,8 @@ machine settle_review(
         terminates?
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |process_runner|::CommandCapture = match build_compiler_environment(library_root, worker_threads, true) {
             |page_arena|::TextListOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other },
             |page_arena|::TextListOpenOutcome::Ready { list as environment_list } ->
@@ -6703,7 +6862,8 @@ machine settle_review(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let ensured_evidence: bool8 = blocks? |host_io|::ensure_dir_all(evidence_directory);
         let selected_outcome: ReviewHandleOutcome = match ensured_evidence {
             false -> {
@@ -6845,7 +7005,8 @@ machine settle_review(
         ) -> ReviewHandleOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: ReviewHandleOutcome = match format_pair_message(prefix, detail) {
                 SampleOutcome::Failed { message } -> ReviewHandleOutcome::Aborted { message: move message },
                 SampleOutcome::AllocationFailed -> ReviewHandleOutcome::AllocationFailed,
@@ -6866,7 +7027,8 @@ machine settle_review(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: bool8 = match join_path_open(evidence_directory, filename) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as file_path } -> {
@@ -6887,7 +7049,8 @@ machine settle_review(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: bool8 = match |page_arena|::open_arena(256u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
@@ -6923,7 +7086,8 @@ machine settle_review(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match join_path_open(evidence_directory, "accepted-inputs") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as accepted_inputs_directory } -> {
@@ -6988,7 +7152,8 @@ machine settle_review(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match join_path_open(accepted_directory, "manifest.json") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as manifest_path } ->
@@ -7036,7 +7201,8 @@ machine settle_review(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let source_open: |page_arena|::ArenaOpenOutcome = join_path_open(sample_directory, relative_name);
         let destination_open: |page_arena|::ArenaOpenOutcome = join_path_open(destination_directory, relative_name);
         let selected_outcome: RetainManifestResult = match source_open {
@@ -7093,7 +7259,8 @@ machine settle_review(
         ) -> bool8
             requires position <= 32u64
             terminates by 32u64 - position
-            reaches none {
+            reaches none
+        {
             let outcome: bool8 = match position >= 32u64 {
                 true -> true,
                 false ->
@@ -7116,7 +7283,8 @@ machine settle_review(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: RetainManifestResult = match blocks? |host_io|::read_file_exact(source_path) {
                 |host_io|::FileReadOutcome::Failed { kind as _ignored_error } ->
                     RetainManifestResult {
@@ -7198,7 +7366,8 @@ machine settle_review(
         ) -> RetainManifestResult
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: RetainManifestResult = match wrote_any {
                 true ->
                     finish_retained_entry_json(
@@ -7231,7 +7400,8 @@ machine settle_review(
             ) -> RetainManifestResult
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let step_prefix: |page_arena|::ArenaGrowOutcome = grow_slice(move initial_state, "{\"source_path\":");
                 let step_source_value: |page_arena|::ArenaGrowOutcome = grow_json_escaped(move step_prefix, source_path);
                 let step_relative_key: |page_arena|::ArenaGrowOutcome = grow_slice(move step_source_value, ",\"relative_path\":");
@@ -7264,7 +7434,8 @@ machine all_fragments_present(
 ) -> bool8
     requires position <= total
     terminates by total - position
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match position >= total {
         true -> true,
         false ->
@@ -7292,7 +7463,8 @@ machine check_native_rejection_match(
     terminates?
     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let frag_count: u64 = |page_arena|::text_list_count(fragments);
     let outcome: SampleOutcome = match frag_count == 0u64 {
         true -> format_pair_message("expected_native_error.txt pins no fragment", ""),
@@ -7346,7 +7518,8 @@ machine verify_native_rejection_standalone(
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let _unused_evidence_directory: @[u8] = evidence_directory;
     let frag_count: u64 = |page_arena|::text_list_count(fragments);
     let outcome: SampleOutcome = match frag_count == 0u64 {
@@ -7401,7 +7574,8 @@ machine verify_native_rejection_standalone(
         terminates?
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match join_path_open(sample_directory, product_entry_name) {
             |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as build_entry } ->
@@ -7465,7 +7639,8 @@ machine verify_native_rejection_standalone(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let _unused_fragment_count: u64 = frag_count;
         let outcome: SampleOutcome = match capture {
             |process_runner|::CommandCapture::Failed { kind as _kind } -> format_pair_message("native rejection spawn failed", ""),
@@ -7517,7 +7692,8 @@ machine verify_native_rejection_standalone(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
             |page_arena|::TextListOpenOutcome::Ready { list as empty_any } -> {
@@ -7550,7 +7726,8 @@ machine capture_saved_command(
     terminates?
     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |process_runner|::CommandCapture = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other },
         |page_arena|::TextListOpenOutcome::Ready { list } ->
@@ -7593,7 +7770,8 @@ machine capture_saved_command(
         terminates by arguments.length - index
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOutcome = match index >= arguments.length {
             true -> |page_arena|::TextListOutcome::Ready { list: move list },
             false ->
@@ -7614,7 +7792,8 @@ public machine saved_native_receipt_matches(
     expected: @[u8],
     windows: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     expected.length > 0 && scan(stdout, expected, windows, 0, false)
 
     machine scan(
@@ -7626,7 +7805,8 @@ public machine saved_native_receipt_matches(
     ) -> bool8
         requires offset <= text.length
         terminates by text.length - offset
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match offset == text.length {
             true -> found,
             false -> {
@@ -7652,7 +7832,8 @@ public machine saved_native_receipt_matches(
     ) -> bool8
         requires index <= actual.length
         terminates by actual.length - index
-        reaches none {
+        reaches none
+    {
         transition {
             actual.length != expected.length -> false,
             index >= actual.length -> true,
@@ -7669,7 +7850,8 @@ public machine same_inspection_identity(
     emitted: @[u8],
     verified: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let first: u64 = fingerprint_start(emitted, 0, emitted.length);
     let second: u64 = fingerprint_start(verified, 0, verified.length);
     transition first <= emitted.length && 64 <= emitted.length - first && second <= verified.length && 64 <= verified.length - second {
@@ -7685,7 +7867,8 @@ public machine same_inspection_identity(
     ) -> u64
         requires offset <= bytes.length
         terminates by bytes.length - offset
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match offset >= bytes.length {
             true -> found,
             false -> {
@@ -7728,7 +7911,8 @@ machine verify_saved_psi_inspection(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: SampleOutcome = match join_path_open(evidence_directory, inspect_subdirectory) {
         |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as inspect_directory } -> {
@@ -7785,7 +7969,8 @@ machine verify_saved_psi_inspection(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let artifact_open: |page_arena|::ArenaOpenOutcome = join_path_open(inspect_directory, "program.psi");
         let profile_open: |page_arena|::ArenaOpenOutcome = join_path_open(inspect_directory, "observer.bin");
         let outcome: SampleOutcome = match artifact_open {
@@ -7867,7 +8052,8 @@ machine verify_saved_psi_inspection(
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match join_path_open(project_directory, entry_relative) {
             |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as entry_absolute } ->
@@ -7933,7 +8119,8 @@ machine verify_saved_psi_inspection(
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match command_capture {
             |process_runner|::CommandCapture::Failed { kind as _kind } -> format_pair_message("emit-psi spawn failed", ""),
             |process_runner|::CommandCapture::Completed { result } -> {
@@ -7976,7 +8163,8 @@ machine verify_saved_psi_inspection(
         terminates?
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let arguments: [@[u8]; 6] = [
             "psi",
             "inspect",
@@ -8004,7 +8192,8 @@ machine verify_saved_psi_inspection(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let emitted: |process_runner|::CommandCapture = blocks? run_inspect_command(
             omega_bin,
             library_root,
@@ -8108,7 +8297,8 @@ machine verify_saved_psi_inspection(
         terminates?
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match blocks? run_inspect_command(
                 reader,
                 library_root,
@@ -8148,7 +8338,8 @@ machine verify_saved_psi_inspection(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let output_name: @[u8] = match tamper_artifact {
             true -> "tampered.psi",
             false -> "tampered-observer.bin"
@@ -8247,7 +8438,8 @@ machine verify_saved_psi_inspection(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let replay_relative: @[u8] = arena_slice(@manifest.replay_entry);
         let slash: u64 = |byte_text|::rfind_byte(replay_relative, 47u8, replay_relative.length);
         let replay_directory_open: |page_arena|::ArenaOpenOutcome = match slash < replay_relative.length && slash > 0u64 {
@@ -8341,7 +8533,8 @@ machine verify_saved_psi_inspection(
         terminates?
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let own: |process_runner|::CommandCapture = blocks? run_inspect_command(
             producer,
             library_root,
@@ -8383,7 +8576,8 @@ machine verify_saved_psi_inspection(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match capture {
             |process_runner|::CommandCapture::Failed { kind as _ignored_kind } -> format_pair_message("inspect tamper verification spawn failed", ""),
             |process_runner|::CommandCapture::Completed { result } -> {
@@ -8409,7 +8603,8 @@ machine verify_saved_psi_inspection(
         ) -> SampleOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             transition verdict {
                 |rejection|::RejectionVerdict::Accepted -> make_ready_state("rejected"),
                 |rejection|::RejectionVerdict::AllocationFailed -> SampleOutcome::AllocationFailed,
@@ -8430,7 +8625,8 @@ machine resolve_exact_host_target_name(
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |repository|::detect_host_target_exact() {
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
         |page_arena|::ArenaOpenOutcome::Failed ->
@@ -8462,7 +8658,8 @@ machine close_to_open_outcome(
 ) -> |page_arena|::TextListOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let selected_outcome: |page_arena|::TextListOpenOutcome = match outcome {
         |page_arena|::TextListOutcome::Failed { list } -> {
             |page_arena|::text_list_close(move list);
@@ -8478,7 +8675,8 @@ machine extract_or_empty(
 ) -> |page_arena|::TextList
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition outcome {
         |page_arena|::TextListOutcome::Failed { list } -> move list,
         |page_arena|::TextListOutcome::Ready { list } -> move list
@@ -8495,7 +8693,8 @@ machine append_verbatim_list(
     terminates by total - position
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |page_arena|::TextListOutcome = match position >= total {
         true -> move state,
         false -> append_verbatim_list(list_push_step(move state, text_item_slice(items, position)), items, position + 1u64, total)
@@ -8509,7 +8708,8 @@ machine join_library_names(
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(256u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> loop_names(paths, 0u64, |page_arena|::text_list_count(paths), separator, move arena)
@@ -8527,7 +8727,8 @@ machine join_library_names(
         terminates by total - position
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::ArenaOpenOutcome = match position >= total {
             true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move accumulated },
             false -> {
@@ -8577,7 +8778,8 @@ machine build_fixture_psi_argv(
 ) -> FixturePsiArgvOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let separator: u8 = match is_windows {
         true -> 59u8,
         false -> 58u8
@@ -8662,7 +8864,8 @@ public machine close_observation_outcome(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition outcome {
         ParsedObservationOutcome::AllocationFailed -> {},
         ParsedObservationOutcome::Ready { observation } -> parsed_observation_close(move observation)
@@ -8676,7 +8879,8 @@ machine hosted_fixture_refusal(
 ) -> HostedFixtureGateOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let selected_outcome: HostedFixtureGateOutcome = match has_fixture {
         true -> {
             sample_outcome_close(move rust_outcome);
@@ -8710,7 +8914,8 @@ machine compare_native_and_psi(
     terminates?
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let host_name_outcome: |page_arena|::ArenaOpenOutcome = blocks? resolve_exact_host_target_name();
     let outcome: SampleOutcome = match host_name_outcome {
         |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
@@ -8767,7 +8972,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::ArenaOpenOutcome = match manifest.has_input_file {
             false -> |page_arena|::open_arena(64u64),
             true ->
@@ -8804,7 +9010,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let stdin_slice: @[u8] = arena_slice(@stdin_bytes_arena);
         let rust_run: ProgramRunResult = blocks? run_single_program_verification(
             omega_bin,
@@ -8920,7 +9127,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let fixtures_ready: SampleOutcome = blocks? prepare_expected_output_fixtures(sample_directory, evidence_directory, manifest);
         let selected_outcome: ProgramRunResult = match fixtures_ready {
             SampleOutcome::AllocationFailed ->
@@ -9011,7 +9219,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let selected_outcome: ProgramRunResult = match native_outcome {
                 ParsedObservationOutcome::AllocationFailed -> {
                     close_observation_outcome(move psi_outcome);
@@ -9144,7 +9353,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let total: u64 = |page_arena|::text_list_count(@manifest.output_keys);
         let selected_outcome: SampleOutcome = match total == 0u64 {
             true -> make_ready_state("ok"),
@@ -9176,7 +9386,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: SampleOutcome = match position >= total {
                 true -> make_ready_state("ok"),
                 false -> {
@@ -9221,7 +9432,8 @@ machine compare_native_and_psi(
         ) -> SampleOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let reserve: u64 = |page_arena|::checked_add_u64(
                 prefix.length,
                 |page_arena|::checked_add_u64(
@@ -9259,7 +9471,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let total: u64 = |page_arena|::text_list_count(@manifest.output_keys);
         let selected_outcome: ParsedObservationOutcome = match outcome {
             ParsedObservationOutcome::AllocationFailed -> ParsedObservationOutcome::AllocationFailed,
@@ -9303,7 +9516,8 @@ machine compare_native_and_psi(
         ) -> ParsedObservationOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: ParsedObservationOutcome = match move observation {
                 ParsedObservation { is_error, error_message, termination, returned_unit, explicit_native_exit, signed_native_zero, has_exit, exit_code, has_trap, trap_is_true, exit_limitation, stdout, stderr, output_paths, output_present } -> {
                     let _unused_prior_error: bool8 = is_error;
@@ -9359,7 +9573,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: ParsedObservationOutcome = match move observation {
                 ParsedObservation { is_error, error_message, termination, returned_unit, explicit_native_exit, signed_native_zero, has_exit, exit_code, has_trap, trap_is_true, exit_limitation, stdout, stderr, output_paths, output_present } ->
                     match |page_arena|::open_arena(64u64) {
@@ -9453,7 +9668,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: OutputsCollectState = match state.allocation_failed || state.rejected || position >= total {
                 true -> move state,
                 false -> {
@@ -9533,7 +9749,8 @@ machine compare_native_and_psi(
             ) -> OutputsCollectState
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: OutputsCollectState = match |page_arena|::text_list_push(move state.paths, path_slice) {
                     |page_arena|::TextListOutcome::Failed { list as kept_paths } ->
                         OutputsCollectState {
@@ -9584,7 +9801,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: FailureLogOutcome = match failure_state {
             FailureLogOutcome::AllocationFailed -> FailureLogOutcome::AllocationFailed,
             FailureLogOutcome::Ready { arena as failure_log } ->
@@ -9620,7 +9838,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: FailureLogOutcome = match failure_state {
             FailureLogOutcome::AllocationFailed -> FailureLogOutcome::AllocationFailed,
             FailureLogOutcome::Ready { arena as failure_log } ->
@@ -9643,7 +9862,8 @@ machine compare_native_and_psi(
         ) -> FailureLogOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: FailureLogOutcome = match agreement {
                 ObservationAgreementOutcome::Ok -> FailureLogOutcome::Ready { arena: move failure_log },
                 ObservationAgreementOutcome::AllocationFailed -> {
@@ -9667,7 +9887,8 @@ machine compare_native_and_psi(
     ) -> FailureLogOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let has_existing: bool8 = arena_slice(@buffer_arena).length > 0u64;
         let separator: @[u8] = match has_existing {
             true -> "; ",
@@ -9694,7 +9915,8 @@ machine compare_native_and_psi(
     ) -> FailureLogOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: FailureLogOutcome = match buffer_state {
             FailureLogOutcome::AllocationFailed -> FailureLogOutcome::AllocationFailed,
             FailureLogOutcome::Ready { arena as buffer_arena } ->
@@ -9721,7 +9943,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let termination_error: @[u8] = match manifest.expected_termination {
             ExpectedTermination::None -> "",
             ExpectedTermination::Exit { code } ->
@@ -9792,7 +10015,8 @@ machine compare_native_and_psi(
         ) -> FailureLogOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: FailureLogOutcome = match failure_state {
                 FailureLogOutcome::AllocationFailed -> FailureLogOutcome::AllocationFailed,
                 FailureLogOutcome::Ready { arena as current_log } ->
@@ -9821,7 +10045,8 @@ machine compare_native_and_psi(
     ) -> SampleOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match |page_arena|::open_arena(128u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
@@ -9873,7 +10098,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let scratch_open: |page_arena|::ArenaOpenOutcome = join_path_open(evidence_directory, "native-cwd");
         let outputs_directory_open: |page_arena|::ArenaOpenOutcome = join_path_open(evidence_directory, "native-outputs");
         let build_open: |page_arena|::ArenaOpenOutcome = join_path_open(evidence_directory, "native-build");
@@ -9989,7 +10215,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let scratch_ready: bool8 = blocks? |host_io|::ensure_dir_all(scratch_directory);
         let output_directory_ready: bool8 = blocks? |host_io|::ensure_dir_all(output_directory);
         let outcome: ParsedObservationOutcome = match !scratch_ready || !output_directory_ready {
@@ -10114,7 +10341,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let executable_text: @[u8] = arena_slice(@publication.executable);
         let candidate_open: |page_arena|::ArenaOpenOutcome = resolve_path_open(scratch_directory, executable_text);
         let canonical_build_open: |page_arena|::ArenaOpenOutcome = blocks? |host_io|::canonicalize_exact(build_directory);
@@ -10211,7 +10439,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let environment_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
         let outcome: ParsedObservationOutcome = match environment_open {
             |page_arena|::TextListOpenOutcome::Failed -> {
@@ -10399,7 +10628,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: NativeWriteOutcome = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> NativeWriteOutcome::AllocationFailed,
                 |page_arena|::TextListOpenOutcome::Ready { list as empty_argv } -> {
@@ -10424,7 +10654,8 @@ machine compare_native_and_psi(
         records: @[u8],
         needle: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         scan(records, 0u64, needle)
 
         machine scan(
@@ -10434,7 +10665,8 @@ machine compare_native_and_psi(
         ) -> bool8
             requires offset <= bytes.length
             terminates by bytes.length - offset
-            reaches none {
+            reaches none
+        {
             let outcome: bool8 = match offset >= bytes.length {
                 true -> false,
                 false -> {
@@ -10469,7 +10701,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let wrote_stdout: bool8 = blocks? write_relative_file(output_directory, "stdout", stdout_slice);
         let wrote_stderr: bool8 = blocks? write_relative_file(output_directory, "stderr", stderr_slice);
         let wrote_tsv: bool8 = blocks? write_relative_file(output_directory, "termination.tsv", tsv_bytes);
@@ -10488,7 +10721,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: bool8 = match join_path_open(directory_path, file_name) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } -> {
@@ -10505,7 +10739,8 @@ machine compare_native_and_psi(
         expected_trap: @[u8],
         observed_termination_space: @[u8]
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         let outcome: @[u8] = match |byte_text|::bytes_equal(expected_trap, "unknown") {
             true -> "unknown",
             false ->
@@ -10529,7 +10764,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: NativeWriteOutcome = match wasm_outcome {
             |wasm|::WasmRunOutcome::AllocationFailed -> NativeWriteOutcome::AllocationFailed,
             |wasm|::WasmRunOutcome::Failed { detail } -> NativeWriteOutcome::Failed { detail: move detail },
@@ -10579,7 +10815,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: NativeWriteOutcome = match darwin_outcome {
             |darwin_exit|::DarwinRunOutcome::AllocationFailed -> NativeWriteOutcome::AllocationFailed,
             |darwin_exit|::DarwinRunOutcome::Failed { detail } -> NativeWriteOutcome::Failed { detail: move detail },
@@ -10644,7 +10881,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: NativeWriteOutcome = match command_capture {
             |process_runner|::CommandCapture::Failed { kind as _ignored_kind } ->
                 match copy_bytes_arena("native execution spawn failed") {
@@ -10708,7 +10946,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let capture: |process_runner|::CommandCapture = move traced.capture;
         let observed_exit: |process_exit|::ObservedExitOutcome = traced.observed_exit;
         let has_limitation: bool8 = traced.untraceable_foreign_limitation;
@@ -10809,7 +11048,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let fallback_kind: @[u8] = match wasm_trapped {
             true -> "wasm",
             false ->
@@ -10924,7 +11164,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let working_directory_open: |page_arena|::ArenaOpenOutcome = join_suffix(run_name, "-cwd");
         let output_name_open: |page_arena|::ArenaOpenOutcome = join_suffix(run_name, "-outputs");
         let outcome: ParsedObservationOutcome = match working_directory_open {
@@ -11009,7 +11250,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let scratch_ready: bool8 = blocks? |host_io|::ensure_dir_all(arena_slice(@scratch_directory));
             let outcome: ParsedObservationOutcome = match !scratch_ready {
                 true -> {
@@ -11220,7 +11462,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: ParsedObservationOutcome = match move run_capture {
                 |process_runner|::CommandCapture::Failed { kind as _ignored_kind } -> make_error_observation("failed running Psi command"),
                 |process_runner|::CommandCapture::Completed { result } -> {
@@ -11234,7 +11477,10 @@ machine compare_native_and_psi(
                         stdout_arena,
                         stderr_arena
                     } = move result;
-                    let is_cli_error: bool8 = timed_out || !exited || exit_code == 200u32 || exit_code == 202u32;
+                    let stderr_raw: @[u8] = arena_slice(@stderr_arena);
+                    let stderr_after_warnings: u64 = skip_leading_compiler_warnings(stderr_raw, 0u64);
+                    let has_cli_stderr: bool8 = stderr_after_warnings < stderr_raw.length;
+                    let is_cli_error: bool8 = timed_out || !exited || ((exit_code == 200u32 || exit_code == 202u32) && has_cli_stderr);
                     match is_cli_error {
                         true -> {
                             let empty_tsv_error: |page_arena|::ArenaOpenOutcome = copy_bytes_arena("");
@@ -11268,7 +11514,8 @@ machine compare_native_and_psi(
             ) -> ParsedObservationOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let is_crash: bool8 = exit_code == 203u32;
                 let stderr_full: @[u8] = arena_slice(stderr_arena);
                 let crash_marker: u64 = match is_crash {
@@ -11309,7 +11556,8 @@ machine compare_native_and_psi(
                 requires position <= text.length && found <= text.length
                 ensures result <= text.length
                 terminates by text.length - position
-                reaches none {
+                reaches none
+            {
                 let outcome: u64 = match text.length < 11u64 || position > text.length - 11u64 {
                     true -> found,
                     false -> {
@@ -11332,7 +11580,8 @@ machine compare_native_and_psi(
                 requires position <= text.length
                 ensures result <= text.length
                 terminates by text.length - position
-                reaches none {
+                reaches none
+            {
                 let outcome: u64 = match position >= text.length {
                     true -> position,
                     false -> {
@@ -11376,7 +11625,8 @@ machine compare_native_and_psi(
                 requires position <= text.length
                 ensures result <= text.length
                 terminates by text.length - position
-                reaches none {
+                reaches none
+            {
                 let outcome: u64 = match position >= text.length {
                     true -> position,
                     false ->
@@ -11406,7 +11656,8 @@ machine compare_native_and_psi(
             ) -> ParsedObservationOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: ParsedObservationOutcome = match open_observation_record(false, "") {
                     ParsedObservationOutcome::AllocationFailed -> ParsedObservationOutcome::AllocationFailed,
                     ParsedObservationOutcome::Ready { observation } -> {
@@ -11500,7 +11751,8 @@ machine compare_native_and_psi(
         ) -> ParsedObservationOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let tsv_error_length: u64 = match tsv_error_arena {
                 |page_arena|::ArenaOpenOutcome::Failed -> 0u64,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as tsv_arena } -> arena_slice(tsv_arena).length
@@ -11549,7 +11801,8 @@ machine compare_native_and_psi(
         ) -> |page_arena|::ArenaOpenOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(|page_arena|::checked_add_u64(prefix.length, suffix.length)) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena } ->
@@ -11575,8 +11828,17 @@ machine compare_native_and_psi(
         ) -> FixturePsiArgvOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let outcome: FixturePsiArgvOutcome = match build_omega_psi_argv(target_name, output_directory, entry_absolute, saved_artifact, trusted_manifest, is_saved, manifest) {
+            crashes? Abort
+        {
+            let outcome: FixturePsiArgvOutcome = match build_omega_psi_argv(
+                    target_name,
+                    output_directory,
+                    entry_absolute,
+                    saved_artifact,
+                    trusted_manifest,
+                    is_saved,
+                    manifest
+                ) {
                 |page_arena|::TextListOpenOutcome::Failed -> FixturePsiArgvOutcome::AllocationFailed,
                 |page_arena|::TextListOpenOutcome::Ready { list as ready_argv } -> FixturePsiArgvOutcome::Ready { list: move ready_argv }
             };
@@ -11594,7 +11856,8 @@ machine compare_native_and_psi(
         ) -> |page_arena|::TextListOpenOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |page_arena|::TextListOpenOutcome = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
                 |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } -> {
@@ -11636,7 +11899,8 @@ machine compare_native_and_psi(
             ) -> |page_arena|::TextListOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |page_arena|::TextListOutcome = match manifest.has_psi_work_budget {
                     false -> move state,
                     true ->
@@ -11668,7 +11932,8 @@ machine compare_native_and_psi(
             ) -> |page_arena|::TextListOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 let outcome: |page_arena|::TextListOutcome = match trusted_manifest.length > 0u64 {
                     false -> move state,
                     true -> list_push_step(list_push_step(move state, "--trusted-artifact"), trusted_manifest)
@@ -11683,7 +11948,8 @@ machine compare_native_and_psi(
             ) -> |page_arena|::TextListOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 transition state {
                     |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
                     |page_arena|::TextListOutcome::Ready { list as ready } -> append_filtered_cli_arguments(move ready, cli_arguments, command_kind)
@@ -11696,7 +11962,8 @@ machine compare_native_and_psi(
             ) -> |page_arena|::TextListOutcome
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
-                crashes? Abort {
+                crashes? Abort
+            {
                 transition state {
                     |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
                     |page_arena|::TextListOutcome::Ready { list as ready } -> append_source_inputs(move ready, source_inputs)
@@ -11717,7 +11984,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let _unused_observation_label: @[u8] = observation_label;
         let count: u64 = |page_arena|::text_list_count(@manifest.output_keys);
         let outcome: FailureLogOutcome = match failure_state {
@@ -11763,7 +12031,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: FailureLogOutcome = match position >= total {
                 true -> FailureLogOutcome::Ready { arena: move failure_log },
                 false -> {
@@ -11818,7 +12087,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let count: u64 = |page_arena|::text_list_count(@manifest.output_keys);
         let outcome: FailureLogOutcome = match failure_state {
             FailureLogOutcome::AllocationFailed -> FailureLogOutcome::AllocationFailed,
@@ -11863,7 +12133,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let _unused_sample_directory: @[u8] = sample_directory;
         let _unused_left_working_relative: @[u8] = left_working_relative_path;
         let _unused_right_working_relative: @[u8] = right_working_relative_path;
@@ -11930,7 +12201,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: FailureLogOutcome = match position >= total {
                 true -> FailureLogOutcome::Ready { arena: move failure_log },
                 false -> {
@@ -12004,7 +12276,8 @@ machine compare_native_and_psi(
     ) -> FailureLogOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let selected_outcome: FailureLogOutcome = match outcome {
             |file_outputs|::OutputCompareOutcome::Matched -> FailureLogOutcome::Ready { arena: move failure_log },
             |file_outputs|::OutputCompareOutcome::PresentVsAbsent -> append_failure(move failure_log, prefix, relative_key),
@@ -12031,7 +12304,8 @@ machine compare_native_and_psi(
         ) -> |page_arena|::ArenaOpenOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let reserve: u64 = |page_arena|::checked_add_u64(relative_key.length, 48u64);
             let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -12065,7 +12339,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: FailureLogOutcome = match failure_state {
             FailureLogOutcome::AllocationFailed -> FailureLogOutcome::AllocationFailed,
             FailureLogOutcome::Ready { arena as current_log } ->
@@ -12115,7 +12390,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: FailureLogOutcome = match failure_state {
             FailureLogOutcome::AllocationFailed -> FailureLogOutcome::AllocationFailed,
             FailureLogOutcome::Ready { arena as failure_log } ->
@@ -12226,7 +12502,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: FailureLogOutcome = match open_empty_fixture() {
             EmptyFixtureOutcome::Failed -> {
                 |page_arena|::arena_close(move failure_log);
@@ -12303,7 +12580,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: FailureLogOutcome = match move replay_outcome {
                 ParsedObservationOutcome::AllocationFailed -> {
                     match failure_state {
@@ -12352,7 +12630,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let producer_trusted_outcome: ParsedObservationOutcome = blocks? execute_psi_run(
                 omega_bin,
                 library_root,
@@ -12487,7 +12766,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let windows: bool8 = |byte_text|::bytes_equal(target, "windows_x86_64") || |byte_text|::bytes_equal(target, "windows_arm64");
             let leaf: @[u8] = match windows {
                 true -> "omega-program.exe",
@@ -12570,7 +12850,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: FailureLogOutcome = match failure_state {
             FailureLogOutcome::AllocationFailed -> FailureLogOutcome::AllocationFailed,
             FailureLogOutcome::Ready { arena as failure_log } ->
@@ -12657,7 +12938,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: SampleOutcome = match join_path_open(project_directory, entry_relative) {
             |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as entry_absolute } ->
@@ -12746,11 +13028,12 @@ machine compare_native_and_psi(
     ) -> |page_arena|::ArenaOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable scan_state: ManifestScanState = ManifestScanState { hits: 0u64, start: 0u64, end: 0u64 };
         scan_manifest_lines(stdout_bytes, 0u64, @mutable scan_state);
-        let outcome: |page_arena|::ArenaOpenOutcome = match scan_state.hits == 1u64 && scan_state.start < scan_state.end && scan_state.end <= stdout_bytes.length && scan_state.end - scan_state.start == 64u64
-                && is_hex_64(@stdout_bytes[scan_state.start..scan_state.end], 0u64) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match scan_state.hits == 1u64 && scan_state.start < scan_state.end && scan_state.end <= stdout_bytes.length
+                && scan_state.end - scan_state.start == 64u64 && is_hex_64(@stdout_bytes[scan_state.start..scan_state.end], 0u64) {
             false -> |page_arena|::ArenaOpenOutcome::Failed,
             true -> copy_bytes_arena(@stdout_bytes[scan_state.start..scan_state.end])
         };
@@ -12762,7 +13045,8 @@ machine compare_native_and_psi(
         ) -> bool8
             requires position <= bytes.length
             terminates by bytes.length - position
-            reaches none {
+            reaches none
+        {
             let outcome: bool8 = match bytes.length == 64u64 {
                 false -> false,
                 true ->
@@ -12789,7 +13073,8 @@ machine compare_native_and_psi(
         )
             requires offset <= bytes.length
             terminates by bytes.length - offset
-            reaches none {
+            reaches none
+        {
             match offset >= bytes.length {
                 true -> {},
                 false -> {
@@ -12848,7 +13133,8 @@ machine compare_native_and_psi(
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let selected_outcome: SampleOutcome = match hosted_fixture_refusal(has_fixture, move rust_outcome, move rust_psi) {
             HostedFixtureGateOutcome::Refused { outcome } -> move outcome,
             HostedFixtureGateOutcome::Allowed { rust_outcome as kept_rust_outcome, rust_psi as kept_rust_psi } ->
@@ -12912,7 +13198,8 @@ machine compare_native_and_psi(
         )
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             transition outcome {
                 SampleOutcome::AllocationFailed -> {},
                 SampleOutcome::Failed { message } -> |page_arena|::arena_close(move message),
@@ -12934,7 +13221,8 @@ machine compare_native_and_psi(
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: SampleOutcome = match move rust_outcome {
                 SampleOutcome::AllocationFailed -> {
                     close_observation_outcome(move rust_psi);
@@ -13101,7 +13389,8 @@ machine compare_native_and_psi(
         ) -> SampleOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let reserve: u64 = |page_arena|::checked_add_u64(rust_message.length, |page_arena|::checked_add_u64(peer_message.length, 32u64));
             let outcome: SampleOutcome = match |page_arena|::open_arena(reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> SampleOutcome::AllocationFailed,
@@ -13128,7 +13417,8 @@ machine compare_native_and_psi(
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition outcome {
             HostedVerdictOutcome::Failed -> {},
             HostedVerdictOutcome::Ready { verdict } -> |hosted|::hosted_verdict_close(move verdict)
@@ -13141,7 +13431,8 @@ machine compare_native_and_psi(
     ) -> HostedVerdictOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let status_open: |page_arena|::ArenaOpenOutcome = copy_bytes_arena(status_text);
         let detail_open: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(64u64);
         let termination_open: |page_arena|::ArenaOpenOutcome = copy_bytes_arena(arena_slice(@observation.termination));
@@ -13218,7 +13509,8 @@ public machine verify_fixture_host_fail_closed_paths(
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let cli_checks_ok: bool8 = check_run_option_detection();
     let argv_checks_ok: bool8 = check_fixture_argv_refusal();
     let hosted_checks_ok: bool8 = check_hosted_fixture_refusal();
@@ -13228,7 +13520,8 @@ public machine verify_fixture_host_fail_closed_paths(
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let non_run_ok: bool8 = match build_two_item_list("--allow", "fs") {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list } -> {
@@ -13252,7 +13545,8 @@ public machine verify_fixture_host_fail_closed_paths(
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match open_empty_fixture() {
             EmptyFixtureOutcome::Failed -> false,
             EmptyFixtureOutcome::Ready { fixture as base_fixture } ->
@@ -13303,7 +13597,8 @@ public machine verify_fixture_host_fail_closed_paths(
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let selected_outcome: bool8 = match open_test_manifest(move cli_arguments) {
             ManifestLoadOutcome::AllocationFailed -> false,
             ManifestLoadOutcome::Error { message } -> {
@@ -13337,7 +13632,8 @@ public machine verify_fixture_host_fail_closed_paths(
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let refused_ok: bool8 = match hosted_fixture_refusal(true, make_ready_state("ok"), ParsedObservationOutcome::AllocationFailed) {
             HostedFixtureGateOutcome::Allowed { rust_outcome, rust_psi } -> {
                 sample_outcome_close(move rust_outcome);
@@ -13364,7 +13660,8 @@ public machine verify_fixture_host_fail_closed_paths(
         ) -> bool8
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let selected_outcome: bool8 = match outcome {
                 SampleOutcome::AllocationFailed -> false,
                 SampleOutcome::Ready { state } -> {
@@ -13386,7 +13683,8 @@ public machine verify_fixture_host_fail_closed_paths(
         ) -> bool8
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let selected_outcome: bool8 = match outcome {
                 SampleOutcome::AllocationFailed -> false,
                 SampleOutcome::Failed { message } -> {
@@ -13408,7 +13706,8 @@ public machine verify_fixture_host_fail_closed_paths(
     ) -> |page_arena|::TextListOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOpenOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list } ->
@@ -13429,7 +13728,8 @@ public machine verify_fixture_host_fail_closed_paths(
     ) -> |page_arena|::TextListOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |page_arena|::TextListOpenOutcome = match build_one_item_list(first_item) {
             |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list } ->
@@ -13449,7 +13749,8 @@ public machine verify_fixture_host_fail_closed_paths(
     ) -> ManifestLoadOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         open_empty_sample_manifest(PackageWorkflow::Staged, 0u64, move cli_arguments)
     }
 }
