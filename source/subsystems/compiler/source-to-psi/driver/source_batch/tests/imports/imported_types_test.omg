@@ -240,6 +240,9 @@ machine verify_architecture(
                             |packed|::set_source_file(@mutable pages, 1, sf1);
                             mutable sf2: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
                             sf2.has_package_identity = true;
+                            // A zero package key fails source admission before
+                            // the resolver can reject the intrinsic lookalike.
+                            sf2.package_identity.digest[0] = 18u8;
                             |packed|::set_source_file(@mutable pages, 2, sf2);
                             check(|resolve_batch|::resolve_imported_with_entry(
                                 entry,
