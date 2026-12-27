@@ -155,14 +155,9 @@ machine table_append_bytes(
                         true -> {
                             let dest: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable write_buffer.run);
                             let dest_len: u64 = dest.length;
-                            match bytes.length <= dest_len && safe_len <= dest_len - bytes.length {
-                                true -> {
-                                    _ = |bytes|::copy_bytes(@mutable dest[safe_len..dest_len], bytes);
-                                    write_buffer.length = safe_len + bytes.length;
-                                    TableAppendOutcome::Ok { buffer: move write_buffer }
-                                },
-                                false -> TableAppendOutcome::Failed { buffer: move write_buffer }
-                            }
+                            _ = |bytes|::copy_bytes(@mutable dest[safe_len..dest_len], bytes);
+                            write_buffer.length = safe_len + bytes.length;
+                            TableAppendOutcome::Ok { buffer: move write_buffer }
                         },
                         false -> TableAppendOutcome::Failed { buffer: move write_buffer }
                     }

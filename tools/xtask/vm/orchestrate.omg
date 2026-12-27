@@ -141,17 +141,6 @@ machine allocate_arena_text(
     }
 }
 
-machine replace_arena_text(
-    old_arena: |page_arena|::PageArena,
-    text: @[u8]
-) -> |page_arena|::ArenaOpenOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    |page_arena|::arena_close(move old_arena);
-    allocate_arena_text(text)
-}
-
 machine close_optional_arena(
     outcome: |page_arena|::ArenaOpenOutcome
 )
@@ -173,20 +162,6 @@ machine close_optional_list(
     transition outcome {
         |page_arena|::TextListOpenOutcome::Failed -> {},
         |page_arena|::TextListOpenOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
-    }
-}
-
-machine replace_if_selected(
-    selected: bool8,
-    arena: |page_arena|::PageArena,
-    value_slice: @[u8]
-) -> |page_arena|::ArenaOpenOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition selected {
-        true -> replace_arena_text(move arena, value_slice),
-        false -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena }
     }
 }
 

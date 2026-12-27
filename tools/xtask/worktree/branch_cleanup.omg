@@ -180,29 +180,24 @@ public machine parse_nonnegative_hours_seconds(
                                     }
                             };
                             let frac_start: u64 = dot + 1u64;
-                            match frac_start <= trimmed.length {
-                                false -> |bytes|::I64ParseOutcome::Invalid,
-                                true -> {
-                                    let frac_slice: @[u8] = @trimmed[frac_start..trimmed.length];
-                                    match whole == 18446744073709551615u64 {
-                                        true -> |bytes|::I64ParseOutcome::Invalid,
-                                        false ->
-                                            match frac_slice.length == 0u64 {
-                                                true -> to_i64_checked(whole *| 3600u64),
-                                                false -> {
-                                                    let take: u64 = |bytes|::min_u64(frac_slice.length, 4u64);
-                                                    match |bytes|::parse_u64_decimal(@frac_slice[0..take]) {
-                                                        |bytes|::U64ParseOutcome::Invalid -> |bytes|::I64ParseOutcome::Invalid,
-                                                        |bytes|::U64ParseOutcome::Ok { value as frac_num } -> {
-                                                            let denom: u64 = pow10(take, 1u64);
-                                                            let frac_secs: u64 = (frac_num *| 3600u64) / denom;
-                                                            to_i64_checked((whole *| 3600u64) +| frac_secs)
-                                                        }
-                                                    }
+                            let frac_slice: @[u8] = @trimmed[frac_start..trimmed.length];
+                            match whole == 18446744073709551615u64 {
+                                true -> |bytes|::I64ParseOutcome::Invalid,
+                                false ->
+                                    match frac_slice.length == 0u64 {
+                                        true -> to_i64_checked(whole *| 3600u64),
+                                        false -> {
+                                            let take: u64 = |bytes|::min_u64(frac_slice.length, 4u64);
+                                            match |bytes|::parse_u64_decimal(@frac_slice[0..take]) {
+                                                |bytes|::U64ParseOutcome::Invalid -> |bytes|::I64ParseOutcome::Invalid,
+                                                |bytes|::U64ParseOutcome::Ok { value as frac_num } -> {
+                                                    let denom: u64 = pow10(take, 1u64);
+                                                    let frac_secs: u64 = (frac_num *| 3600u64) / denom;
+                                                    to_i64_checked((whole *| 3600u64) +| frac_secs)
                                                 }
                                             }
+                                        }
                                     }
-                                }
                             }
                         }
                     }
