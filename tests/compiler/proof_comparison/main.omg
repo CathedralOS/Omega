@@ -40,6 +40,7 @@ machine number(
         }
 
         machine write_place_advance(value: u64, place: u64)
+        requires place > 0u64
         reaches |process|::StandardOutput
         terminates by place {
                 |console|::Console::write_byte(48i32 + (((value / place) % 10u64) as i32));
@@ -294,7 +295,7 @@ machine run(
                 false -> finish(totals)
             } }
 
-    machine run_advance(executable: @[u8], environment: @|arena|::TextList, position: u64, totals: @mutable Totals, path: |page_arena|::PageArena) -> i32
+    machine run_advance(executable: @[u8], environment: @|arena|::TextList, position: u64, totals: @mutable Totals, path: |arena|::PageArena) -> i32
     blocks?
     terminates?
     crashes? Trap

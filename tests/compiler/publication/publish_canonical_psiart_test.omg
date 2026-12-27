@@ -3960,7 +3960,7 @@ public machine test_publish_local_integer128(
         rows: @[u8],
         start: u64
     ) -> bool8
-        requires start <= bytes.length
+        requires start < bytes.length && rows.length <= bytes.length - start
         terminates by bytes.length - start  {
             let condition_met: bool8 = slices_equal(@bytes[start..start + rows.length], rows);
             transition {
@@ -11731,7 +11731,7 @@ public machine test_mutable_scalar_slice_establish_write_read_and_length()
         }
 
         machine count_struct_op_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
-        requires op_index <= input.struct_ops.length
+        requires op_index < input.struct_ops.length
         terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
@@ -11957,7 +11957,7 @@ public machine test_scalar_byte_and_element_subslices_suffix_and_range()
         }
 
         machine count_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
-        requires op_index <= input.struct_ops.length
+        requires op_index < input.struct_ops.length
         terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
@@ -12093,7 +12093,7 @@ public machine test_zeroed_record_array_and_indexed_field_write()
         }
 
         machine count_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
-        requires op_index <= input.struct_ops.length
+        requires op_index < input.struct_ops.length
         terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
@@ -12245,7 +12245,7 @@ public machine test_embedded_record_array_slice_borrow_shared_and_mutable()
         }
 
         machine has_projected_view_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64) -> bool8
-        requires op_index <= input.struct_ops.length
+        requires op_index < input.struct_ops.length
         terminates by input.struct_ops.length - op_index {
                 let row: |canonical_publish|::PublishedStructOp = input.struct_ops[op_index];
                 let arg_idx: u64 = row.first_a as u64;
@@ -12401,7 +12401,7 @@ public machine test_mutable_scalar_element_view_subslices_suffix_and_range()
         }
 
         machine count_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
-        requires op_index <= input.struct_ops.length
+        requires op_index < input.struct_ops.length
         terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
@@ -12704,7 +12704,7 @@ public machine test_direct_array_and_prefix_subslices()
         }
 
         machine count_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
-        requires op_index <= input.struct_ops.length
+        requires op_index < input.struct_ops.length
         terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
@@ -12878,7 +12878,7 @@ public machine test_copyable_record_slice_projected_field_read_and_write()
         }
 
         machine count_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
-        requires op_index <= input.struct_ops.length
+        requires op_index < input.struct_ops.length
         terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
@@ -13049,7 +13049,7 @@ public machine test_copyable_record_slice_whole_record_write()
         }
 
         machine count_struct_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
-        requires op_index <= input.struct_ops.length
+        requires op_index < input.struct_ops.length
         terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
