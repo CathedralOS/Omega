@@ -253,8 +253,9 @@ impl BuildSourceAcquisitions<'_> {
             .iter()
             .find(|workspace| &workspace.acquisition == request.acquisition())
         {
-            return workspace
-                .select(request, selected)
+            let source = workspace.select(request, selected)?;
+            return self
+                .retain_source(source)
                 .map(AcquiredSourceSelection::Source);
         }
         let declarations = super::git::workspace::git_workspace_declaration_limits();
