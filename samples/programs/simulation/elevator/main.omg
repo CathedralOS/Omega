@@ -143,8 +143,7 @@ machine send(
     transition cmd {
         Command::GoTo { floor } -> handle_goto(main, floor),
         Command::OpenDoor -> handle_open(main),
-        Command::CloseDoor -> handle_close(main),
-        _ -> done()
+        Command::CloseDoor -> handle_close(main)
     }
 
     // GoTo: only move if door is closed.

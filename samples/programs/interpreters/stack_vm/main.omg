@@ -207,8 +207,7 @@ machine step(
         Opcode::Sub -> do_sub(main),
         Opcode::Mul -> do_mul(main),
         Opcode::Dup -> do_dup(main),
-        Opcode::Pop -> do_pop(main),
-        _ -> done(main)
+        Opcode::Pop -> do_pop(main)
     }
 
     machine do_push(

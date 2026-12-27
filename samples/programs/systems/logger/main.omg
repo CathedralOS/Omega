@@ -51,8 +51,7 @@ machine log(
         LogLevel::Debug -> on_debug(main),
         LogLevel::Info -> on_info(main),
         LogLevel::Warn -> on_warn(main),
-        LogLevel::Error { code } -> on_error(main, code),
-        _ -> done()
+        LogLevel::Error { code } -> on_error(main, code)
     }
 
     machine on_debug(

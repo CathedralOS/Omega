@@ -162,8 +162,7 @@ machine send(
     transition cmd {
         Command::Tick { n } -> do_tick(main, n),
         Command::Lap -> do_lap(main),
-        Command::Split -> do_split(main),
-        _ -> done()
+        Command::Split -> do_split(main)
     }
 
     machine do_tick(
