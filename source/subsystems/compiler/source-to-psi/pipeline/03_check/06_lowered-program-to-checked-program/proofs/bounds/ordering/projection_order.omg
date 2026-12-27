@@ -59,7 +59,8 @@ machine contains_condition(
     slot: u64
 ) -> bool8
     requires slot <= conditions.length
-    terminates by conditions.length - slot {
+    terminates by conditions.length - slot
+{
     transition slot == conditions.length {
         true -> false,
         false -> {
@@ -80,7 +81,8 @@ machine enqueue_child(
     value: u32,
     positive: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = |bounds|::unique_immutable_init(program, value) as u64;
     transition index == 0u64 || index > program.inst_count as u64 || index > program.insts.length {
         true -> false,
@@ -106,7 +108,8 @@ machine collect_branches(
 ) -> bool8
     requires slot <= branches.length
     reaches |vm|::OsPageMemory
-    terminates by branches.length - slot {
+    terminates by branches.length - slot
+{
     transition slot == branches.length || (slot >= positive.limit && slot >= negative.limit) {
         true -> true,
         false -> {
@@ -134,7 +137,8 @@ machine expand_conditions(
     remaining: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by remaining {
+    terminates by remaining
+{
     let items: @[Condition] = |dyn|::as_slice::<Condition>(conditions);
     transition {
         cursor == items.length -> true,
@@ -162,7 +166,8 @@ machine contains_value(
     slot: u64
 ) -> bool8
     requires slot <= values.length
-    terminates by values.length - slot {
+    terminates by values.length - slot
+{
     transition {
         slot == values.length -> false,
         values[slot] == candidate || same_count(program, history, candidate, values[slot]) -> true,
@@ -180,7 +185,8 @@ machine extend(
 ) -> bool8
     requires slot <= conditions.length
     reaches |vm|::OsPageMemory
-    terminates by conditions.length - slot {
+    terminates by conditions.length - slot
+{
     transition slot == conditions.length {
         true -> true,
         false -> {
@@ -216,7 +222,8 @@ machine visit(
     remaining: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by remaining {
+    terminates by remaining
+{
     let values: @[u32] = |dyn|::as_slice::<u32>(pending);
     transition remaining == 0u64 || cursor >= values.length {
         true -> false,
@@ -249,7 +256,8 @@ machine prove_order(
     conditions: @mutable |dyn|::DynamicBuffer<Condition>,
     pending: @mutable |dyn|::DynamicBuffer<u32>
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let instructions: u64 = program.inst_count as u64;
     let limit: u64 = branches.length +| (instructions * 2u64);
     transition {
@@ -270,7 +278,8 @@ machine at_most(
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition low == 0u32 || high == 0u32 || low > program.inst_count || high > program.inst_count {
         true -> false,
         false -> {
