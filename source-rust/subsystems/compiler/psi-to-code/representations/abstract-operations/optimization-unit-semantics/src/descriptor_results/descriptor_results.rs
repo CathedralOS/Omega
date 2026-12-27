@@ -223,6 +223,44 @@ fn adapt_catalog_cohort<'function, 'boundary>(
     preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
     adaptation: CohortAdaptation<'_>,
 ) -> Option<(Vec<DescriptorMachine>, Vec<bool>, bool)> {
+    let (flows, track_native_address_effects) = catalog_flows(
+        functions,
+        boundaries,
+        types,
+        callables,
+        operation,
+        preserves_boundary,
+        adaptation,
+    )?;
+    let mut machines = Vec::with_capacity(flows.len());
+    let mut adjusted = Vec::with_capacity(flows.len());
+    for row in flows {
+        let (machine, boundary_adjusted) = row?;
+        machines.push(machine);
+        adjusted.push(boundary_adjusted);
+    }
+    Some((machines, adjusted, track_native_address_effects))
+}
+
+// Keep the indexes shared, but let the consumer finish each machine before
+// constructing the next. Reference analysis retains the cohort. Callable
+// projection can release the local storage used to type its actuals.
+fn catalog_flows<'function, 'boundary>(
+    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
+    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
+    types: &[StructuralTypeDeclaration],
+    callables: &terminal_psi::TerminalCallableCatalog,
+    operation: impl for<'node> Fn(
+        &PsiOptimizationFunction,
+        &'node OptimizationNode,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
+    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
+    adaptation: CohortAdaptation<'_>,
+) -> Option<(
+    impl ExactSizeIterator<Item = Option<(DescriptorMachine, bool)>>,
+    bool,
+)> {
     let CohortAdaptation {
         slot_kind,
         known_native_address_effects,
@@ -270,98 +308,59 @@ fn adapt_catalog_cohort<'function, 'boundary>(
                 .any(|node| matches!(node.operation, O::BorrowAt { .. }))
         }),
     };
-    let mut reused_slots: Vec<Option<DescriptorMachine>> =
-        (0..functions.len()).map(|_| None).collect();
-    let mut flags: Vec<bool> = vec![false; functions.len()];
-    let mut pending_indices: Vec<usize> = Vec::new();
-    match reusable {
-        Some(reusable)
-            if reusable.has_native_address_effects == track_native_address_effects
-                && reusable.machines.len() == reusable.boundary_adjusted.len()
-                && invalidated_machines
-                    .windows(2)
-                    .all(|pair| pair[0] < pair[1]) =>
-        {
-            let mut reusable_machines: Vec<Option<DescriptorMachine>> =
-                reusable.machines.into_vec().into_iter().map(Some).collect();
-            let reusable_ids: Vec<MachineId> = reusable_machines
+    let mut reusable = reusable.filter(|graph| {
+        graph.has_native_address_effects == track_native_address_effects
+            && graph.machines.len() == graph.boundary_adjusted.len()
+            && invalidated_machines
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+    });
+    let mut reusable_index = Vec::new();
+    if let Some(graph) = &reusable {
+        reusable_index.extend(
+            graph
+                .machines
                 .iter()
-                .map(|item| item.as_ref().expect("just wrapped in Some").id)
-                .collect();
-            let reusable_sorted = reusable_ids.windows(2).all(|pair| pair[0] < pair[1]);
-            let reusable_index: Vec<(MachineId, usize)> = if reusable_sorted {
-                Vec::new()
-            } else {
-                let mut entries: Vec<(MachineId, usize)> = reusable_ids
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .map(|(position, id)| (id, position))
-                    .collect();
-                entries.sort_unstable_by_key(|&(id, _)| id);
-                entries
-            };
-            let lookup_reusable = |id: MachineId| -> Option<usize> {
-                if reusable_sorted {
-                    reusable_ids.binary_search(&id).ok()
-                } else {
-                    reusable_index
-                        .binary_search_by_key(&id, |&(machine, _)| machine)
-                        .ok()
-                        .map(|position| reusable_index[position].1)
-                }
-            };
-            for (index, function) in functions.iter().enumerate() {
-                if invalidated_machines
-                    .binary_search(&function.machine)
-                    .is_err()
-                    && let Some(position) = lookup_reusable(function.machine)
-                    && !reusable.boundary_adjusted[position]
-                    && let Some(machine) = reusable_machines[position].take()
-                {
-                    reused_slots[index] = Some(machine);
-                } else {
-                    pending_indices.push(index);
-                }
-            }
-            let leftovers: Vec<DescriptorMachine> =
-                reusable_machines.into_iter().flatten().collect();
-            release_reference_graph(leftovers);
+                .enumerate()
+                .map(|(index, row)| (row.id, index)),
+        );
+        if !reusable_index.is_sorted_by_key(|row| row.0) {
+            reusable_index.sort_unstable_by_key(|row| row.0);
         }
-        Some(reusable) => {
-            release_reference_graph(reusable.machines.into_vec());
-            pending_indices.extend(0..functions.len());
-        }
-        None => {
-            pending_indices.extend(0..functions.len());
-        }
-    }
-    if pending_indices.is_empty() {
-        let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
-        return Some((machines, flags, track_native_address_effects));
     }
     let type_index = StructuralTypeIndex::new(types);
     let callable_bearing_storage =
         minimal_for_callable_free.then(|| compute_callable_bearing_types(types));
-    let callable_bearing =
-        callable_bearing_storage
-            .as_ref()
-            .map(|(dense, sorted_slots, marked)| CallableBearingTypes {
-                dense: *dense,
-                sorted_slots,
-                marked,
-            });
-    for index in pending_indices {
+    let flows = (0..functions.len()).map(move |index| {
         let function = functions[index];
-        if let Some(callable_bearing) = &callable_bearing
-            && is_callable_free_function(function, types, callable_bearing)
+        if let Some(graph) = &mut reusable
+            && invalidated_machines
+                .binary_search(&function.machine)
+                .is_err()
+            && let Ok(position) =
+                reusable_index.binary_search_by_key(&function.machine, |row| row.0)
+            && let slot = reusable_index[position].1
+            && !graph.boundary_adjusted[slot]
         {
-            let machine = adapt_minimal_callable_flow(function)?;
-            reused_slots[index] = Some(machine);
-            flags[index] = true;
-            continue;
+            // The cohort has unique machine IDs. Move the one matching row
+            // directly out of the producer's allocation.
+            let row = &mut graph.machines[slot];
+            let vacant = empty_descriptor_machine(row.id, row.entry, 0);
+            return Some((std::mem::replace(row, vacant), false));
         }
-        let (machine, adjusted) = adapt(
+        if let Some((dense, sorted_slots, marked)) = &callable_bearing_storage
+            && is_callable_free_function(
+                function,
+                &CallableBearingTypes {
+                    dense: *dense,
+                    sorted_slots,
+                    marked,
+                },
+            )
+        {
+            return Some((callable_actual_places(function), true));
+        }
+        adapt(
             types,
             &type_index,
             &boundaries,
@@ -375,35 +374,25 @@ fn adapt_catalog_cohort<'function, 'boundary>(
             slot_kind,
             &preserves_boundary,
             track_native_address_effects,
-        )?;
-        reused_slots[index] = Some(machine);
-        if !minimal_for_callable_free {
-            flags[index] = adjusted;
-        }
-    }
-    let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
-    Some((machines, flags, track_native_address_effects))
+        )
+    });
+    Some((flows, track_native_address_effects))
 }
 
-pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'boundary>(
-    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
-    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
+pub(super) fn callable_reference_flows(
+    functions: &[PsiOptimizationFunction],
+    boundaries: &[BoundaryMachineDeclaration],
     types: &[StructuralTypeDeclaration],
     callables: &terminal_psi::TerminalCallableCatalog,
-    operation: impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>
-    + Sync,
     reusable: Option<ReusableReferenceGraph>,
     invalidated_machines: &[MachineId],
-) -> Option<(Vec<DescriptorMachine>, Vec<bool>)> {
-    let (machines, minimal_flags, _) = adapt_catalog_cohort(
+) -> Option<impl ExactSizeIterator<Item = Option<(DescriptorMachine, bool)>>> {
+    let (flows, _) = catalog_flows(
         functions,
         boundaries,
         types,
         callables,
-        operation,
+        |_, node| Some(Cow::Borrowed(&node.operation)),
         |_, _| false,
         CohortAdaptation {
             reusable,
@@ -412,7 +401,7 @@ pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'bound
             ..CohortAdaptation::references()
         },
     )?;
-    Some((machines, minimal_flags))
+    Some(flows)
 }
 
 struct CallableBearingTypes<'a> {
@@ -538,7 +527,6 @@ fn compute_callable_bearing_types(
 
 fn is_callable_free_function(
     function: &PsiOptimizationFunction,
-    _types: &[StructuralTypeDeclaration],
     callable_bearing: &CallableBearingTypes<'_>,
 ) -> bool {
     use semantic_vocabulary::ScalarType;
@@ -830,8 +818,16 @@ fn empty_descriptor_machine(
     }
 }
 
-fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<DescriptorMachine> {
+// Only structural actuals need temporary place types. There are no owned
+// cleanup invocations or callable payloads on this path.
+fn callable_actual_places(function: &PsiOptimizationFunction) -> DescriptorMachine {
     let mut graph = empty_descriptor_machine(function.machine, (function.entry, 0), 0);
+    if !function
+        .block_nodes()
+        .any(|node| matches!(&node.operation, O::CallStructural { structural_arguments, .. } if !structural_arguments.is_empty()))
+    {
+        return graph;
+    }
     for parameter in function.structural_parameters.iter() {
         graph
             .place_types
@@ -843,9 +839,7 @@ fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<Des
                 .place_types
                 .insert(parameter.place, parameter.structural_type);
         }
-        let block_len = block.nodes.len();
-        for (index, node) in block.nodes.iter().enumerate() {
-            let position = (block.id, u32::try_from(index).ok()?);
+        for node in &block.nodes {
             if let abstract_operations::byte_literal_establish_pair_pattern!(
                 place,
                 structural_type,
@@ -858,47 +852,6 @@ fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<Des
                     .place_types
                     .insert(result.place, result.structural_type);
             }
-            if matches!(
-                node.operation,
-                O::Return { .. } | O::ReturnUnit { .. } | O::ReturnStructural { .. }
-            ) {
-                graph.normal_exits.push(position);
-            }
-
-            let mut successors = Vec::new();
-            if node.successors.is_empty() {
-                if index + 1 < block_len {
-                    successors.push(DescriptorFlowEdge {
-                        borrowed_header_ends: std::sync::Arc::from([]),
-                        edge: None,
-                        effects: Vec::new(),
-                        definitions: Vec::new(),
-                        target: (block.id, position.1 + 1),
-                        parameters: Vec::new(),
-                        bindings: Vec::new(),
-                    });
-                }
-            } else {
-                successors.reserve(node.successors.len());
-                for edge in &node.successors {
-                    successors.push(DescriptorFlowEdge {
-                        borrowed_header_ends: std::sync::Arc::from([]),
-                        edge: Some(edge.psi_edge),
-                        effects: Vec::new(),
-                        definitions: Vec::new(),
-                        target: (edge.target, 0),
-                        parameters: Vec::new(),
-                        bindings: Vec::new(),
-                    });
-                }
-            }
-            graph.flow.insert(
-                position,
-                DescriptorFlowStep {
-                    successors,
-                    ..Default::default()
-                },
-            );
         }
     }
     for place in function.structural_places.iter() {
@@ -910,7 +863,84 @@ fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<Des
             graph.place_types.insert(place.id, structural_type);
         }
     }
+    graph
+}
+
+// Reachability still checks dead calls, predicate feasibility and cleanup
+// successor ordinals. Keep the original positions of calls and all edges
+// carrying a predicate or scalar substitution. Only contract fallthroughs
+// that have no effect on the backward propagation of branch conditions.
+pub(super) fn invocation_control_flow(
+    function: &PsiOptimizationFunction,
+    flow: DescriptorMachine,
+    sites: &mut [(BlockId, u32)],
+) -> Option<DescriptorMachine> {
+    let mut graph = empty_descriptor_machine(flow.id, flow.entry, 0);
+    if sites.is_empty() {
+        return Some(graph);
+    }
+    sites.sort_unstable();
+    let predicated = !flow.payload_edge_predicates.is_empty();
+    if predicated {
+        graph.payload_edge_predicates = flow.payload_edge_predicates;
+        graph.payload_scalar_bindings = flow.payload_scalar_bindings;
+        graph.payload_scalar_parameters = flow.payload_scalar_parameters;
+        graph.payload_scalar_definitions = flow.payload_scalar_definitions;
+    }
+    for block in &function.blocks {
+        let mut start = (block.id, 0);
+        for (index, node) in block.nodes.iter().enumerate() {
+            let position = (block.id, u32::try_from(index).ok()?);
+            if start != position
+                && (sites.binary_search(&position).is_ok()
+                    || predicated
+                        && (!node.successors.is_empty()
+                            || graph.payload_scalar_definitions.contains_key(&position)
+                            || graph.payload_edge_predicates.contains_key(&position)))
+            {
+                graph.flow.insert(
+                    start,
+                    DescriptorFlowStep {
+                        successors: vec![control_edge(None, position)],
+                        ..Default::default()
+                    },
+                );
+                start = position;
+            }
+            if !node.successors.is_empty() || index + 1 == block.nodes.len() {
+                graph.flow.insert(
+                    start,
+                    DescriptorFlowStep {
+                        successors: node
+                            .successors
+                            .iter()
+                            .map(|edge| control_edge(Some(edge.psi_edge), (edge.target, 0)))
+                            .collect(),
+                        ..Default::default()
+                    },
+                );
+                if index + 1 < block.nodes.len() {
+                    start = (block.id, position.1.checked_add(1)?);
+                }
+            }
+        }
+    }
     Some(graph)
+}
+
+fn control_edge(
+    edge: Option<semantic_vocabulary::EdgeId>,
+    target: (BlockId, u32),
+) -> DescriptorFlowEdge {
+    DescriptorFlowEdge {
+        borrowed_header_ends: std::sync::Arc::from([]),
+        edge,
+        effects: Vec::new(),
+        definitions: Vec::new(),
+        target,
+        parameters: Vec::new(),
+        bindings: Vec::new(),
+    }
 }
 
 // :DenseIdFastPath

@@ -1,19 +1,12 @@
-// We project a `PsiOptimizationUnit`'s current Abstract operations and its
-// reconstructed reference-flow graph into `terminal_semantics::callable_values`'s
-// `CallableValueProgram`. For each function we classify every scalar parameter,
-// block parameter, and node definition (constructed descriptor, opened stored
-// callable, invocation result, or stored callable), record package record-field
-// and opened-call sites, project primary and owned-cleanup invocations, and
-// finish by refining local package arguments from collected reference-field
-// initializers.
-
-// Tests live in `callable_values/tests.rs` and exercise the production
-// optimized projection from actual entry roots without eligible-code rosters.
-
-use std::borrow::Cow;
+// Project optimized invocations and callable provenance in function order.
+// Static calls still need exact scalar and structural actual types. Other
+// non-callable definitions need only a local SSA uniqueness check.
+//
+// Tests in callable_values/tests.rs exercise the production projection.
 
 use abstract_operations::{AbstractCallTarget, AbstractOperation as O};
 use optimization_unit::{PsiOptimizationFunction, PsiOptimizationUnit};
+use semantic_vocabulary::{ScalarType, ValueId};
 use terminal_semantics::callable_values::{
     CallableDefinition, CallableInvocationSite, CallableInvocationTarget, CallableValueBody,
     CallableValueProgram, CallableValueResult, PackageReferenceInitializer,
@@ -42,44 +35,40 @@ pub fn optimized_callable_values_reusing<'unit>(
     )
 }
 
-fn project<'a, 'f>(
+fn project<'a>(
     catalog: &'a terminal_psi::TerminalCallableCatalog,
     structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
-    functions: &'f [PsiOptimizationFunction],
+    functions: &[PsiOptimizationFunction],
     reusable: Option<crate::descriptor_results::ReusableReferenceGraph>,
     invalidated_machines: &[semantic_vocabulary::MachineId],
 ) -> CallableValueResult<CallableValueProgram<'a>> {
-    let (mut graph, minimal_flags) =
-        crate::descriptor_results::optimized_reference_catalog_graph_for_callables_reusing(
-            functions,
-            boundaries,
-            structural_types,
-            catalog,
-            |_, node| Some(Cow::Borrowed(&node.operation)),
-            reusable,
-            invalidated_machines,
-        )
-        .ok_or("callable provenance cannot reconstruct current Abstract storage flow")?;
+    const INVALID_FLOW: &str =
+        "callable provenance cannot reconstruct current Abstract storage flow";
+    let flows = crate::descriptor_results::callable_reference_flows(
+        functions,
+        boundaries,
+        structural_types,
+        catalog,
+        reusable,
+        invalidated_machines,
+    )
+    .ok_or(INVALID_FLOW)?;
     let type_index =
         terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(structural_types);
-    let project_one = |(function, (flow, is_minimal)): (
-        &'f PsiOptimizationFunction,
-        (
-            &terminal_semantics::descriptor_results::DescriptorMachine,
-            bool,
-        ),
-    )|
-     -> CallableValueResult<(
-        (semantic_vocabulary::MachineId, CallableValueBody),
-        Option<(
-            semantic_vocabulary::MachineId,
-            Vec<PackageReferenceInitializer<'f>>,
-        )>,
-    )> {
+    let mut graph = Vec::with_capacity(functions.len());
+    let mut bodies = Vec::with_capacity(functions.len());
+    let mut package_initializers = Vec::new();
+    let mut scratch = ProjectionScratch::default();
+    for (function, flow) in functions.iter().zip(flows) {
+        let (mut flow, is_minimal) = flow.ok_or(INVALID_FLOW)?;
         if flow.id != function.machine {
             return Err("callable provenance function lost its current Abstract storage flow");
         }
+        // Without a callable contract no scalar or storage query can be
+        // formed. Full adaptation still checks boundaries, predicates and
+        // owned cleanups before we discard their temporary storage tables.
+        let control_only = is_minimal || catalog.contracts.is_empty();
         let mut reference_fields = Vec::new();
         let mut cleanups = Vec::new();
         let mut body = CallableValueBody {
@@ -95,25 +84,38 @@ fn project<'a, 'f>(
                 .collect(),
             ..Default::default()
         };
+        scratch.begin(function)?;
         body.scalar_parameters.reserve(function.parameters.len());
         for (position, parameter) in function.parameters.iter().enumerate() {
             body.scalar_parameters
                 .push((parameter.value, parameter.scalar_type));
-            body.insert_value(
-                parameter.value,
-                parameter.scalar_type,
-                CallableDefinition::Formal(position),
-                false,
-            )?;
-        }
-        for block in &function.blocks {
-            for parameter in &block.parameters {
+            if scratch.retain(parameter.value, parameter.scalar_type) {
                 body.insert_value(
                     parameter.value,
                     parameter.scalar_type,
-                    CallableDefinition::Incoming(block.id),
-                    block.id == function.entry,
+                    CallableDefinition::Formal(position),
+                    false,
                 )?;
+            }
+        }
+        for block in &function.blocks {
+            for parameter in &block.parameters {
+                if block.id == function.entry
+                    && body
+                        .scalar_parameters
+                        .contains(&(parameter.value, parameter.scalar_type))
+                {
+                    // An entry block can repeat a formal, but cannot retype it.
+                    continue;
+                }
+                if scratch.retain(parameter.value, parameter.scalar_type) {
+                    body.insert_value(
+                        parameter.value,
+                        parameter.scalar_type,
+                        CallableDefinition::Incoming(block.id),
+                        false,
+                    )?;
+                }
             }
             for (index, node) in block.nodes.iter().enumerate() {
                 let position = (
@@ -195,7 +197,7 @@ fn project<'a, 'f>(
                         opening.stored_arguments.iter().copied(),
                     )?;
                 }
-                if let Some((_, result)) = node.operation.structural_result() {
+                if !is_minimal && let Some((_, result)) = node.operation.structural_result() {
                     body.retain_structural_result(position, result.place);
                 }
                 let mut is_primary_invocation = false;
@@ -204,7 +206,7 @@ fn project<'a, 'f>(
                     let projected = project_callable_invocation_indexed(
                         structural_types,
                         &type_index,
-                        flow,
+                        &flow,
                         site,
                         call_info.boundary,
                         position,
@@ -226,7 +228,7 @@ fn project<'a, 'f>(
                         // contract so rewrites cannot silently widen or drop it.
                         let definition = opened_stored_callable_definition(
                             structural_types,
-                            flow,
+                            &flow,
                             position,
                             result.value,
                         )?;
@@ -246,12 +248,18 @@ fn project<'a, 'f>(
                     {
                         CallableDefinition::Unsupported
                     } else {
-                        stored_callable_definition(flow, position, result.value)
+                        stored_callable_definition(&flow, position, result.value)
                             .unwrap_or(CallableDefinition::Unsupported)
                     };
-                    body.insert_value(result.value, result.scalar_type, definition, false)?;
+                    if scratch.retain(result.value, result.scalar_type) {
+                        body.insert_value(result.value, result.scalar_type, definition, false)?;
+                    }
                 }
                 for (edge, actions) in node.operation.cleanup_rosters() {
+                    if is_minimal {
+                        scratch.cleanup_edges.push(edge);
+                        continue;
+                    }
                     if body
                         .retain_cleanup_actions(edge, actions.to_vec())
                         .is_some()
@@ -278,6 +286,9 @@ fn project<'a, 'f>(
                         }
                     }
                 }
+                if is_minimal {
+                    continue;
+                }
                 if let O::Return { value, .. } = &node.operation {
                     body.scalar_returns.push(*value);
                 } else if let O::ReturnStructural { source, .. } = &node.operation {
@@ -285,8 +296,9 @@ fn project<'a, 'f>(
                 }
             }
         }
-        if !is_minimal {
-            body.retain_unexposed_call_inputs(flow, catalog, |(id, index)| {
+        scratch.validate()?;
+        if !control_only {
+            body.retain_unexposed_call_inputs(&flow, catalog, |(id, index)| {
                 let node = function.block(id)?.nodes.get(index as usize)?;
                 let mut operands = Vec::new();
                 crate::unit_validation::function_structure::visit_operation_place_inputs(
@@ -312,7 +324,7 @@ fn project<'a, 'f>(
             let call = project_owned_cleanup_invocation_indexed(
                 structural_types,
                 &type_index,
-                flow,
+                &flow,
                 position,
                 edge,
                 successor,
@@ -321,22 +333,21 @@ fn project<'a, 'f>(
             );
             body.retain_invocation(site, position, call)?;
         }
-        let initializers =
-            (!reference_fields.is_empty()).then_some((function.machine, reference_fields));
-        Ok(((function.machine, body), initializers))
-    };
-    let projected = functions
-        .iter()
-        .zip(graph.iter().zip(minimal_flags.iter().copied()))
-        .map(project_one)
-        .collect::<CallableValueResult<Vec<_>>>()?;
-    let mut bodies = Vec::with_capacity(projected.len());
-    let mut package_initializers = Vec::new();
-    for (body_row, initializers) in projected {
-        bodies.push(body_row);
-        if let Some(row) = initializers {
-            package_initializers.push(row);
+        if control_only {
+            scratch
+                .sites
+                .extend(body.invocations.iter().map(|site| site.position));
+            flow = crate::descriptor_results::invocation_control_flow(
+                function,
+                flow,
+                &mut scratch.sites,
+            )
+            .ok_or(INVALID_FLOW)?;
+        } else if !reference_fields.is_empty() {
+            package_initializers.push((function.machine, reference_fields));
         }
+        graph.push(flow);
+        bodies.push((function.machine, body));
     }
     bodies.sort_unstable_by_key(|(id, _)| *id);
     if bodies.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -354,6 +365,51 @@ fn project<'a, 'f>(
     package_initializers.sort_unstable_by_key(|row| row.0);
     program.refine_local_package_arguments(&package_initializers);
     Ok(program)
+}
+
+// Shared scratch for a single function. Only invocation operands and callable
+// values are queried by the solver, but even discarded definitions and empty
+// cleanup rosters must still have unique identities.
+#[derive(Default)]
+struct ProjectionScratch {
+    sites: Vec<(semantic_vocabulary::BlockId, u32)>,
+    actuals: Vec<ValueId>,
+    definitions: Vec<ValueId>,
+    cleanup_edges: Vec<semantic_vocabulary::EdgeId>,
+}
+
+impl ProjectionScratch {
+    fn begin(&mut self, function: &PsiOptimizationFunction) -> CallableValueResult<()> {
+        self.sites.clear();
+        self.actuals.clear();
+        self.definitions.clear();
+        self.cleanup_edges.clear();
+        for node in function.block_nodes() {
+            if let Some(call) = invocation(&node.operation)? {
+                self.actuals.extend_from_slice(call.scalar);
+            }
+        }
+        self.actuals.sort_unstable();
+        self.actuals.dedup();
+        Ok(())
+    }
+
+    fn retain(&mut self, value: ValueId, scalar_type: ScalarType) -> bool {
+        self.definitions.push(value);
+        matches!(scalar_type, ScalarType::Callable(_)) || self.actuals.binary_search(&value).is_ok()
+    }
+
+    fn validate(&mut self) -> CallableValueResult<()> {
+        self.definitions.sort_unstable();
+        if self.definitions.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("callable provenance has a missing or ambiguous SSA definition");
+        }
+        self.cleanup_edges.sort_unstable();
+        if self.cleanup_edges.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("callable cleanup has an ambiguous owning edge");
+        }
+        Ok(())
+    }
 }
 
 struct CallableInvocation<'operation> {

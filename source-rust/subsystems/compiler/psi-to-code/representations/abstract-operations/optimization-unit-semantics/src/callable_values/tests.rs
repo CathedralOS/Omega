@@ -207,3 +207,221 @@ fn optimized_entry_calls_resolve_formal_actuals_without_eligible_code_rosters() 
     );
     assert!(!reached.reached_machines.contains(&machine(5)));
 }
+
+fn boolean(id: u64) -> AbstractOperation {
+    O::BooleanConstant {
+        psi_operation: operation(id),
+        result: value(id),
+        result_type: ScalarType::Boolean,
+        value: true,
+    }
+}
+
+fn seed(function: AbstractFunction) -> PsiOptimizationFunction {
+    optimization_unit::reconstruct_psi_optimization_function_seed(&function).unwrap()
+}
+
+#[test]
+fn static_calls_preserve_actuals_positions_and_dead_blocks_across_flow_reuse() {
+    let mut operations = (1..=64).map(boolean).collect::<Vec<_>>();
+    operations.push(call(
+        65,
+        AbstractCallTarget::Machine(machine(2)),
+        vec![value(37)],
+    ));
+    operations.push(boolean(66));
+    operations.push(call(
+        67,
+        AbstractCallTarget::Machine(machine(2)),
+        vec![value(37)],
+    ));
+    let mut caller = function(1, Vec::new(), operations);
+    caller.blocks[0].operations.pop();
+    caller.blocks[0].operations.push(O::Jump {
+        psi_edge: EdgeId::new(1).unwrap(),
+        target: BlockId::new(3).unwrap(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        cleanup_actions: Vec::new(),
+    });
+    for block in [2, 3] {
+        caller.blocks.push(AbstractBlock {
+            block: BlockId::new(block).unwrap(),
+            structural_parameters: Vec::new(),
+            parameters: Vec::new(),
+            operations: vec![
+                call(
+                    70 + block,
+                    AbstractCallTarget::Machine(machine(block)),
+                    if block == 2 {
+                        vec![value(37)]
+                    } else {
+                        Vec::new()
+                    },
+                ),
+                O::ReturnUnit {
+                    psi_edge: EdgeId::new(block).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        });
+    }
+    let functions = [
+        seed(function(3, Vec::new(), Vec::new())),
+        seed(caller),
+        seed(function(
+            2,
+            vec![AbstractParameter {
+                value: value(1),
+                scalar_type: ScalarType::Boolean,
+            }],
+            Vec::new(),
+        )),
+    ];
+    let catalog = catalog();
+    let compact = project(&catalog, &[], &[], &functions, None, &[]).unwrap();
+    let reached = reachable_callable_invocations(&compact, [machine(1)]).unwrap();
+    assert_eq!(
+        reached.reached_machines,
+        vec![machine(1), machine(2), machine(3)]
+    );
+    assert_eq!(reached.invocations.len(), 3);
+    assert!(
+        compact
+            .checked_operation(&reached, machine(1), operation(72))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        reached
+            .operation(machine(1), operation(67))
+            .unwrap()
+            .unwrap()
+            .invocation
+            .position
+            .1,
+        66
+    );
+    assert_eq!(compact.body(machine(1)).unwrap().values.len(), 1);
+    assert!(compact.body(machine(2)).unwrap().values.is_empty());
+    assert!(compact.graph[0].flow.len() < 10);
+    assert!(compact.graph[1].flow.is_empty());
+
+    for invalidated in [&[][..], &[machine(1)][..]] {
+        let full = crate::descriptor_results::optimized_reference_catalog_graph_tracked(
+            &functions,
+            [],
+            &[],
+            &catalog,
+            |_, node| Some(std::borrow::Cow::Borrowed(&node.operation)),
+            |_, _| false,
+            None,
+        )
+        .unwrap();
+        let reused = project(&catalog, &[], &[], &functions, Some(full), invalidated).unwrap();
+        assert_eq!(
+            reachable_callable_invocations(&reused, [machine(1)]).unwrap(),
+            reached
+        );
+    }
+}
+
+#[test]
+fn unrelated_scalar_definitions_still_require_unique_ssa_identities() {
+    let mut caller = seed(function(1, Vec::new(), vec![boolean(1), boolean(2)]));
+    caller.blocks[0].nodes[1].definitions = caller.blocks[0].nodes[0].definitions.clone();
+    assert_eq!(
+        project(
+            &TerminalCallableCatalog::default(),
+            &[],
+            &[],
+            &[caller],
+            None,
+            &[]
+        )
+        .err(),
+        Some("callable provenance has a missing or ambiguous SSA definition"),
+    );
+}
+
+#[test]
+fn static_invocations_refuse_missing_and_mistyped_scalar_actuals() {
+    let catalog = catalog();
+    for actual in [value(1), value(2)] {
+        let functions = [
+            seed(function(
+                1,
+                Vec::new(),
+                vec![
+                    boolean(1),
+                    call(2, AbstractCallTarget::Machine(machine(2)), vec![actual]),
+                ],
+            )),
+            seed(function(
+                2,
+                vec![AbstractParameter {
+                    value: value(1),
+                    scalar_type: ScalarType::Callable(contract()),
+                }],
+                Vec::new(),
+            )),
+        ];
+        let program = project(&catalog, &[], &[], &functions, None, &[]).unwrap();
+        let expected = if actual == value(1) {
+            "callable invocation scalar actual has the wrong selected formal type"
+        } else {
+            "callable invocation no longer matches its exact source occurrence"
+        };
+        assert_eq!(
+            reachable_callable_invocations(&program, [machine(1)]).err(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn control_only_projection_preserves_constant_branch_feasibility() {
+    let successor = |number| abstract_operations::AbstractSuccessor {
+        psi_edge: EdgeId::new(number).unwrap(),
+        target: BlockId::new(number).unwrap(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+    let mut caller = function(1, Vec::new(), vec![boolean(1), boolean(2)]);
+    *caller.blocks[0].operations.last_mut().unwrap() = O::Conditional {
+        condition: value(2),
+        when_true: successor(2),
+        when_false: successor(3),
+    };
+    for block in [2, 3] {
+        caller.blocks.push(AbstractBlock {
+            block: BlockId::new(block).unwrap(),
+            structural_parameters: Vec::new(),
+            parameters: Vec::new(),
+            operations: vec![
+                call(
+                    block,
+                    AbstractCallTarget::Machine(machine(block)),
+                    Vec::new(),
+                ),
+                O::ReturnUnit {
+                    psi_edge: EdgeId::new(block + 2).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        });
+    }
+    let functions = [
+        seed(caller),
+        seed(function(2, Vec::new(), Vec::new())),
+        seed(function(3, Vec::new(), Vec::new())),
+    ];
+    let summary = |catalog: &TerminalCallableCatalog| {
+        let program = project(catalog, &[], &[], &functions, None, &[]).unwrap();
+        reachable_callable_invocations(&program, [machine(1)]).unwrap()
+    };
+    let compact = summary(&TerminalCallableCatalog::default());
+    assert_eq!(compact, summary(&catalog()));
+    assert_eq!(compact.reached_machines, vec![machine(1), machine(2)]);
+}
