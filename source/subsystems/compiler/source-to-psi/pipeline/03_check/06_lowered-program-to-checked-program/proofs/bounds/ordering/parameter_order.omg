@@ -2,6 +2,7 @@
 // position, never a type or a local in some other machine. Propagate the
 // known upper bounds of one value along the machine's requires edges.
 use proofs/bounds/arithmetic/branch_bounds.omg as branches;
+use {checked_program}/checked_program_verdict.omg as checks;
 use {stage06_proof_counterexample}/known_bits.omg as bits;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -428,31 +429,111 @@ machine close_on_path(
     }
 }
 
-// Each bit still denotes the original scalar or collection length. A
-// strict edge to any such endpoint proves the index below this capacity.
+// A parameter at most equal to the capacity needs a strict incoming
+// comparison. A parameter below the capacity needs only an inclusive one.
+data Endpoints [copy] {
+    at_most: u64;
+    below: u64;
+}
+
+machine with_endpoint(
+    known: Endpoints,
+    position: u64,
+    maximum: u64,
+    capacity: u64
+) -> Endpoints {
+    transition {
+        maximum > capacity -> known,
+        maximum == capacity -> Endpoints { at_most: known.at_most | position, below: known.below },
+        _ -> Endpoints {
+                at_most: known.at_most | position,
+                below: known.below | position
+            }
+    }
+}
+
 machine bounded_parameters(
     program: @|ir|::LoweredProgram,
     query: Query,
     limit: u64,
+    edges: @[|branches|::Branch],
+    positive: @|branches|::BlockSet,
+    negative: @|branches|::BlockSet,
     index: u64,
-    mask: u64
-) -> u64
+    known: Endpoints
+) -> Endpoints
     requires index <= query.count && query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first
-    terminates by query.count - index {
+    terminates by query.count - index
+{
     transition index == query.count {
-        true -> mask,
+        true -> guarded_endpoints(program, query, limit, edges, positive, negative, 0u64, known),
         false -> {
             let slot: u64 = query.first + index;
             let local: u32 = match slot < 4294967294u64 {
                 true -> (slot + 1) as u32,
                 false -> 0u32
             };
-            let current: u64 = match |ir|::local_entry_range_at(program, slot) {
+            let position: u64 = bit(program, query, local, |ir|::locals_at(program, slot).type_id != query.carrier);
+            let entry: Endpoints = match |ir|::local_entry_range_at(program, slot) {
                 |ir|::EntryRange::Bounded { minimum, maximum } if minimum >= 0 && minimum <= maximum && maximum <= limit as i128 ->
-                    bit(program, query, local, false) | bit(program, query, local, true),
-                _ -> 0
+                    with_endpoint(known, position, maximum as u64, limit),
+                _ -> known
             };
-            bounded_parameters(program, query, limit, index + 1, mask | current)
+            let next: Endpoints = match position != 0 && (entry.below & position) == 0 && (positive.limit != 0 || negative.limit != 0) {
+                false -> entry,
+                true -> {
+                    let order: |branches|::Order = |branches|::relative(
+                        edges,
+                        positive,
+                        negative,
+                        |branches|::Operand { local: local, .. },
+                        |branches|::Operand { range: |checks|::unsigned_interval(limit, limit), .. }
+                    );
+                    match !order.greater && (order.less || order.equal) {
+                        true ->
+                            Endpoints {
+                                at_most: entry.at_most | position,
+                                below: match order.equal {
+                                    true -> entry.below,
+                                    false -> entry.below | position
+                                }
+                            },
+                        false -> entry
+                    }
+                }
+            };
+            bounded_parameters(program, query, limit, edges, positive, negative, index + 1, next)
+        }
+    }
+
+    machine guarded_endpoints(
+        program: @|ir|::LoweredProgram,
+        query: Query,
+        limit: u64,
+        edges: @[|branches|::Branch],
+        positive: @|branches|::BlockSet,
+        negative: @|branches|::BlockSet,
+        slot: u64,
+        known: Endpoints
+    ) -> Endpoints
+        terminates by program.result_bool_guard_count -| slot
+    {
+        transition slot >= program.result_bool_guard_count || slot >= |ir|::MAX_RESULT_BOOL_GUARDS || (positive.limit == 0 && negative.limit == 0) {
+            true -> known,
+            false -> {
+                // Only subject <= constant (or < constant) supplies an upper bound.
+                let next: Endpoints = match active_order(program, query.owner, slot, true, edges, positive, negative) {
+                    ConditionalOrder::Holds { lower, upper, strict, endpoint } if upper.local == 0u32 && (!strict || endpoint > 0u64) -> {
+                        let maximum: u64 = match strict {
+                            true -> endpoint -| 1u64,
+                            false -> endpoint
+                        };
+                        with_endpoint(known, bit(program, query, lower.local, lower.is_length), maximum, limit)
+                    },
+                    _ -> known
+                };
+                guarded_endpoints(program, query, limit, edges, positive, negative, slot + 1u64, next)
+            }
         }
     }
 }
@@ -486,15 +567,13 @@ machine ordered(
             transition query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first {
                 false -> false,
                 true -> {
-                    let mask: u64 = match target {
-                        Limit::Parameter { local, length } -> bit(program, query, local, length),
-                        Limit::Constant { maximum } -> bounded_parameters(program, query, maximum, 0, 0),
-                        Limit::Any -> 18446744073709551615u64
+                    let endpoints: Endpoints = match target {
+                        Limit::Parameter { local, length } -> Endpoints { at_most: bit(program, query, local, length), .. },
+                        Limit::Constant { maximum } -> bounded_parameters(program, query, maximum, edges, positive, negative, 0, Endpoints { .. }),
+                        Limit::Any -> Endpoints { at_most: 18446744073709551615u64, .. }
                     };
-                    let inclusive_mask: u64 = match target {
-                        Limit::Constant { maximum } if strict && maximum > 0u64 -> bounded_parameters(program, query, maximum - 1u64, 0, 0),
-                        _ -> 0u64
-                    };
+                    let mask: u64 = endpoints.at_most;
+                    let inclusive_mask: u64 = endpoints.below;
                     // A machine can establish the order entirely in its body,
                     // even when the program has no entry comparisons.
                     let direct: Bounds = bounds_from_branches(program, query, value, edges, positive, negative, Bounds { .. }, 0);
