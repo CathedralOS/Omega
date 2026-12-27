@@ -4330,28 +4330,6 @@ machine caller_orders_subject(
     }
 }
 
-machine caller_orders_locals(
-    program: @|ir|::LoweredProgram,
-    caller_machine_idx: u32,
-    left_local: u32,
-    right_local: u32,
-    strict: bool8,
-    branches: @[|bounds|::Branch],
-    positive: @|bounds|::BlockSet,
-    negative: @|bounds|::BlockSet
-) -> bool8 {
-    caller_orders_subject(
-        program,
-        caller_machine_idx,
-        |ir|::GuardSubject { local: left_local, .. },
-        |ir|::GuardSubject { local: right_local, .. },
-        strict,
-        branches,
-        positive,
-        negative
-    )
-}
-
 machine same_base(
     left: |ir|::GuardSubject,
     right: |ir|::GuardSubject
@@ -5083,21 +5061,19 @@ machine linear_relation_call_holds(
                         true -> lhs_c == rhs_c,
                         false -> lhs_c <= rhs_c
                     };
-                    let order_le_ok: bool8 = !equal && left.base.local != 0 && right_value.base.local == 0 && range_value.base.local != 0 && !left.base.is_length
-                        && !range_value.base.is_length && ((rhs_c >= lhs_c && caller_orders_locals(
+                    let has_single_left: bool8 = left.base.local != 0u32 && right_value.base.local == 0u32;
+                    let has_single_right: bool8 = left.base.local == 0u32 && right_value.base.local != 0u32;
+                    let single_base: |ir|::GuardSubject = match has_single_left {
+                        true -> left.base,
+                        false -> right_value.base
+                    };
+                    let order_le_ok: bool8 = !equal && (has_single_left || has_single_right) && range_value.base.local != 0u32 && ((rhs_c >= lhs_c
+                        && caller_orders_subject(program, caller_machine_idx, single_base, range_value.base, false, branches, positive, negative))
+                        || (rhs_c >= lhs_c -% 1i128 && caller_orders_subject(
                         program,
                         caller_machine_idx,
-                        left.base.local,
-                        range_value.base.local,
-                        false,
-                        branches,
-                        positive,
-                        negative
-                    )) || (rhs_c >= lhs_c -% 1i128 && caller_orders_locals(
-                        program,
-                        caller_machine_idx,
-                        left.base.local,
-                        range_value.base.local,
+                        single_base,
+                        range_value.base,
                         true,
                         branches,
                         positive,
