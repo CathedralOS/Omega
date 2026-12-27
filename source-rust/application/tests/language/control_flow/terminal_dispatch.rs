@@ -363,3 +363,77 @@ machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn single_subject_patterns_preserve_guard_order() {
+    super::program::assert_silent_return(
+        r#"
+data Command [copy] { case Inspect; case Run(input: u32); case Invalid; }
+
+machine choose(command: Command, allowed: bool8) -> u32 {
+    transition command {
+        Command::Inspect if allowed -> 1,
+        Command::Inspect -> 2,
+        Command::Run { input } if input > 3 -> 3,
+        _ -> 4
+    }
+}
+
+machine fallback(command: Command, allowed: bool8) -> u32 {
+    transition command {
+        Command::Inspect -> 1,
+        _ if allowed -> 2,
+        Command::Run { input } -> input,
+        _ -> 0
+    }
+}
+
+machine flag(value: bool8, allowed: bool8) -> u32 {
+    transition value {
+        true if allowed -> 1,
+        false if allowed -> 2,
+        _ -> 3
+    }
+}
+
+machine number(value: u32, allowed: bool8) -> u32 {
+    transition value {
+        4 if allowed -> 1,
+        4 -> 2,
+        _ -> 3
+    }
+}
+
+machine main()
+    crashes? Trap
+{
+    let run: Command = Command::Run { input: 7 };
+    let tagged: bool8 = choose(Command::Inspect, true) == 1 && choose(Command::Inspect, false) == 2;
+    let payload: bool8 = choose(run, false) == 3 && choose(Command::Invalid, true) == 4;
+    let earlier: bool8 = fallback(Command::Inspect, true) == 1 && fallback(run, false) == 7;
+    let later: bool8 = fallback(run, true) == 2 && fallback(Command::Invalid, false) == 0;
+    let flags: bool8 = flag(true, false) == 3 && flag(false, true) == 2 && flag(false, false) == 3;
+    let numbers: bool8 = number(4, false) == 2 && number(4, true) == 1 && number(5, true) == 3;
+    transition tagged && payload && earlier && later && flags && numbers {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn a_case_guard_supplies_the_index_bound_to_its_target() {
+    accepts(
+        r#"
+public data Command [copy] { case Inspect; case Invalid; }
+public machine receive(command: Command, bytes: @[u8], n: u64) -> u8 {
+    transition command {
+        Command::Inspect if n < bytes.length -> bytes[n],
+        _ -> 0u8
+    }
+}
+"#,
+    );
+}
