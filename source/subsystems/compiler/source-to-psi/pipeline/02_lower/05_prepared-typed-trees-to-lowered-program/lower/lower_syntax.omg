@@ -7534,6 +7534,8 @@ machine lower_instance(
                         resolved,
                         typed,
                         prepared,
+                        clauses,
+                        declaration.clauses,
                         |dyn|::as_slice::<|order|::Obligation>(@work_stack.final_guards),
                         0,
                         mslot,

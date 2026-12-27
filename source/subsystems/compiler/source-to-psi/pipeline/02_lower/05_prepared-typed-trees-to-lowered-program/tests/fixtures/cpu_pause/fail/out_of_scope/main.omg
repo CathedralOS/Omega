@@ -1,0 +1,44 @@
+use {omega}/language/core/hardware/cache_memory.omg as hints;
+use {omega}/language/core/concurrency/wait_wake.omg as wait;
+
+// Keep call-graph construction active even in this small standalone file.
+public machine with_service()
+    reaches |wait|::WaitWake
+{
+}
+
+public machine spin_for_idle(
+    remaining: u64
+)
+    reaches none
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> pause_before_polling(remaining)
+    }
+
+    machine pause_before_polling(
+        remaining: u64
+    )
+        requires remaining > 0u64
+        reaches none
+        terminates by remaining
+    {
+        |hints|::cpu_pause();
+        spin_for_idle(remaining - 1u64)
+    }
+}
+
+public machine spin_for_dispatch_epoch(
+    seen_epoch: u64,
+    remaining: u64
+)
+    reaches none
+    terminates by remaining
+{
+    transition seen_epoch == 0u64 || remaining == 0u64 {
+        true -> {},
+        false -> pause_before_polling(seen_epoch, remaining)
+    }
+}

@@ -79,6 +79,8 @@ the callee.
 
 [Integer guard coverage](read/coverage/parameter_order.omg) waits for the machine's entry contracts. A failed comparison against a constant narrows the remaining interval of the same immutable input. An equality can remove an endpoint once earlier misses expose it. For example, `end > 0` and `end == 0` cover every `u64`. A signed input also needs coverage for negative values or an entry bound that excludes them.
 
+For a sparse set such as `requires step == 1 || step == 4 || step == 16`, the interval from 1 to 16 includes values the contract excludes. Stage 05 checks each admitted point against the written guards of the same immutable parameter. Both sides of `||` must establish coverage. Either side of `&&` can establish it independently. The proof uses the current machine’s typed requirements and leaves all caller obligations in place.
+
 [Record field conditions](read/coverage/field_conditions.omg) contribute one matrix axis per captured component and resolved field. A row constrains all of its tested fields together. Binding a field leaves that axis free. The original condition still runs on the saved subject, and an additional unproved guard prevents that row from establishing coverage.
 
 ## Fixed array values
