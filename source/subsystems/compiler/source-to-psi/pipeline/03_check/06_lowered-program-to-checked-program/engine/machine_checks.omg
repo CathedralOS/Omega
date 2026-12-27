@@ -731,7 +731,7 @@ machine loop_rpo_blocks(
                             match block_local_slot != entry_local_slot {
                                 true -> {
                                     |local_states|::tighten_immutable_param_comparisons(program, facts, machine_idx, states);
-                                    |local_states|::tighten_immutable_dominator_branches(program, facts, block_local_slot, workspace, states);
+                                    |local_states|::tighten_immutable_dominator_branches(program, facts, machine_idx, block_local_slot, workspace, states);
                                 },
                                 false -> {}
                             };
