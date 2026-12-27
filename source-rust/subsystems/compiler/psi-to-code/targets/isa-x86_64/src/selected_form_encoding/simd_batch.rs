@@ -2504,6 +2504,7 @@ mod x86_64_kernels {
 mod aarch64_kernels {
     use std::arch::aarch64::*;
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn validate_sizes_neon(
         actual: &[u16],
         min: &[u16],
@@ -2556,6 +2557,7 @@ mod aarch64_kernels {
         None
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn copy_i64_chunk16_neon(
         source_block: &[u8; 16],
         destination_block: &[u8; 16],
@@ -2586,6 +2588,7 @@ mod aarch64_kernels {
         }
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn rr64_chunk16_neon(
         reg_block: &[u8; 16],
         rm_block: &[u8; 16],
@@ -2612,6 +2615,7 @@ mod aarch64_kernels {
         }
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn pack_frame64_chunk16_neon(
         opcode: u8,
         register_block: &[u8; 16],
@@ -2662,6 +2666,7 @@ mod aarch64_kernels {
         }
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn classify_frame_disp16_neon(
         disp_block: &[i32; 16],
         out_modes: &mut [u8; 16],
@@ -2697,6 +2702,7 @@ mod aarch64_kernels {
         }
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn classify_ptr_disp16_neon(
         base_block: &[u8; 16],
         disp_block: &[i32; 16],
@@ -2747,6 +2753,7 @@ mod aarch64_kernels {
         }
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn classify_imm64_chunk16_neon(
         imm_block: &[u64; 16],
         out_classes: &mut [u8; 16],

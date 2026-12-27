@@ -5,6 +5,7 @@
 // AArch64. Every kernel pads partial tails to full vector width so tail items
 // run through the same vectorized instructions with zero unvectorized paths.
 
+#[cfg(target_arch = "x86_64")]
 use std::sync::OnceLock;
 
 #[cfg(target_arch = "x86_64")]
@@ -960,12 +961,14 @@ mod aarch64_impl {
     use std::arch::aarch64::*;
 
     #[inline]
+    #[target_feature(enable = "neon")]
     unsafe fn mask2_from_u64x2(vec: uint64x2_t) -> u8 {
         let low = vgetq_lane_u64::<0>(vec) & 1;
         let high = (vgetq_lane_u64::<1>(vec) & 1) << 1;
         (low | high) as u8
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn rel_edge_chunk8_u64_neon(
         hi_left: &[u64; 8],
         hi_right: &[u64; 8],
@@ -998,6 +1001,7 @@ mod aarch64_impl {
         (hi_mask, lo_mask)
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn rel_edge_chunk8_i64_neon(
         hi_left: &[i64; 8],
         hi_right: &[i64; 8],
@@ -1031,6 +1035,7 @@ mod aarch64_impl {
         (hi_mask, lo_mask)
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn cmp_chunk8_u64_neon(
         lhs_hi: &[u64; 8],
         rhs_lo: &[u64; 8],
@@ -1052,6 +1057,7 @@ mod aarch64_impl {
         mask
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn cmp_chunk8_i64_neon(
         lhs_hi: &[i64; 8],
         rhs_lo: &[i64; 8],
@@ -1073,6 +1079,7 @@ mod aarch64_impl {
         mask
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn math_add_chunk8_u64_neon(
         hi_a: &[u64; 8],
         hi_b: &[u64; 8],
@@ -1092,6 +1099,7 @@ mod aarch64_impl {
         mask
     }
 
+    #[target_feature(enable = "neon")]
     pub(super) unsafe fn math_sub_chunk8_u64_neon(
         lo_a: &[u64; 8],
         hi_b: &[u64; 8],
