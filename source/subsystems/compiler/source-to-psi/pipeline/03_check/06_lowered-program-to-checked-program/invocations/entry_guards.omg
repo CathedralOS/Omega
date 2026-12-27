@@ -9796,7 +9796,8 @@ machine eg_same_scalar_leaf(
         facts,
         ai.arg_a
     ) != 0u32 && stable_window_collection_local(program, facts, ai.arg_a) == stable_window_collection_local(program, facts, bi.arg_a)));
-    a != 0u32 && b != 0u32 && (ap == bp || (al != 0u32 && al == bl) || same_const || same_fr || same_cl || |projections|::same_path(
+    let same_read: bool8 = same_fr && |projections|::same_path_with_types(program, facts, history, ap, bp, 0u64, 16u64);
+    a != 0u32 && b != 0u32 && (ap == bp || (al != 0u32 && al == bl) || same_const || same_read || same_cl || |projections|::same_path(
         program,
         history,
         ap,
@@ -9905,6 +9906,21 @@ machine eg_call_is_dyn_len_of(
     }
 }
 
+// A guard describes the receiver at the comparison. Matching a local
+// alone would let an intervening field write change the call argument.
+machine same_guard_receiver(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    field: u32,
+    receiver: u32,
+    argument: u32
+) -> bool8 {
+    let prior: u32 = eg_peel_borrow_or_load(program, receiver);
+    let current: u32 = eg_peel_borrow_or_load(program, argument);
+    |projections|::same_path_with_types(program, facts, history, prior, current, field as u64, 16u64)
+}
+
 machine eg_same_value_or_field(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -9926,7 +9942,13 @@ machine eg_same_value_or_field(
         target_is_len && target_field != 0u32 && target_field < 65536u32 -> {
             let recv_i: |ir|::LoweredInst = instruction(program, eg_peel_borrow_or_load(program, ei.arg_a));
             ei.op == |ir|::OP_COLLECTION_LENGTH && recv_i.op == |ir|::OP_FIELD_READ && recv_i.imm_u64 == 0u64 && recv_i.arg_b == target_field - 1u32
-                && (eg_matches_rec_local(program, recv_i.arg_a, target_arg) || |eg_ext|::eg_same_receiver_path(program, facts, recv_i.arg_a, target_arg, 4u8))
+                && (same_guard_receiver(program, facts, history, target_field, recv_i.arg_a, target_arg) || |eg_ext|::eg_same_receiver_path(
+                program,
+                facts,
+                recv_i.arg_a,
+                target_arg,
+                4u8
+            ))
         },
         target_field >= 65536u32 -> {
             let outer_1: u32 = target_field & 65535u32;
@@ -9950,8 +9972,11 @@ machine eg_same_value_or_field(
         },
         target_field != 0u32 -> {
             let direct_val: u32 = eg_extract_field_val(program, target_arg, target_field);
-            let field_read_match: bool8 = ei.op == |ir|::OP_FIELD_READ && ei.imm_u64 == 0u64 && ei.arg_b == target_field - 1u32 && (eg_matches_rec_local(
+            let field_read_match: bool8 = ei.op == |ir|::OP_FIELD_READ && ei.imm_u64 == 0u64 && ei.arg_b == target_field - 1u32 && (same_guard_receiver(
                 program,
+                facts,
+                history,
+                target_field,
                 ei.arg_a,
                 target_arg
             ) || |eg_ext|::eg_same_receiver_path(program, facts, ei.arg_a, target_arg, 4u8));
@@ -12155,10 +12180,77 @@ machine eg_subject_matches_arg(
     direct || len_as_scalar || fr_as_scalar || deref_as_scalar
 }
 
+// Entry facts describe the incoming field. A scalar read snapshots its
+// value at the read, while a record argument exposes the field at the call.
+// Check once per operand before searching the caller's guards.
+machine entry_field_current(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    argument: u32,
+    field: u32
+) -> bool8 {
+    let value: u32 = eg_peel_widening(program, facts, argument);
+    let read: |ir|::LoweredInst = instruction(program, value);
+    let projected: bool8 = field == 0u32 && read.op == |ir|::OP_FIELD_READ && read.imm_u64 == 0u64;
+    transition field == 0u32 && !projected {
+        true -> true,
+        false -> {
+            let receiver: u32 = match projected {
+                true -> read.arg_a,
+                false -> value
+            };
+            let local: u32 = |bounds|::loaded_local(program, eg_peel_borrow_or_load(program, receiver));
+            let member: u64 = match projected {
+                true -> (read.arg_b as u64) + 1u64,
+                false -> (field & 65535u32) as u64
+            };
+            let observation: u32 = match projected {
+                true -> |projections|::previous_at(history, value as u64),
+                false -> history.latest
+            };
+            local != 0u32 && member != 0u64 && |projections|::unchanged_with_types(
+                program,
+                facts,
+                history,
+                observation,
+                0u32,
+                local,
+                member,
+                |ir|::MAX_LOWERED_INSTS
+            )
+        }
+    }
+}
+
 machine caller_ordered_guard_holds(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @|projections|::History,
+    caller_machine_idx: u32,
+    low_arg: u32,
+    low_field: u32,
+    low_len: bool8,
+    up_arg: u32,
+    up_field: u32,
+    up_len: bool8
+) -> bool8 {
+    entry_field_current(program, facts, history, low_arg, low_field) && entry_field_current(program, facts, history, up_arg, up_field) && caller_ordered_guard_matches(
+        program,
+        facts,
+        caller_machine_idx,
+        low_arg,
+        low_field,
+        low_len,
+        up_arg,
+        up_field,
+        up_len
+    )
+}
+
+machine caller_ordered_guard_matches(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     caller_machine_idx: u32,
     low_arg: u32,
     low_field: u32,
@@ -12470,7 +12562,9 @@ machine length_bound_extra_holds(
                 true,
                 strict
             ) || eg_branch_proves_ordered(program, facts, history, branches, negative, false, v_arg, value.field, false, c_arg, collection.field, true, strict);
-            let caller_ok: bool8 = !br_ok && caller_machine_idx != 0u32 && caller_lb_holds(
+            let can_inherit_length_bound: bool8 = !br_ok && caller_machine_idx != 0u32 && entry_field_current(program, facts, history, v_arg, value.field)
+                && entry_field_current(program, facts, history, c_arg, collection.field);
+            let caller_ok: bool8 = can_inherit_length_bound && caller_lb_holds(
                 program,
                 facts,
                 caller_machine_idx,
@@ -12728,17 +12822,13 @@ machine scu_pass3_holds(
     transition eff_delta == 0u64 {
         true -> false,
         false -> {
-            let caller_ok: bool8 = caller_machine_idx != 0u32 && caller_scu_holds(
+            let caller_ok: bool8 = caller_machine_idx != 0u32 && entry_field_current(program, facts, history, eff_v, v_field) && entry_field_current(
                 program,
                 facts,
-                caller_machine_idx,
-                eff_v,
-                v_field,
+                history,
                 u_arg,
-                u_field,
-                u_len,
-                eff_delta
-            );
+                u_field
+            ) && caller_scu_holds(program, facts, caller_machine_idx, eff_v, v_field, u_arg, u_field, u_len, eff_delta);
             let strict_br_ok: bool8 = !caller_ok && eff_delta == 1u64 && (eg_branch_proves_ordered(
                 program,
                 facts,
@@ -12921,19 +13011,15 @@ machine db_pass3_holds(
         u_field,
         u_len
     ) || db_sum_br_set(program, facts, history, branches, negative, false, v_arg, v_field, v_len, l_arg, l_field, l_len, u_arg, u_field, u_len));
-    let rec_ok: bool8 = !tele_ok && !sum_br_ok && caller_machine_idx != 0u32 && v_field == 0u32 && !v_len && l_field == 0u32 && !l_len && db_recursive_bsearch_holds(
+    let rec_ok: bool8 = !tele_ok && !sum_br_ok && caller_machine_idx != 0u32 && v_field == 0u32 && !v_len && l_field == 0u32 && !l_len && entry_field_current(
         program,
         facts,
         history,
-        verdict,
-        caller_machine_idx,
-        vp,
-        l_arg,
         u_arg,
-        u_field,
-        u_len
-    );
-    let caller_db_ok: bool8 = !tele_ok && !sum_br_ok && !rec_ok && caller_machine_idx != 0u32 && db_caller_direct_holds(
+        u_field
+    ) && db_recursive_bsearch_holds(program, facts, history, verdict, caller_machine_idx, vp, l_arg, u_arg, u_field, u_len);
+    let caller_db_ok: bool8 = !tele_ok && !sum_br_ok && !rec_ok && caller_machine_idx != 0u32 && entry_field_current(program, facts, history, v_arg, v_field)
+        && entry_field_current(program, facts, history, l_arg, l_field) && entry_field_current(program, facts, history, u_arg, u_field) && db_caller_direct_holds(
         program,
         facts,
         caller_machine_idx,
@@ -13459,7 +13545,22 @@ machine db_bsearch_pair_check(
         0u32,
         false
     );
-    (direct_match || crossed_match) && db_caller_direct_scan(program, facts, caller_machine_idx, rem_base, low_base, u_arg, u_field, u_len)
+    (direct_match || crossed_match) && entry_field_current(program, facts, history, rem_base, 0u32) && entry_field_current(
+        program,
+        facts,
+        history,
+        low_base,
+        0u32
+    ) && entry_field_current(program, facts, history, u_arg, u_field) && db_caller_direct_scan(
+        program,
+        facts,
+        caller_machine_idx,
+        rem_base,
+        low_base,
+        u_arg,
+        u_field,
+        u_len
+    )
 }
 
 machine db_caller_direct_scan(

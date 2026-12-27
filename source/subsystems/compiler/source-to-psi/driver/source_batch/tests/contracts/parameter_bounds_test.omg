@@ -5149,6 +5149,121 @@ public machine test_nested_cursor_field_paths()
     };
 }
 
+public machine test_call_guards_use_the_current_field_value()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move owned;
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: u64) -> u8 requires row.count <= limit { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 requires row.count <= limit { row.other = 18446744073709551615u64; take(row, limit) }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: u64) -> u8 requires row.count <= limit { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 requires row.count <= limit { row.count = 18446744073709551615u64; take(row, limit) }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: u64) -> u8 requires row.count <= limit { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 { transition row.count <= limit { true -> { match flag { true -> { row.count = 18446744073709551615u64; }, false -> {} }; take(row, limit) }, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: u64) -> u8 requires row.count <= limit { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 { transition row.count <= limit { true -> { row.count = 18446744073709551615u64; transition row.count <= limit { true -> take(row, limit), false -> 0 } }, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: u64) -> u8 requires row.count <= limit { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 requires row.count <= limit { match flag { true -> { row.other = 18446744073709551615u64; }, false -> {} }; take(row, limit) }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { other: u64; count: u64; } machine take(row: @Row, limit: u64) -> u8 requires limit <= row.count { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 { transition limit <= row.count { true -> { row.count = 0u64; take(row, limit) }, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine update(row: @mutable Row) { row.count = 18446744073709551615u64; } machine take(row: @Row, limit: @[u8]) -> u8 requires row.count <= limit.length { 0u8 } machine visit(row: @mutable Row, limit: @[u8], flag: bool8) -> u8 requires row.count <= limit.length { match flag { true -> { update(row); }, false -> {} }; take(row, limit) }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { other: u64; count: u64; } machine take(row: @Row, limit: @[u8]) -> u8 requires row.count < limit.length { 0u8 } machine visit(row: @mutable Row, limit: @[u8], flag: bool8) -> u8 { transition row.count < limit.length { true -> { match flag { true -> { row.other = 18446744073709551615u64; }, false -> {} }; take(row, limit) }, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: u64) -> u8 requires limit <= row.count { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 requires limit <= row.count { row.other = 0u64; take(row, limit) }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: u64) -> u8 requires limit <= row.count { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 requires limit <= row.count { match flag { true -> { row.count = 0u64; }, false -> {} }; take(row, limit) }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: u64) -> u8 requires limit <= row.count { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 requires limit <= row.count { row.count = 0u64; transition limit <= row.count { true -> take(row, limit), false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: u64) -> u8 requires limit <= row.count { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 { transition limit <= row.count { true -> { row.count = 0u64; take(row, limit) }, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: u64) -> u8 requires limit <= row.count { 0u8 } machine visit(row: @mutable Row, limit: u64, flag: bool8) -> u8 { transition limit <= row.count { true -> { match flag { true -> { row.other = 0u64; }, false -> {} }; take(row, limit) }, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: @[u8]) -> u8 requires row.count <= limit.length { 0u8 } machine visit(row: @mutable Row, limit: @[u8], flag: bool8) -> u8 requires row.count <= limit.length { row.count = 18446744073709551615u64; take(row, limit) }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: @[u8]) -> u8 requires row.count <= limit.length { 0u8 } machine visit(row: @mutable Row, limit: @[u8], flag: bool8) -> u8 requires row.count <= limit.length { match flag { true -> { row.other = 18446744073709551615u64; }, false -> {} }; take(row, limit) }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: @[u8]) -> u8 requires row.count <= limit.length { 0u8 } machine visit(row: @mutable Row, limit: @[u8], flag: bool8) -> u8 { transition row.count <= limit.length { true -> { match flag { true -> { row.count = 18446744073709551615u64; }, false -> {} }; take(row, limit) }, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: @[u8]) -> u8 requires row.count <= limit.length { 0u8 } machine visit(row: @mutable Row, limit: @[u8], flag: bool8) -> u8 { transition row.count <= limit.length { true -> { row.count = 18446744073709551615u64; transition row.count <= limit.length { true -> take(row, limit), false -> 0 } }, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: @[u8]) -> u8 requires row.count < limit.length { 0u8 } machine visit(row: @mutable Row, limit: @[u8], flag: bool8) -> u8 requires row.count < limit.length { row.count = 18446744073709551615u64; take(row, limit) }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: @[u8]) -> u8 requires row.count < limit.length { 0u8 } machine visit(row: @mutable Row, limit: @[u8], flag: bool8) -> u8 { transition row.count < limit.length { true -> { row.other = 18446744073709551615u64; take(row, limit) }, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_NONE,
+                @mutable workspace
+            );
+            expect(
+                "data Row [copy] { count: u64; other: u64; } machine take(row: @Row, limit: @[u8]) -> u8 requires row.count < limit.length { 0u8 } machine visit(row: @mutable Row, limit: @[u8], flag: bool8) -> u8 { transition row.count < limit.length { true -> { row.count = 18446744073709551615u64; take(row, limit) }, false -> 0 } }",
+                |verdict|::CHECK_REFUSAL_PRECONDITION,
+                @mutable workspace
+            );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
+}
+
 public machine test_cursor_record_arguments()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
