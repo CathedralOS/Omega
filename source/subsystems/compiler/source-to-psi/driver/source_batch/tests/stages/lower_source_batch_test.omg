@@ -6668,3 +6668,107 @@ public machine test_mutable_borrow_requires_a_zero_constructible_local()
         }
     };
 }
+
+public trait Stage0506PreconditionAndZeroLocalTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_partial_affine_destruct_copy_field_read_source_twins()
+    satisfies Stage0506PreconditionAndZeroLocalTests::run
+    crashes? Trap
+{
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage06Workspace = move work_init;
+            let positive_source: @[u8] = "public data Ticket [linear] { handle: u64; } public data PageBuf<Element> [linear] { count: u64; ticket: Ticket; } public data DynBuf<Element [copy]> [linear] requires self.length <= self.high_water, self.high_water <= self.run.count { run: PageBuf<Element>; length: u64; high_water: u64; } machine zero_sub<Element [copy]>(run: PageBuf<Element>, start: u64, end: u64) -> PageBuf<Element> requires start < end, end <= run.count ensures result.count == run.count reaches none { move run } machine zero_dirty_in_place<Element [copy]>(target: @mutable DynBuf<Element>, start: u64, end: u64) -> bool8 reaches none { transition start < end && end <= target.run.count { false -> true, true -> { let old_buf: DynBuf<Element> = move $target; let { run, length as old_len, high_water as old_hw } = move old_buf; let cleared_run: PageBuf<Element> = zero_sub::<Element>(move run, start, end); $target = DynBuf::<Element> { run: move cleared_run, length: old_len, high_water: old_hw }; true } } } public machine driver(target: @mutable DynBuf<u64>, start: u64, end: u64) -> bool8 reaches none { zero_dirty_in_place::<u64>(target, start, end) }";
+            check(|envelope|::parse_through_check_text(positive_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+            let negative_moved_field: @[u8] = "public data Ticket [linear] { handle: u64; } public data OwnedBox [linear] { ticket: Ticket; count: u64; } machine drop_ticket(ticket: Ticket) reaches none { let { handle } = move ticket; let _dropped: u64 = handle; } public machine driver(box: OwnedBox) -> u64 reaches none { let { ticket as first_ticket, count as first_count } = move box; drop_ticket(move first_ticket); let { ticket as second_ticket, count as second_count } = move box; drop_ticket(move second_ticket); let _unused: u64 = second_count; first_count }";
+            check(|envelope|::parse_through_check_text(negative_moved_field, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            |envelope|::stage06_workspace_release(move work);
+        }
+    };
+}
+
+public machine test_chunk_bytes_strict_embed_gt_and_mul_range_source_twins()
+    satisfies Stage0506PreconditionAndZeroLocalTests::run
+    crashes? Trap
+{
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage06Workspace = move work_init;
+            let positive_source: @[u8] = "public machine align_up_16(bytes: u64) -> u64 requires bytes > 0u64, bytes <= 1073741824u64 ensures result >= bytes, result > 0u64, result <= 1073741840u64 reaches none { let aligned_blocks: u64 = (bytes + 15u64) / 16u64; let aligned_bytes: u64 = aligned_blocks * 16u64; match aligned_bytes >= bytes { true -> aligned_bytes, false -> bytes } } public machine chunk_bytes<Element>(count: u64) -> u64 requires count > 0u64, embed(size_of::<Element>()) > 0, embed(count) * embed(size_of::<Element>()) <= 1073741824 ensures embed(result) >= embed(count) * embed(size_of::<Element>()), result > 0u64, result <= 1073741840u64 reaches none { let raw_bytes: u64 = count * size_of::<Element>(); align_up_16(raw_bytes) } public data Pair [copy] { first: u64; second: u64; } public machine driver(count: u64) -> u64 requires count > 0u64, embed(count) * embed(size_of::<Pair>()) <= 1073741824 reaches none { chunk_bytes::<Pair>(count) }";
+            check(|envelope|::parse_through_check_text(positive_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+            let negative_zst: @[u8] = "public machine chunk_bytes<Element>(count: u64) -> u64 requires count > 0u64, embed(size_of::<Element>()) > 0, embed(count) * embed(size_of::<Element>()) <= 1073741824 reaches none { count * size_of::<Element>() } public data EmptyUnit [copy] {} public machine driver(count: u64) -> u64 requires count > 0u64, embed(count) * embed(size_of::<EmptyUnit>()) <= 1073741824 reaches none { chunk_bytes::<EmptyUnit>(count) }";
+            check(|envelope|::parse_through_check_text(negative_zst, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+            let negative_over_max: @[u8] = "public machine align_up_16(bytes: u64) -> u64 requires bytes > 0u64, bytes <= 1073741824u64 reaches none { bytes } public machine chunk_bytes<Element>(count: u64) -> u64 requires count > 0u64, embed(size_of::<Element>()) > 0, embed(count) * embed(size_of::<Element>()) <= 1073741825 reaches none { align_up_16(count * size_of::<Element>()) } public data Pair [copy] { first: u64; second: u64; } public machine driver(count: u64) -> u64 requires count > 0u64, embed(count) * embed(size_of::<Pair>()) <= 1073741825 reaches none { chunk_bytes::<Pair>(count) }";
+            check(|envelope|::parse_through_check_text(negative_over_max, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+            |envelope|::stage06_workspace_release(move work);
+        }
+    };
+}
+
+public machine test_adopt_zeroed_page_and_adopt_chunk_source_twins()
+    satisfies Stage0506PreconditionAndZeroLocalTests::run
+    crashes? Trap
+{
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage06Workspace = move work_init;
+            let positive_source: @[u8] = "public data ZeroedExtent [linear] { base: address; length: u64; } public data Extent [linear] { base: address; length: u64; } public data ZeroedExtentParts [linear] { taken: ZeroedExtent; rest: ZeroedExtent; } public data Run<Element> [linear] requires embed(self.byte_length) == embed(self.count) * embed(size_of::<Element>()) { base: address; count: u64; byte_length: u64; } public data PageRun<Element> [linear] requires self.run.count != 0u64 || self.tail_slack.base == self.run.base, self.tail_slack.length == 0u64 || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * embed(size_of::<Element>()) { run: Run<Element>; tail_slack: Extent; } public data SlabChunk<Element> [linear] requires self.page_run.run.base == self.base, embed(self.page_run.run.count) * embed(size_of::<Element>()) + embed(self.page_run.tail_slack.length) == embed(self.byte_length), self.byte_length > 0u64 { base: address; byte_length: u64; page_run: PageRun<Element>; } machine forget_zeroed(extent: ZeroedExtent) -> Extent ensures result.base == extent.base, result.length == extent.length reaches none { let { base, length } = move extent; Extent { base: base, length: length } } machine split_zeroed_extent(whole: ZeroedExtent, requested: u64) -> ZeroedExtentParts requires requested <= whole.length, embed(whole.base) + embed(whole.length) <= address::Bound ensures result.taken.base == whole.base, result.taken.length == requested, result.taken.length <= whole.length, result.rest.length == whole.length - requested, embed(result.taken.length) + embed(result.rest.length) == embed(whole.length), requested != 0u64 || result.rest.base == whole.base, result.rest.length == 0u64 || embed(result.rest.base) == embed(whole.base) + embed(requested) reaches none { let { base, length } = move whole; let rest_length: u64 = length - requested; transition requested == length { true -> ZeroedExtentParts { taken: ZeroedExtent { base: base, length: requested }, rest: ZeroedExtent { base: base, length: rest_length } }, false -> { transition requested == 0u64 { true -> ZeroedExtentParts { taken: ZeroedExtent { base: base, length: requested }, rest: ZeroedExtent { base: base, length: rest_length } }, false -> { let rest_base: address = base + requested; ZeroedExtentParts { taken: ZeroedExtent { base: base, length: requested }, rest: ZeroedExtent { base: rest_base, length: rest_length } } } } } } } machine empty_at_address<Element>(base: address) -> Run<Element> requires embed(size_of::<Element>()) > 0, embed(base) % embed(align_of::<Element>()) == 0 ensures result.base == base, result.count == 0u64 crashes? Trap reaches none { crash Trap; } machine adopt_zeroed<Element>(storage: ZeroedExtent, count: u64) -> Run<Element> requires embed(size_of::<Element>()) > 0, embed(storage.length) == embed(count) * embed(size_of::<Element>()), embed(storage.base) % embed(align_of::<Element>()) == 0 ensures result.base == storage.base, result.count == count crashes? Trap reaches none { let { base, length } = move storage; let _drop_base: address = base; let _drop_len: u64 = length; crash Trap; } public machine adopt_zeroed_page<Element>(storage: ZeroedExtent, count: u64) -> PageRun<Element> requires embed(size_of::<Element>()) > 0, embed(count) * embed(size_of::<Element>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<Element>()) == 0, embed(storage.base) + embed(storage.length) <= address::Bound ensures result.run.base == storage.base, result.run.count == count, embed(result.run.count) * embed(size_of::<Element>()) + embed(result.tail_slack.length) == embed(storage.length) crashes? Trap reaches none { transition count == 0u64 { true -> { let empty_run: Run<Element> = empty_at_address::<Element>(storage.base); let tail_extent: Extent = forget_zeroed(move storage); PageRun { run: move empty_run, tail_slack: move tail_extent } }, false -> { let occupied_bytes: u64 = count * size_of::<Element>(); let parts: ZeroedExtentParts = split_zeroed_extent(move storage, occupied_bytes); let { taken, rest } = move parts; let live_run: Run<Element> = adopt_zeroed::<Element>(move taken, count); let tail_extent: Extent = forget_zeroed(move rest); PageRun { run: move live_run, tail_slack: move tail_extent } } } } public machine adopt_chunk<Element>(storage: ZeroedExtent, count: u64) -> SlabChunk<Element> requires count > 0u64, embed(size_of::<Element>()) > 0, storage.length > 0u64, embed(count) * embed(size_of::<Element>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<Element>()) == 0, embed(storage.base) + embed(storage.length) <= address::Bound ensures result.base == storage.base, result.byte_length == storage.length, result.page_run.run.count == count crashes? Trap reaches none { let saved_base: address = storage.base; let saved_len: u64 = storage.length; let page_run: PageRun<Element> = adopt_zeroed_page::<Element>(move storage, count); SlabChunk::<Element> { base: saved_base, byte_length: saved_len, page_run: move page_run } } public data Pair [copy] { first: u64; second: u64; } public machine driver(storage: ZeroedExtent, count: u64) -> SlabChunk<Pair> requires count > 0u64, storage.length > 0u64, embed(count) * embed(size_of::<Pair>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<Pair>()) == 0, embed(storage.base) + embed(storage.length) <= address::Bound crashes? Trap reaches none { adopt_chunk::<Pair>(move storage, count) }";
+            check(|envelope|::parse_through_check_text(positive_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+            let negative_missing_len_bound: @[u8] = "public data ZeroedExtent [linear] { base: address; length: u64; } machine consume_split(whole: ZeroedExtent, requested: u64) -> u64 requires requested <= whole.length reaches none { let { base, length } = move whole; let _drop_base: address = base; length - requested } public machine bad_adopt(storage: ZeroedExtent, count: u64) -> u64 requires embed(count) * 16 <= 1073741824 reaches none { let occupied_bytes: u64 = count * 16u64; consume_split(move storage, occupied_bytes) }";
+            check(|envelope|::parse_through_check_text(negative_missing_len_bound, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+            let negative_wrong_postcond: @[u8] = "public data ZeroedExtent [linear] { base: address; length: u64; } public data Run [linear] { base: address; count: u64; } public data PageRun [linear] { run: Run; } public data SlabChunk [linear] { page_run: PageRun; } machine make_page(storage: ZeroedExtent, count: u64) -> PageRun ensures result.run.count == count reaches none { let { base, length } = move storage; let _drop_len: u64 = length; PageRun { run: Run { base: base, count: count } } } public machine bad_chunk(storage: ZeroedExtent, count: u64, other_count: u64) -> SlabChunk ensures result.page_run.run.count == other_count reaches none { SlabChunk { page_run: make_page(move storage, count) } }";
+            check(|envelope|::parse_through_check_text(negative_wrong_postcond, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_POSTCONDITION);
+
+            let negative_missing_ne_len_overflow: @[u8] = "public data ZeroedExtent [linear] { base: address; length: u64; } public machine bad_split(whole: ZeroedExtent, requested: u64) -> address requires requested <= whole.length, embed(whole.base) + embed(whole.length) <= address::Bound reaches none { let { base, length } = move whole; let _drop_len: u64 = length; base + requested }";
+            check(|envelope|::parse_through_check_text(negative_missing_ne_len_overflow, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+            |envelope|::stage06_workspace_release(move work);
+        }
+    };
+}
+
+public machine test_zero_subrange_field_no_wrap_source_twins()
+    satisfies Stage0506PreconditionAndZeroLocalTests::run
+    crashes? Trap
+{
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage06Workspace = move work_init;
+            let positive_source: @[u8] = "public data CheckedProduct [copy] { ok: bool8; total: u64; } public data PageBuf<Element> [linear] requires embed(self.stride) == embed(size_of::<Element>()) { base: address; count: u64; stride: u64; } machine lemma_no_wrap_from_u64_bound(base: address, length: u64) requires (base as u64) <= 18446744073709551615u64 - length ensures embed(base) + embed(length) <= address::Bound crashes? Trap reaches none { crash Trap; } machine zero_prefix<Element [copy]>(run: PageBuf<Element>, end_bytes: u64) -> PageBuf<Element> requires embed(run.base) + embed(end_bytes) <= address::Bound ensures result.count == run.count crashes? Trap reaches none { let { base, count, stride } = move run; let _drop_base: address = base; let _drop_count: u64 = count; let _drop_stride: u64 = stride; crash Trap; } public machine driver(run: PageBuf<u64>, end_product: CheckedProduct) -> PageBuf<u64> crashes? Trap reaches none { let end_bytes: u64 = end_product.total; match (run.base as u64) <= 18446744073709551615u64 - end_bytes { false -> move run, true -> { lemma_no_wrap_from_u64_bound(run.base, end_bytes); zero_prefix::<u64>(move run, end_bytes) } } }";
+            check(|envelope|::parse_through_check_text(positive_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+            let negative_no_lemma: @[u8] = "public data CheckedProduct [copy] { ok: bool8; total: u64; } public data PageBuf<Element> [linear] requires embed(self.stride) == embed(size_of::<Element>()) { base: address; count: u64; stride: u64; } machine zero_prefix<Element [copy]>(run: PageBuf<Element>, end_bytes: u64) -> PageBuf<Element> requires embed(run.base) + embed(end_bytes) <= address::Bound crashes? Trap reaches none { let { base, count, stride } = move run; let _drop_base: address = base; let _drop_count: u64 = count; let _drop_stride: u64 = stride; crash Trap; } public machine driver(run: PageBuf<u64>, end_product: CheckedProduct) -> PageBuf<u64> crashes? Trap reaches none { let end_bytes: u64 = end_product.total; zero_prefix::<u64>(move run, end_bytes) }";
+            check(|envelope|::parse_through_check_text(negative_no_lemma, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+            let negative_strict_mismatch: @[u8] = "public data CheckedProduct [copy] { ok: bool8; total: u64; } public data PageBuf<Element> [linear] requires embed(self.stride) == embed(size_of::<Element>()) { base: address; count: u64; stride: u64; } machine lemma_no_wrap_nonstrict(base: address, length: u64) ensures embed(base) + embed(length) <= address::Bound crashes? Trap reaches none { crash Trap; } machine zero_prefix_strict<Element [copy]>(run: PageBuf<Element>, end_bytes: u64) -> PageBuf<Element> requires embed(run.base) + embed(end_bytes) < address::Bound crashes? Trap reaches none { let { base, count, stride } = move run; let _drop_base: address = base; let _drop_count: u64 = count; let _drop_stride: u64 = stride; crash Trap; } public machine driver(run: PageBuf<u64>, end_product: CheckedProduct) -> PageBuf<u64> crashes? Trap reaches none { let end_bytes: u64 = end_product.total; lemma_no_wrap_nonstrict(run.base, end_bytes); zero_prefix_strict::<u64>(move run, end_bytes) }";
+            check(|envelope|::parse_through_check_text(negative_strict_mismatch, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+            |envelope|::stage06_workspace_release(move work);
+        }
+    };
+}

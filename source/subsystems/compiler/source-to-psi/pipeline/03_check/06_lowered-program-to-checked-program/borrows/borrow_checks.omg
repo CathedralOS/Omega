@@ -3230,6 +3230,8 @@ machine check_projected_write(
             let root: u32 = |check_workspace|::val_origin_local_at(workspace, slot);
             let field: bool8 = instruction.op == |lpir|::OP_FIELD_WRITE;
             transition {
+                field && root != 0u32 && |check_workspace|::has_partial_move(workspace, root) ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_index, block_index, instruction_id, root),
                 |check_workspace|::val_opaque_owner_at(workspace, slot) != 0 ->
                     |cverdict|::record_refusal(
                         verdict,

@@ -1111,8 +1111,16 @@ public machine retain_embedded_no_wrap(
                     let len_subj: |ir|::GuardSubject = embedded_u64_subject(tables, resolved, typed, prepared, program, owner, generation, embed_sym, sum.right);
                     let record_ok: bool8 = owner in |pb_root|::Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32 && !base_subj.is_length
                         && !len_subj.is_length;
-                    let machine_ok: bool8 = owner in |pb_root|::Target::Machine && base_subj.local != 0u32 && len_subj.local != 0u32 && base_subj.field == 0u32
-                        && len_subj.field == 0u32 && !base_subj.is_length && !len_subj.is_length;
+                    let is_machine_requires: bool8 = match owner {
+                        |pb_root|::Target::Machine { postcondition,.. } -> !postcondition,
+                        _ -> false
+                    };
+                    let is_machine_ensures: bool8 = match owner {
+                        |pb_root|::Target::Machine { postcondition,.. } -> postcondition,
+                        _ -> false
+                    };
+                    let machine_ok: bool8 = (is_machine_requires || (is_machine_ensures && base_subj.field == 0u32 && len_subj.field == 0u32))
+                        && base_subj.local != 0u32 && len_subj.local != 0u32 && !base_subj.is_length && !len_subj.is_length;
                     (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, len_subj, strict_u64)
                 }
             }
@@ -1224,8 +1232,16 @@ public machine retain_u64_no_wrap(
                     let len_subj: |ir|::GuardSubject = unwrap_u64_addr_subject(tables, resolved, typed, prepared, program, owner, generation, sub_pair.right);
                     let record_ok: bool8 = owner in |pb_root|::Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32 && !base_subj.is_length
                         && !len_subj.is_length;
-                    let machine_ok: bool8 = owner in |pb_root|::Target::Machine && base_subj.local != 0u32 && len_subj.local != 0u32 && base_subj.field == 0u32
-                        && len_subj.field == 0u32 && !base_subj.is_length && !len_subj.is_length;
+                    let is_machine_requires: bool8 = match owner {
+                        |pb_root|::Target::Machine { postcondition,.. } -> !postcondition,
+                        _ -> false
+                    };
+                    let is_machine_ensures: bool8 = match owner {
+                        |pb_root|::Target::Machine { postcondition,.. } -> postcondition,
+                        _ -> false
+                    };
+                    let machine_ok: bool8 = (is_machine_requires || (is_machine_ensures && base_subj.field == 0u32 && len_subj.field == 0u32))
+                        && base_subj.local != 0u32 && len_subj.local != 0u32 && !base_subj.is_length && !len_subj.is_length;
                     (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, len_subj, true)
                 }
             }

@@ -336,6 +336,7 @@ machine transfer_value(
                                                     variant: source.imm_u64,
                                                     field_offset: source.arg_b as u64,
                                                     is_param: root_is_param,
+                                                    all_affine_moved: false,
                                                     machine_idx: machine_idx,
                                                     inst_id: inst_id,
                                                     related_id: source.arg_a
@@ -343,7 +344,7 @@ machine transfer_value(
                                             );
                                             match all_affine_fields_moved(program, facts, workspace, root, resident, source.imm_u64) {
                                                 true -> {
-                                                    |check_workspace|::clear_partial_moves_for_local(workspace, root);
+                                                    |check_workspace|::mark_partial_moves_all_affine_moved(workspace, root);
                                                     retire_loaded_root(program, root, block_local, inst_id as u64, workspace);
                                                 },
                                                 false -> {}
@@ -814,7 +815,7 @@ public machine finish_partial_moves(
                     false -> {
                         let row: |check_workspace|::PartialFieldMove = rows[index];
                         let carried_param: bool8 = row.is_param && terminator_kind == |lpir|::TERM_BRANCH;
-                        match terminator_kind == |lpir|::TERM_RETURN || carried_param {
+                        match row.all_affine_moved || terminator_kind == |lpir|::TERM_RETURN || carried_param {
                             true -> {
                                 retire_root_loads(program, row.root_local, block_local, block_inst_end, workspace);
                                 check_rows(program, terminator_kind, block_id, block_local, block_inst_end, count, index + 1u64, workspace, verdict)

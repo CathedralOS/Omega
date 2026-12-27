@@ -4944,14 +4944,18 @@ machine check_instruction(
                                     };
                                     match |cverdict|::is_ok(verdict) && |check_workspace|::has_partial_move(workspace, inst.arg_a) {
                                         true ->
-                                            |cverdict|::record_refusal(
-                                                verdict,
-                                                |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
-                                                machine_idx,
-                                                block_idx,
-                                                inst_id,
-                                                inst.arg_a
-                                            ),
+                                            match |check_workspace|::partial_moves_all_affine_moved(workspace, inst.arg_a) {
+                                                true -> |check_workspace|::clear_partial_moves_for_local(workspace, inst.arg_a),
+                                                false ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        inst_id,
+                                                        inst.arg_a
+                                                    )
+                                            },
                                         false -> {}
                                     };
                                     match |cverdict|::is_ok(verdict) {
@@ -6244,7 +6248,7 @@ machine check_instruction(
                     match {
                         target == 0 || !|check_workspace|::inst_slot_in_window(workspace, target -1) ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
-                        |check_workspace|::val_origin_local_at(workspace, target -| 1u64) != 0u32 && |check_workspace|::has_partial_move(workspace, |check_workspace|::val_origin_local_at(workspace, target -| 1u64)) && (!|check_workspace|::val_origin_has_field_at(workspace, target -| 1u64) || |check_workspace|::partial_field_is_moved(workspace, |check_workspace|::val_origin_local_at(workspace, target -| 1u64), |check_workspace|::val_origin_field_offset_at(workspace, target -| 1u64))) ->
+                        |check_workspace|::val_origin_local_at(workspace, target -| 1u64) != 0u32 && |check_workspace|::has_partial_move(workspace, |check_workspace|::val_origin_local_at(workspace, target -| 1u64)) && (!|check_workspace|::val_origin_has_field_at(workspace, target -| 1u64) || |s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(inst.arg_b)) || |check_workspace|::partial_field_is_moved(workspace, |check_workspace|::val_origin_local_at(workspace, target -| 1u64), |check_workspace|::val_origin_field_offset_at(workspace, target -| 1u64))) ->
                             |cverdict|::record_refusal(
                                 verdict,
                                 |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,

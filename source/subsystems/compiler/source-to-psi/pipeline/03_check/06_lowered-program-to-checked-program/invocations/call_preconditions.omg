@@ -170,7 +170,8 @@ machine check_preconditions(
         inst_id: u32,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
-        requires owner < program.machines.length {
+        requires owner < program.machines.length
+    {
         let target: |lpir|::LoweredMachine = |lpir|::machines_at(program, owner);
         let left: u32 = actual(program, facts, target, pair.left, pair.left_length, pair.carrier, base);
         let right: u32 = actual(program, facts, target, pair.right, pair.right_length, pair.carrier, base);
@@ -244,7 +245,8 @@ machine check_preconditions(
             slot: u64,
             remaining: u64
         ) -> bool8
-            terminates by remaining {
+            terminates by remaining
+        {
             transition slot == 0 || slot > program.guards.length || remaining == 0 {
                 true -> false,
                 false -> {
@@ -282,7 +284,8 @@ machine check_preconditions(
         fuel: u64,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
-        terminates by fuel {
+        terminates by fuel
+    {
         transition {
             slot_one_based == 0u64 || !|cverdict|::is_ok(verdict) -> {},
             fuel == 0u64 || slot_one_based > program.comparisons.length || owner >= program.machines.length ->
@@ -321,7 +324,8 @@ machine check_preconditions(
         bound: |lpir|::ParameterFieldBound,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
-        requires owner < program.machines.length {
+        requires owner < program.machines.length
+    {
         match (bound.owner >= (program.machine_count as u64)) {
             true -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
             false ->
@@ -400,7 +404,8 @@ machine check_preconditions(
         budget: u64,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
-        terminates by budget {
+        terminates by budget
+    {
         transition {
             slot_one_based == 0u64 || budget == 0u64 || !|cverdict|::is_ok(verdict) -> {},
             slot_one_based > program.param_field_bounds.length || owner >= program.machines.length ->
@@ -439,7 +444,8 @@ machine check_preconditions(
         remaining: u64,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0u64 || !|cverdict|::is_ok(verdict) -> {},
             remaining > program.param_field_bounds.length || owner >= program.machines.length ->
@@ -465,7 +471,8 @@ machine check_preconditions(
         remaining: u64,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || !|cverdict|::is_ok(verdict) -> {},
             remaining > program.comparisons.length || owner >= program.machines.length ->
@@ -577,7 +584,8 @@ machine check_preconditions(
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let argument: u64 = (base as u64) + (offset as u64);
         let parameter: u64 = (first as u64) + (offset as u64);
@@ -677,7 +685,19 @@ machine check_preconditions(
                                     |lpir|::locals_at(program, parameter).type_id as u32,
                                     minimum,
                                     maximum
-                                ) || (|scalar_facts|::float_carrier_interval(|lpir|::locals_at(program, parameter).type_id as u32).known && block < workspace.dominators.length
+                                ) || (|lowered_types|::type_kind(@facts.pool, |lpir|::locals_at(program, parameter).type_id as u32) == |lowered_types|::TY_KIND_INT
+                                    && |lowered_types|::type_data_a(@facts.pool, |lpir|::locals_at(program, parameter).type_id as u32) == 0u32
+                                    && |embed_equations|::proves_value_in_range(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    workspace,
+                                    machine_idx,
+                                    block,
+                                    actual,
+                                    minimum,
+                                    maximum
+                                )) || (|scalar_facts|::float_carrier_interval(|lpir|::locals_at(program, parameter).type_id as u32).known && block < workspace.dominators.length
                                     && |cp_scalars|::cp_float_range_holds(
                                     program,
                                     facts,
@@ -890,7 +910,8 @@ machine prove_upper_worklist(
     count: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         count == 0u64 -> true,
         remaining == 0u64 || count > pending.length -> false,
@@ -1185,7 +1206,8 @@ machine call_any_upper_bound_holds_direct(
         limit: u64
     ) -> bool8
         requires index <= limit && limit <= |lpir|::MAX_RESULT_UPPER_BOUNDS
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> false,
             false -> {
@@ -1897,7 +1919,8 @@ machine unit_step_preserves_le(
     right: u32,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     let lu: u32 = |branch_bounds|::unique_immutable_init(program, left);
     let ru: u32 = |branch_bounds|::unique_immutable_init(program, right);
     let ls: u64 = (lu as u64) -| 1u64;
@@ -1970,7 +1993,8 @@ machine caller_has_unsigned_below(
         remaining: u64
     ) -> bool8
         requires remaining <= program.comparisons.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> false,
             false -> {
@@ -1996,7 +2020,8 @@ machine branch_proves_expr_eq(
     right: u32,
     right_length: bool8
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     scan_slots(program, facts, workspace, block, left, left_length, right, right_length, 0u64)
 
     machine expr_matches_arg(
@@ -2067,7 +2092,8 @@ machine branch_proves_expr_eq(
         fuel: u64
     ) -> bool8
         requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition count == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
@@ -2113,7 +2139,8 @@ machine branch_proves_expr_eq(
         slot: u64
     ) -> bool8
         requires block < workspace.dominators.length && slot <= workspace.branches.length
-        terminates by workspace.branches.length - slot {
+        terminates by workspace.branches.length - slot
+    {
         let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let s06_dom_block: |check_workspace|::Dominators = incoming_dominators;
         let position: @|branch_bounds|::BlockSet = @s06_dom_block.positive;
@@ -2279,7 +2306,8 @@ machine guarded_right_pred(
     right_length: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let r_unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, right);
     let r_slot: u64 = (r_unwrapped as u64) -| 1u64;
@@ -2328,7 +2356,8 @@ machine sub_below_target(
     right_length: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     let lu: u32 = |branch_bounds|::unique_immutable_init(program, left);
     let ls: u64 = (lu as u64) -| 1u64;
     transition lu == 0u32 || ls >= program.insts.length || ls >= |cverdict|::exact_arithmetic_proved_len(verdict) || !|cverdict|::exact_arithmetic_proved_at(
@@ -2374,7 +2403,8 @@ machine div_below_target(
     right_length: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let lu: u32 = |branch_bounds|::unique_immutable_init(program, left);
     let ls: u64 = (lu as u64) -| 1u64;
@@ -2464,7 +2494,8 @@ machine guarded_right_step(
     right_length: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let r_unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, right);
     let r_slot: u64 = (r_unwrapped as u64) -| 1u64;
@@ -2533,7 +2564,8 @@ public machine find_entry_param_inst(
         limit: u64
     ) -> u32
         requires index <= limit && limit <= program.insts.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> 0u32,
             false -> {
@@ -2607,7 +2639,8 @@ machine inherited_then_guarded(
         right_length: bool8,
         want_strict: bool8
     ) -> bool8
-        requires block < workspace.dominators.length {
+        requires block < workspace.dominators.length
+    {
         let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let le_ok: bool8 = inherited_comparison(
             program,
@@ -2700,7 +2733,8 @@ machine inherited_then_guarded(
             && pstart <= program.locals.length
             && pcount <= program.locals.length - pstart
             && pstart + pcount <= 4294967295u64
-        terminates by pcount - index {
+        terminates by pcount - index
+    {
         transition index >= pcount {
             true -> false,
             false -> {
@@ -2833,7 +2867,8 @@ machine guarded_then_in_guards(
         inh_right_length: bool8,
         want_strict: bool8
     ) -> bool8
-        requires block < workspace.dominators.length {
+        requires block < workspace.dominators.length
+    {
         let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let param_inst: u32 = find_entry_param_inst(program, caller_machine_idx, param_local);
         transition param_inst == 0u32 {
@@ -2928,7 +2963,8 @@ machine guarded_then_in_guards(
             && pstart <= program.locals.length
             && pcount <= program.locals.length - pstart
             && pstart + pcount <= 4294967295u64
-        terminates by pcount - index {
+        terminates by pcount - index
+    {
         transition index >= pcount {
             true -> false,
             false -> {
@@ -3345,7 +3381,8 @@ public machine inherited_comparison(
         slot_one_based: u64,
         fuel: u64
     ) -> bool8
-        terminates by fuel {
+        terminates by fuel
+    {
         transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
             true -> false,
             false -> {
@@ -3390,7 +3427,8 @@ public machine inherited_comparison(
         remaining: u64
     ) -> bool8
         requires remaining <= program.comparisons.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> false,
             false -> {
@@ -3426,7 +3464,8 @@ machine prove_param_byte_predicates(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires parameter < program.locals.length {
+    requires parameter < program.locals.length
+{
     let required_mask: u8 = |lpir|::locals_at(program, parameter).entry_byte_mask;
     match required_mask != 0u8 && |cverdict|::is_ok(verdict) {
         false -> {},
@@ -3663,7 +3702,8 @@ machine branch_expr_proves_window_eq(
         remaining: u64
     ) -> bool8
         requires count <= 16u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition count == 0u64 || remaining == 0u64 {
             true -> false,
             false -> {
@@ -3705,7 +3745,8 @@ machine branch_matches_window_eq(
     other_arg: u32,
     other_is_length: bool8
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     let win_init: u64 = |branch_bounds|::unique_immutable_init(program, win_arg) as u64;
     transition !win_is_length || win_init == 0u64 || win_init > program.insts.length || |lpir|::insts_at(program, win_init - 1u64).op != |lpir|::OP_COLLECTION_WINDOW {
         true -> false,
@@ -3724,7 +3765,8 @@ machine branch_matches_window_eq(
         slot: u64
     ) -> bool8
         requires block < workspace.dominators.length && slot <= workspace.branches.length
-        terminates by workspace.branches.length - slot {
+        terminates by workspace.branches.length - slot
+    {
         let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let s06_dom_block: |check_workspace|::Dominators = incoming_dominators;
         let position: @|branch_bounds|::BlockSet = @s06_dom_block.positive;
@@ -3841,7 +3883,8 @@ machine field_ge_min_worklist(
     fuel: u64
 ) -> bool8
     requires count <= 16u64
-    terminates by fuel {
+    terminates by fuel
+{
     transition {
         count == 0u64 || fuel == 0u64 -> false,
         _ -> {
@@ -3879,7 +3922,8 @@ machine branch_proves_field_ge_min(
     slot: u64
 ) -> bool8
     requires block_local < workspace.dominators.length && slot <= workspace.branches.length
-    terminates by workspace.branches.length - slot {
+    terminates by workspace.branches.length - slot
+{
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local);
     transition slot >= workspace.branches.length || (slot >= incoming_dominators.positive.limit && slot >= incoming_dominators.negative.limit) {
         true -> false,
@@ -3931,7 +3975,8 @@ machine scan_guards_for_col_min(
     limit: u64
 ) -> bool8
     requires block_local < workspace.dominators.length && slot <= limit && limit <= program.guards.length
-    terminates by limit - slot {
+    terminates by limit - slot
+{
     transition slot == limit {
         true -> false,
         false -> {
@@ -3986,7 +4031,8 @@ machine collection_min_via_guarded_field(
     actual: u32,
     min_req: i128
 ) -> bool8
-    requires block_local < workspace.dominators.length {
+    requires block_local < workspace.dominators.length
+{
     let col_local: u32 = |branch_bounds|::stable_collection_local(program, facts, actual);
     let glim: u64 = match program.guard_count <= program.guards.length {
         true -> program.guard_count,
@@ -4237,7 +4283,8 @@ machine branch_compares_same_path(
     right: u32,
     strict: bool8
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let s06_dom_block: |check_workspace|::Dominators = incoming_dominators;
     let positive: @|branch_bounds|::BlockSet = @s06_dom_block.positive;
@@ -4266,7 +4313,8 @@ machine branch_compares_same_path(
         limit: u64
     ) -> bool8
         requires slot <= limit && limit <= workspace.branches.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> false,
             false -> {
@@ -4326,7 +4374,8 @@ machine branch_compares_same_path(
         fuel: u64
     ) -> bool8
         requires ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition work_count == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
@@ -4458,7 +4507,8 @@ machine call_result_lower_bound_holds(
         limit: u64
     ) -> bool8
         requires index <= limit && limit <= |lpir|::MAX_RESULT_LOWER_BOUNDS
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index >= limit {
             true -> false,
             false -> {
@@ -4551,7 +4601,8 @@ machine value_strictly_below_by_caller_guards(
         limit: u64
     ) -> bool8
         requires slot <= limit && limit <= program.guards.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> false,
             false -> {
@@ -4649,7 +4700,8 @@ machine branch_proves_diff_eq_const(
     start_val: u32,
     expected: u64
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let s06_dom_block: |check_workspace|::Dominators = incoming_dominators;
     let positive: @|branch_bounds|::BlockSet = @s06_dom_block.positive;
@@ -4678,7 +4730,8 @@ machine branch_proves_diff_eq_const(
         limit: u64
     ) -> bool8
         requires slot <= limit && limit <= workspace.branches.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> false,
             false -> {
@@ -4740,7 +4793,8 @@ machine branch_proves_diff_eq_const(
         fuel: u64
     ) -> bool8
         requires ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition work_count == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
@@ -4834,7 +4888,8 @@ machine branch_proves_multiple(
         limit: u64
     ) -> bool8
         requires multiple > 0u64 && slot <= limit && limit <= branches.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> false,
             false -> {
@@ -4858,7 +4913,8 @@ machine branch_proves_multiple(
         actual: u32,
         multiple: u64
     ) -> bool8
-        requires multiple > 0u64 {
+        requires multiple > 0u64
+    {
         mutable ids: [u32; 16];
         mutable dirs: [bool8; 16];
         transition {
@@ -4891,7 +4947,8 @@ machine branch_proves_multiple(
         fuel: u64
     ) -> bool8
         requires multiple > 0u64 && ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition work_count == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
@@ -4939,7 +4996,8 @@ machine branch_proves_multiple(
         actual: u32,
         multiple: u64
     ) -> bool8
-        requires multiple > 0u64 {
+        requires multiple > 0u64
+    {
         let mod_id: u64 = |branch_bounds|::unique_immutable_init(program, mod_val) as u64;
         let zero_id: u64 = zero_val as u64;
         let is_zero: bool8 = zero_id > 0u64 && zero_id <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, zero_id - 1u64)
@@ -5001,7 +5059,8 @@ machine branch_tightens_collection_len(
     minimum: i128,
     maximum: i128
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let col_local: u32 = |branch_bounds|::stable_collection_local(program, facts, actual);
     let base_iv: |cverdict|::Interval = match actual > 0u32 && ((actual as u64) - 1u64) < |lpir|::MAX_LOWERED_INSTS {
@@ -5102,7 +5161,8 @@ machine branch_tightens_collection_len(
         fuel: u64
     ) -> |cverdict|::Interval
         requires ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition work_count == 0u64 || fuel == 0u64 {
             true -> current,
             false -> {
@@ -5170,7 +5230,8 @@ machine branch_tightens_collection_len(
         current: |cverdict|::Interval
     ) -> |cverdict|::Interval
         requires slot <= limit && limit <= workspace.branches.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> current,
             false -> {
@@ -5254,7 +5315,8 @@ machine branch_conjunct_proves_order(
     right_length: bool8,
     strict: bool8
 ) -> bool8
-    requires block < workspace.dominators.length {
+    requires block < workspace.dominators.length
+{
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let left_col: u32 = match left_length {
         true -> |branch_bounds|::stable_collection_local(program, facts, left),
@@ -5399,7 +5461,8 @@ machine branch_conjunct_proves_order(
         fuel: u64
     ) -> bool8
         requires ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
-        terminates by fuel {
+        terminates by fuel
+    {
         transition work_count == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
@@ -5525,7 +5588,8 @@ machine branch_conjunct_proves_order(
         limit: u64
     ) -> bool8
         requires slot <= limit && limit <= workspace.branches.length
-        terminates by limit - slot {
+        terminates by limit - slot
+    {
         transition slot == limit {
             true -> false,
             false -> {
