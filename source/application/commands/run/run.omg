@@ -88,7 +88,8 @@ public machine take_product(
 public machine release_product(
     runtime: ProductRun
 )
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let { options as _, directories } = move runtime;
     |inputs|::release(move directories);
 }
@@ -101,7 +102,8 @@ public data RunScratch {
 machine allocate_bytes_buffer(
     initial_length: u64
 ) -> |db|::CreateOutcome<u8>
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     |db|::allocate_zeroed::<u8>(initial_length)
 }
 
@@ -136,7 +138,8 @@ machine present(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
+    terminates?
+{
     transition outputs_arg_index == 0 {
         true -> execution_result(event, target),
         false -> {
@@ -170,7 +173,8 @@ machine write_termination(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
+    terminates?
+{
     mutable record: [u8; 288];
     let formatted: |obs_fmt|::FormatResult = |exec_entry|::format_termination_tsv(@mutable record[..], kind, code, detail);
     transition formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
@@ -183,7 +187,8 @@ machine execution_result(
     ev: |engine|::RunEvent,
     target: u8
 ) -> i32
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     transition ev {
         |engine|::RunEvent::NoTargetEntry -> {
             |err|::ErrorConsole::write_line("Psi compile FAILED:");
@@ -267,7 +272,8 @@ machine cpu_observations(
     target: u8,
     contained: bool8
 ) -> |vmst|::CpuFeatureObservations
-    reaches none {
+    reaches none
+{
     match |host_cpu|::admits_host_observations(|hosted|::HostTarget::profile(), target, contained) {
         true -> |vmst|::CpuFeatureObservations::Observed { features: |host_cpu|::capture() },
         false -> |vmst|::CpuFeatureObservations::Absent
@@ -279,7 +285,8 @@ machine cpu_observations(
 machine run_target(
     target_arg_index: u64
 ) -> u8
-    reaches |process|::ProcessArguments + |process|::StandardError {
+    reaches |process|::ProcessArguments + |process|::StandardError
+{
     mutable text: [u8; 4096];
     transition target_arg_index == 0 {
         true -> |hosted|::HostTarget::profile(),
@@ -326,7 +333,8 @@ machine execute_saved_checked(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardInput + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     transition !|decode|::prepare_with_limits(dec_scratch, artifact_bytes, limits) {
         true -> guest_failure("virtual memory allocation failed"),
         false ->
@@ -372,7 +380,8 @@ machine execute_saved_with_catalog(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardInput + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     let length: u64 = artifact_bytes.length;
     match |engine|::read_catalog_for_execution(
             artifact_bytes,
@@ -393,7 +402,7 @@ machine execute_saved_with_catalog(
                     sem_len,
                     length,
                     artifact_capacity
-                ) && sem_start <= length && sem_len <= length - sem_start {
+                ) && sem_start <= length && sem_len <= length - sem_start && summary.expanded_length == scratch.runtime.tables.expanded.layout.length {
                 false -> {
                     |err|::ErrorConsole::write_line("compilation failed");
                     |err|::ErrorConsole::write_line("  error: unmatched proof obligation seal or malformed semantic section");
@@ -497,7 +506,8 @@ machine run_in_scratch(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     transition !|exec_policy|::validate_work_budget(product_run.options.has_work_budget, product_run.options.work_budget) {
         true -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
@@ -564,7 +574,8 @@ machine run_in_scratch_slots(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     transition slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: execution workspace initialization failed");
@@ -596,7 +607,8 @@ machine run_artifact_with_buffer(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     transition allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
@@ -644,7 +656,8 @@ public machine run_artifact(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition {
         product_run.options.build_dir_mapping_count > 0u64 -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
@@ -699,7 +712,8 @@ data GuestArgumentsOutcome {
 machine release_guest_arguments(
     buffers: GuestArgumentsBuffers
 )
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let { spans, bytes } = move buffers;
     |db|::release::<u8>(move bytes);
     |db|::release::<|views|::FieldSpan>(move spans);
@@ -707,7 +721,8 @@ machine release_guest_arguments(
 
 machine allocate_guest_arguments(
 ) -> GuestArgumentsOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition |db|::allocate::<|views|::FieldSpan>(64u64) {
         |db|::CreateOutcome::Failed -> GuestArgumentsOutcome::Failed,
         |db|::CreateOutcome::Ok { buffer as spans } ->
@@ -729,7 +744,8 @@ machine read_one_arg(
     used: u64,
     buf: @mutable [u8]
 ) -> |argv|::ArgumentRead
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     match used <= buf.length {
         true -> |argv|::ProcessArgumentReader::read_argument(index, @mutable buf[used..]),
         false -> |argv|::ArgumentRead::Error
@@ -744,7 +760,8 @@ machine read_guest(
 ) -> bool8
     reaches |process|::ProcessArguments + |vmem|::OsPageMemory
     requires first <= end
-    terminates? {
+    terminates?
+{
     transition first == end {
         true -> |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, used),
         false -> {
@@ -802,7 +819,8 @@ data SourceRunScratch {
 machine source_failure(
     reason: @[u8]
 ) -> i32
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write_line("Psi compile FAILED:");
     |err|::ErrorConsole::write("  error: ");
     |err|::ErrorConsole::write_line(reason);
@@ -828,7 +846,8 @@ machine compile_and_run(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |bound|::begin(@mutable scratch.bound);
     transition !|project|::parse_initial_source(
             |project|::SourceCommand::Run,
@@ -937,7 +956,8 @@ machine finish_checked_source(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match {
         !checked -> source_failure("could not check the selected source"),
         // Without a Build there is no registration authority. An
@@ -990,7 +1010,8 @@ machine launch_guest(
     guest: @GuestArgumentsBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RunEvent
-    terminates? {
+    terminates?
+{
     let spans: @[|views|::FieldSpan] = |db|::as_slice::<|views|::FieldSpan>(@guest.spans);
     let bytes: @[u8] = |db|::as_slice::<u8>(@guest.bytes);
     let name: @[u8] = |targets|::profile_target_name(target);
@@ -1049,7 +1070,8 @@ machine launch_guest(
 machine guest_failure(
     reason: @[u8]
 ) -> i32
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write("Psi execution FAILED: ");
     |err|::ErrorConsole::write_line(reason);
     |run_policy|::RUN_FAILURE_EXIT
@@ -1072,7 +1094,8 @@ machine execute_guest(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     let first: u64 = product_run.options.guest_first;
     let end: u64 = product_run.options.guest_end;
     let retained: bool8 = first <= end && read_guest(first, end, 0u64, guest);
@@ -1151,7 +1174,8 @@ machine run_guest(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     transition allocate_guest_arguments() {
         GuestArgumentsOutcome::Failed -> guest_failure("virtual memory allocation failed"),
         GuestArgumentsOutcome::Ok { buffers as owned } -> {
@@ -1190,7 +1214,8 @@ machine run_cli_entry(
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: |targets|::EntrySlotInfo = scratch.bound.slot;
     transition {
         !slot.exists || slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_ALTERNATE || slot.schema != |targets|::ENTRY_SCHEMA_LINUX_CLI_APP ->
@@ -1244,7 +1269,8 @@ machine execute_source(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery + |fsauth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     let bindings: @[|native|::Published] = |frontend|::published_bindings(workspace);
     transition {
         !published.ok || published.written == 0 || published.written > artifact_bytes.length ->
@@ -1293,7 +1319,8 @@ machine run_source_with_workspaces(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
     mutable resolved: [u8; 8192];
@@ -1375,7 +1402,8 @@ machine run_build_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition blocks? |project|::retain_build(
             |project|::SourceCommand::Run,
             display_path,
@@ -1441,7 +1469,8 @@ machine run_build_with_library_bytes(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition |project|::allocate_build_buffers() {
         |project|::BuildBuffersOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
@@ -1591,7 +1620,8 @@ machine publish_bound_with_pool(
     publication_workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact_bytes: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     |executable|::publish_bound_application(checked, bound.slot, |bound|::name(bound, bound_pool), bound.machine_id, publication_workspace, artifact_bytes)
 }
 
@@ -1609,7 +1639,8 @@ machine run_source_in_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition {
         slots.length == 0 -> source_failure("could not initialize source workspace"),
         _ -> {
@@ -1649,7 +1680,8 @@ machine run_source_with_buffer(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
@@ -1674,7 +1706,8 @@ public machine run_source(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition {
         product_run.options.build_dir_mapping_count > 0u64 -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");

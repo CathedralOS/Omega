@@ -8,7 +8,8 @@ public trait ProviderCandidateWireTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_provider_candidate_record_and_markers()
     satisfies ProviderCandidateWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact record size: 2 (format) + 2 (vocab) + 16 * 4 = 68 bytes.
     mutable buffer: [u8; 68];
     let record: |pcw|::CandidateRecordHead = |pcw|::CandidateRecordHead {
@@ -43,7 +45,7 @@ public machine test_provider_candidate_record_and_markers()
     let enc: |pcw|::WireCursor = |pcw|::encode_provider_candidate_record(@mutable buffer[..], record);
     assert_true(enc.code == |pcw|::OK);
     assert_true(enc.offset == 68u64);
-    assert_true(|pcw|::FORMAT_MARKER == 329u16 && buffer[0] == 73u8 && buffer[1] == 1u8);
+    assert_true(|pcw|::FORMAT_MARKER == 330u16 && buffer[0] == 74u8 && buffer[1] == 1u8);
 
     let dec: |pcw|::DecodedCandidateRecord = |pcw|::decode_provider_candidate_record(@buffer[..]);
     assert_true(dec.code == |pcw|::OK);
@@ -100,7 +102,8 @@ public machine test_provider_candidate_record_and_markers()
 
 public machine test_requirements_signature_and_refinement_roundtrip()
     satisfies ProviderCandidateWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 96];
 
     let reqs: |pcw|::InstanceRequirementsRow = |pcw|::InstanceRequirementsRow {

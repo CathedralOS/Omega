@@ -27,7 +27,8 @@ public trait QueryRequestTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -40,7 +41,8 @@ machine span(
     start: u64,
     end: u64
 ) -> |syntax|::SyntaxSourceSpan
-    requires start <= 4294967295u64 && end <= 4294967295u64 {
+    requires start <= 4294967295u64 && end <= 4294967295u64
+{
     |syntax|::SyntaxSourceSpan {
         source_id: 3,
         span: |syntax|::SyntaxSpan { start: start as u32, end: end as u32 }
@@ -58,7 +60,8 @@ machine prepare(
     product: @|symbols|::ResolvedSyntaxSideTable,
     payload: @mutable [u8]
 ) -> u64
-    requires alias_end <= 4294967295u64 {
+    requires alias_end <= 4294967295u64
+{
     let pool: @[u8] = "/p/page.omguse page.omg as h; machine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); _ = |reflect|::field(|h|::Data::item); _ = |reflect|::case_of(|h|::Choice::Some); }public boundary trait Ops { machine run(this: u64) reaches none; } public data Data { id: u32; item: u64; } public data Choice { case Some; }";
     let identities: @[u8] = "sig|slot|formal|u64|record|instance|field|sum|app|variant";
     mutable members: [|ids|::Identifier; 1];
@@ -97,7 +100,8 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
 )
     satisfies QueryRequestTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition |roots|::companion_names_create() {
         |roots|::CompanionNamesOutcome::Failed -> {
             crash Trap;
@@ -118,7 +122,8 @@ machine run_query_test(
     files: @mutable |local|::Files
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |local|::prepare(product, files);
     files.build.package_root = files.page.package_root;
     files.build.source.len = 188;
@@ -157,7 +162,7 @@ machine run_query_test(
     waiting.call.site = second;
     waiting.call.receiver_root = 11;
     waiting.summary.identity.program_fingerprint = publication.fingerprint;
-    waiting.summary.sections.semantic_len = fixture.bytes.length;
+    waiting.summary.expanded_length = fixture.bytes.length;
     waiting.summary.identity_count = fixture.names.length;
     waiting.summary.counts.structural_type_count = fixture.rows.length;
     waiting.serial = fixture.call.serial;

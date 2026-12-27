@@ -2166,7 +2166,7 @@ machine extract_case_field_refs_loop(
     semantic: @[u8],
     offset: u64,
     remaining_cases: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     extraction: @mutable ExtractState
 )
@@ -2195,7 +2195,7 @@ machine extract_constraint_fields(
     semantic: @[u8],
     offset: u64,
     remaining: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     extraction: @mutable ExtractState
 ) -> u64
@@ -2224,7 +2224,7 @@ machine extract_constraint_fields(
 // Only structural fields add an edge to the layout constraint graph.
 machine add_field_constraint(
     field: @|sfield|::FieldDeclaration,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     extraction: @mutable ExtractState
 ) -> u64
@@ -2255,7 +2255,7 @@ machine extract_declaration_fields(
     semantic: @[u8],
     id_count: u64,
     type_count: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
@@ -2297,7 +2297,7 @@ machine build_decl_specs_loop(
     type_count: u64,
     semantic: @[u8],
     id_count: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
@@ -2385,7 +2385,7 @@ machine extract_record_fields_scratch(
     offset: u64,
     ordinal: u64,
     total_fields: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
@@ -2487,7 +2487,7 @@ machine populate_machine_names_loop(
     mcount: u64,
     semantic: @[u8],
     id_count: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
@@ -2683,7 +2683,7 @@ machine fail_machine_graph(
 machine read_machine_graph(
     body: |mbody|::MachineBodyRow,
     semantic: @[u8],
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> MachineGraphResult
     requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS
@@ -2711,7 +2711,7 @@ machine scan_machine_blocks_loop(
     ej_only: bool8,
     ej_target: u64,
     b1_off: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> MachineGraphResult
     requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS
@@ -2892,7 +2892,7 @@ machine scan_block_claims_loop(
     callee_name: |model|::TextSlice,
     index: |scalar_literals|::Index,
     claim_count: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     shared_bytes: @[u8]
 ) -> u64
@@ -2947,7 +2947,7 @@ machine collect_machine_claims_blocks_loop(
     callee_name: |model|::TextSlice,
     index: |scalar_literals|::Index,
     claim_count: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     shared_bytes: @[u8]
 ) -> u64
@@ -2987,7 +2987,7 @@ machine index_activation_claims(
     enabled: bool8,
     machine_count: u64,
     semantic: @[u8],
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     shared_bytes: @mutable [u8]
 ) -> ClaimIndex
@@ -3017,7 +3017,7 @@ machine collect_all_activation_claims_loop(
     machine_count: u64,
     semantic: @[u8],
     claim_count: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     shared_bytes: @mutable [u8]
 ) -> ClaimIndex
@@ -3163,7 +3163,7 @@ machine resolve_call_declared_path(
     boundary_count: u64,
     identity_count: u64,
     text_used: u32,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8]
@@ -3283,7 +3283,7 @@ machine collect_allocation_operation(
     block_index: u64,
     scan: AllocationScan,
     output: |alloc_rule|::AllocationCollectOutcome,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
@@ -3377,7 +3377,7 @@ machine collect_block_allocations(
     block_index: u64,
     scan: AllocationScan,
     output: |alloc_rule|::AllocationCollectOutcome,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
@@ -3439,7 +3439,7 @@ machine collect_cycle_allocations(
     semantic: @[u8],
     scan: AllocationScan,
     output: |alloc_rule|::AllocationCollectOutcome,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
@@ -3710,7 +3710,7 @@ machine collect_blocks_places_and_params_loop(
     bcount: u64,
     semantic: @[u8],
     st: PlaceParamState,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> PlaceParamState
     requires views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
@@ -3800,7 +3800,7 @@ machine collect_machine_places_and_block_params(
     midx: u64,
     bcount: u64,
     semantic: @[u8],
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> u64
     requires views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
@@ -4401,7 +4401,7 @@ machine decode_sparse_access_op(
     pcount: u64,
     tcount: u64,
     seg_used: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> SparseOpDecodeOutcome
     requires views.acc_segs.length >= 2048u64, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
@@ -4792,7 +4792,7 @@ machine extract_sparse_block_ops_loop(
     pcount: u64,
     tcount: u64,
     st: SparseExtractState,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> SparseExtractState
     requires views.acc_ops.length >= 1024u64, views.acc_scalar_ops.length >= 1024u64, views.acc_segs.length >= 2048u64
@@ -4985,7 +4985,7 @@ machine decode_sparse_successor_edge(
     semantic: @[u8],
     bcount: u64,
     pf_used: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> EdgeSparseOutcome
     requires views.acc_param_fwds.length >= 2048u64, views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
@@ -5063,7 +5063,7 @@ machine extract_cycle_sparse_loop(
     tcount: u64,
     semantic: @[u8],
     st: SparseExtractState,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> SparseExtractState
     requires views.acc_blocks.length >= 256u64, views.acc_ops.length >= 1024u64, views.acc_param_fwds.length >= 2048u64
@@ -5246,7 +5246,7 @@ machine analyze_cycle_regions(
     config: |model|::Config,
     semantic: @[u8],
     state: CyclePassState,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
@@ -5452,7 +5452,7 @@ machine analyze_single_machine_cycles(
     config: |model|::Config,
     semantic: @[u8],
     ps: CyclePassState,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @mutable [u8],
@@ -5552,7 +5552,7 @@ machine analyze_all_machine_cycles_loop(
     config: |model|::Config,
     semantic: @[u8],
     ps: CyclePassState,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @mutable [u8],
@@ -5902,7 +5902,7 @@ machine analyze_layout(
     type_count: u64,
     identity_count: u64,
     text_used: u32,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
@@ -5957,7 +5957,7 @@ machine measure_layout(
     type_count: u64,
     identity_count: u64,
     extraction: ExtractState,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     padding_fields: @mutable [|model|::Field],
     padding_orders: @mutable [u32]
@@ -6021,7 +6021,7 @@ machine analyze_padding_with_buffers(
     extraction: ExtractState,
     records: SparseLayoutContext,
     placement_count: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     padding_fields: @mutable [|model|::Field],
     padding_orders: @mutable [u32],
@@ -6109,7 +6109,7 @@ machine analyze_padding(
     extraction: ExtractState,
     records: SparseLayoutContext,
     placement_count: u64,
-    scratch: @mutable AnalyzeScratch,
+    scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     padding_fields: @mutable [|model|::Field],
     padding_orders: @mutable [u32]
@@ -6210,7 +6210,7 @@ machine run_analysis_on_module(
                 trace,
                 config,
                 target_family,
-                @artifact_bytes[sem_start..sem_start + sem_len],
+                |catalog|::semantic(@scratch.tables),
                 @summary.counts,
                 type_count,
                 id_count,
@@ -6240,7 +6240,7 @@ machine run_analysis_on_module(
                     let text_used: u32 = populate_machine_names_loop(
                         0,
                         machine_count,
-                        @artifact_bytes[sem_start..sem_start + sem_len],
+                        |catalog|::semantic(@scratch.tables),
                         id_count,
                         scratch,
                         views,
@@ -6257,7 +6257,7 @@ machine run_analysis_on_module(
                         trace,
                         config.allocations,
                         machine_count,
-                        @artifact_bytes[sem_start..sem_start + sem_len],
+                        |catalog|::semantic(@scratch.tables),
                         scratch,
                         views,
                         |db|::as_mut_slice::<u8>(@mutable buffers.shared_bytes)
@@ -6278,7 +6278,7 @@ machine run_analysis_on_module(
                                 claims.count,
                                 layouts.records,
                                 config,
-                                @artifact_bytes[sem_start..sem_start + sem_len],
+                                |catalog|::semantic(@scratch.tables),
                                 CyclePassState {
                                     cycles: 0u64,
                                     finding_count: layouts.finding_count,
@@ -6325,7 +6325,7 @@ machine run_analysis_on_module(
                                 @views.declarations[..type_count],
                                 @empty_paths[..0],
                                 @views.entry_bodies[..machine_count],
-                                @artifact_bytes[sem_start..sem_start + sem_len],
+                                |catalog|::semantic(@scratch.tables),
                                 @mutable views.findings[..],
                                 0u64,
                                 0u64,

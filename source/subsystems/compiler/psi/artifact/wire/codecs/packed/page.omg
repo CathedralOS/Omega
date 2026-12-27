@@ -1,0 +1,255 @@
+use interval.omg as coder;
+use dictionary.omg as dict;
+
+public const PAGE: u64 = 1048576u64;
+
+machine minimum(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left < right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine previous(
+    input: @[u8],
+    position: u64
+) -> u64 {
+    transition position == 0 || position > input.length {
+        true -> 0u64,
+        false -> input[position - 1] as u64
+    }
+}
+
+machine write_literals(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    input: @[u8],
+    position: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || state.failed -> {},
+        position >= input.length -> {
+            state.failed = true;
+        },
+        _ -> {
+            _ = |coder|::symbol(state, model, stream, previous(input, position), input[position]);
+            write_literals(state, model, stream, input, position + 1, remaining - 1)
+        }
+    }
+}
+
+machine sequence(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    input: @[u8],
+    start: u64,
+    count: u64,
+    length: u64,
+    distance: u64,
+    last: u64
+) -> u64 {
+    let extra: u64 = match length >= 4 {
+        true -> length - 4,
+        false -> 0u64
+    };
+    let tag: u64 = minimum(extra, 15);
+    let token: u8 = (((minimum(count, 15) <<% 4u64) | tag) & 255u64) as u8;
+    let context: u64 = |coder|::token_context($state, last, start);
+    _ = |coder|::symbol(state, model, stream, context, token);
+    match count >= 15 {
+        true -> {
+            _ = |coder|::number(state, model, stream, |coder|::LITERALS, count - 15);
+        },
+        false -> {}
+    };
+    write_literals(state, model, stream, input, start, count);
+    match extra >= 15 {
+        true -> {
+            _ = |coder|::number(state, model, stream, |coder|::COPIES, extra - 15);
+        },
+        false -> {}
+    };
+    match length > 0 {
+        true -> {
+            _ = |coder|::number(state, model, stream, |coder|::DISTANCE +% 3u64 *% minimum(tag, 7), distance);
+        },
+        false -> {}
+    };
+    tag
+}
+
+public machine encode(
+    input: @[u8],
+    table: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8]
+) -> u64 {
+    mutable state: |coder|::Interval = |coder|::encoder();
+    let buckets: u64 = |dict|::bucket_count(input.length);
+    transition input.length > PAGE || table.length < buckets *% 8u64 {
+        true -> 0u64,
+        false -> {
+            runs(@mutable state, model, stream, input, table, buckets, |dict|::initial(), 0, 0, 0, input.length);
+            |coder|::finish(@mutable state, stream);
+            transition state.failed {
+                true -> 0u64,
+                false -> state.cursor
+            }
+        }
+    }
+}
+
+machine runs(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    input: @[u8],
+    table: @mutable [u32],
+    buckets: u64,
+    recent: |dict|::Recent,
+    last: u64,
+    start: u64,
+    position: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition {
+        state.failed -> {},
+        start > position || position > input.length -> {
+            state.failed = true;
+        },
+        remaining < 8 -> {
+            transition start < input.length {
+                true -> {
+                    _ = sequence(state, model, stream, input, start, input.length - start, 0, 0, last);
+                },
+                false -> {}
+            }
+        },
+        _ -> {
+            let run: |dict|::CopyRun = |dict|::select_copy(input, position, recent, table, buckets);
+            let length: u64 = run.length;
+            transition {
+                run.distance == 0 || length > remaining -> {
+                    state.failed = true;
+                },
+                length == 0 -> runs(state, model, stream, input, table, buckets, recent, last, start, position +% 1u64, remaining - 1),
+                _ -> {
+                    let code: u64 = |dict|::encode(recent, run.distance);
+                    let tag: u64 = sequence(state, model, stream, input, start, position - start, length, code, last);
+                    let next: u64 = position +% length;
+                    transition remaining - length >= 7 && !|dict|::remember(input, next -% 1u64, table, buckets) {
+                        true -> {
+                            state.failed = true;
+                        },
+                        false -> runs(state, model, stream, input, table, buckets, |dict|::promote(recent, code), tag, next, next, remaining - length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_literals(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    output: @mutable [u8],
+    position: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        state.failed -> false,
+        remaining == 0 -> true,
+        position >= output.length -> false,
+        _ -> {
+            let context: u64 = previous(output, position);
+            output[position] = |coder|::symbol(state, model, stream, context, 0);
+            read_literals(state, model, stream, output, position + 1, remaining - 1)
+        }
+    }
+}
+
+machine copy_run(
+    output: @mutable [u8],
+    position: u64,
+    distance: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        position >= output.length || distance == 0 || distance > position -> false,
+        _ -> {
+            output[position] = output[position - distance];
+            copy_run(output, position + 1, distance, remaining - 1)
+        }
+    }
+}
+
+public machine decode(
+    stream: @mutable [u8],
+    model: @mutable [u32],
+    output: @mutable [u8]
+) -> bool8 {
+    mutable state: |coder|::Interval = |coder|::decoder(stream);
+    output.length <= PAGE && expand(@mutable state, model, stream, output, |dict|::initial(), 0, output.length) && state.cursor == stream.length
+        && state.code == state.low
+}
+
+machine expand(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    output: @mutable [u8],
+    recent: |dict|::Recent,
+    last: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        state.failed || remaining > output.length -> false,
+        remaining == 0 -> true,
+        _ -> {
+            let position: u64 = output.length - remaining;
+            let context: u64 = |coder|::token_context($state, last, position);
+            let token: u8 = |coder|::symbol(state, model, stream, context, 0);
+            let tag: u64 = (token & 15u8) as u64;
+            let count: u64 = match token >= 240u8 {
+                true -> 15u64 +% |coder|::number(state, model, stream, |coder|::LITERALS, 0),
+                false -> (token >> 4u8) as u64
+            };
+            transition {
+                count > remaining || !read_literals(state, model, stream, output, position, count) -> false,
+                count == remaining -> tag == 0,
+                _ -> {
+                    let length: u64 = match tag == 15 {
+                        true -> 19u64 +% |coder|::number(state, model, stream, |coder|::COPIES, 0),
+                        false -> 4u64 +% tag
+                    };
+                    let offset: u64 = |coder|::number(state, model, stream, |coder|::DISTANCE +% 3u64 *% minimum(tag, 7), 0);
+                    let distance: u64 = |dict|::decode(recent, offset);
+                    let available: u64 = remaining - count;
+                    transition {
+                        state.failed || length < 4 || length > 256 || length > available -> false,
+                        !copy_run(output, position +% count, distance, length) -> false,
+                        _ -> expand(state, model, stream, output, |dict|::promote(recent, offset), tag, available - length)
+                    }
+                }
+            }
+        }
+    }
+}

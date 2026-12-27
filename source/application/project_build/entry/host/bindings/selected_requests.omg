@@ -33,7 +33,8 @@ machine collect_providers_small(
     index: u64
 ) -> bool8
     requires index <= rows.count
-    terminates by rows.count - index {
+    terminates by rows.count - index
+{
     transition {
         count > calls.length || rows.count > rows.rows.length -> false,
         index == rows.count -> true,
@@ -63,7 +64,8 @@ machine check_and_append_providers(
     requires rows.count <= rows.rows.length
     requires index <= rows.count
     requires count <= calls.length
-    terminates by rows.count - index {
+    terminates by rows.count - index
+{
     transition {
         index == rows.count -> true,
         calls.length < 2 || count > calls.length - 2 -> false,
@@ -95,7 +97,8 @@ machine collect_providers(
     count: u64,
     index: u64
 ) -> bool8
-    requires index <= rows.count {
+    requires index <= rows.count
+{
     transition {
         count > calls.length || rows.count > rows.rows.length -> false,
         index == rows.count -> true,
@@ -128,7 +131,8 @@ machine start(
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let invocation: u64 = host.registrations.owner.activation_id;
     let receiver: u64 = host.receiver_type;
     let count: u64 = companion.count;
@@ -190,7 +194,8 @@ machine start(
     ) -> bool8
         requires index <= rows.length
         reaches |os_vm|::OsPageMemory
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition {
             index == rows.length -> true,
             !|provider|::install(host, buffers, index, @rows[index]) -> false,
@@ -206,7 +211,8 @@ machine find_companion_call(
     end: u64
 ) -> u64
     requires first <= end && end <= rows.length
-    terminates by end - first {
+    terminates by end - first
+{
     transition first == end {
         true -> rows.length,
         false -> {
@@ -255,7 +261,8 @@ machine response(
     providers_sorted: bool8,
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     response_checked(companion, host, host_bufs, buffers, dep_bufs, native_bufs, artifact, semantic, identities, types, providers_sorted, false, vm)
 }
 
@@ -274,11 +281,15 @@ machine response_checked(
     groups_sorted: bool8,
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
+    let start: u64 = vm.waiting.summary.sections.semantic_start;
+    let length: u64 = vm.waiting.summary.sections.semantic_len;
     let call: |requests|::Pending = vm.waiting.call;
     let count: u64 = companion.count;
     let selections: u64 = companion.providers.count;
     transition {
+        start > artifact.length || length > artifact.length - start -> |binding_response|::refuse(),
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |binding_response|::refuse(),
         count > companion.calls.length || selections > companion.providers.rows.length -> |binding_response|::refuse(),
         companion.groups.count > companion.groups.rows.length -> |binding_response|::refuse(),
@@ -294,7 +305,6 @@ machine response_checked(
                 buffers,
                 dep_bufs,
                 native_bufs,
-                artifact,
                 semantic,
                 identities,
                 types,
@@ -313,7 +323,6 @@ machine response_after_groups(
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     native_bufs: @mutable |native|::BindingsBuffers,
-    artifact: @[u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
@@ -323,7 +332,8 @@ machine response_after_groups(
     selections: u64
 ) -> |requests|::Response
     requires count <= companion.calls.length && selections <= companion.providers.rows.length
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     let call_index: u64 = match count > 0 && (call.result_tag == |tags|::CALL_RESULT_UNIT || (call.result_tag == |tags|::CALL_RESULT_STRUCTURAL
             && host.site_count != count)) {
@@ -336,7 +346,7 @@ machine response_after_groups(
     };
     transition {
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count ->
-            structural_at(@companion.calls[..count], call_index, host, host_bufs, buffers, dep_bufs, artifact, semantic, vm),
+            structural_at(@companion.calls[..count], call_index, host, host_bufs, buffers, dep_bufs, semantic, vm),
         !(setting in |group_response|::Setting::Other) -> {
             host.last_serial = call.serial;
             match |group_response|::configure(@mutable host.roots, buffers, host.registrations.owner.activation_id, setting, semantic, types, vm) {
@@ -352,7 +362,6 @@ machine response_after_groups(
                 buffers,
                 dep_bufs,
                 native_bufs,
-                artifact,
                 semantic,
                 identities,
                 types,
@@ -362,7 +371,7 @@ machine response_after_groups(
                 selections,
                 call_index
             ),
-        _ -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, artifact, vm)
+        _ -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, semantic, vm)
     }
 }
 
@@ -373,7 +382,6 @@ machine response_unit(
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     native_bufs: @mutable |native|::BindingsBuffers,
-    artifact: @[u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
@@ -384,7 +392,8 @@ machine response_unit(
     call_index: u64
 ) -> |requests|::Response
     requires count <= companion.calls.length && selections <= companion.providers.rows.length
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     let unit_status: UnitOutcome = match host.site_count != count && call_index < count {
         true -> unit_request_row(companion.calls[call_index], host, host_bufs, dep_bufs, vm),
@@ -401,7 +410,6 @@ machine response_unit(
                 buffers,
                 dep_bufs,
                 native_bufs,
-                artifact,
                 semantic,
                 identities,
                 types,
@@ -421,7 +429,6 @@ machine response_unit_binding(
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     native_bufs: @mutable |native|::BindingsBuffers,
-    artifact: @[u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
@@ -432,7 +439,8 @@ machine response_unit_binding(
     call_index: u64
 ) -> |requests|::Response
     requires count <= companion.calls.length && selections <= companion.providers.rows.length
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     let is_native_commit: bool8 = match call_index < count {
         true -> {
@@ -447,7 +455,7 @@ machine response_unit_binding(
             let invocation: u64 = host.registrations.owner.activation_id;
             transition |native|::commit(@mutable host.native_bindings, native_bufs, @mutable host.roots, buffers, invocation, semantic, identities, types, vm) {
                 |native|::Outcome::Other ->
-                    commit_provider(@companion.providers.rows[..selections], providers_sorted, host, host_bufs, buffers, dep_bufs, artifact, vm),
+                    commit_provider(@companion.providers.rows[..selections], providers_sorted, host, host_bufs, buffers, dep_bufs, semantic, vm),
                 |native|::Outcome::Refused -> |binding_response|::refuse(),
                 |native|::Outcome::Committed -> {
                     host.last_serial = call.serial;
@@ -457,8 +465,8 @@ machine response_unit_binding(
         },
         false ->
             match selections > 0 {
-                true -> commit_provider(@companion.providers.rows[..selections], providers_sorted, host, host_bufs, buffers, dep_bufs, artifact, vm),
-                false -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, artifact, vm)
+                true -> commit_provider(@companion.providers.rows[..selections], providers_sorted, host, host_bufs, buffers, dep_bufs, semantic, vm),
+                false -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, semantic, vm)
             }
     }
 }
@@ -476,7 +484,8 @@ machine unit_request_row(
     dep_bufs: @|dep_buffers|::DependencyHostBuffers,
     vm: @|storage|::InterpreterState
 ) -> UnitOutcome
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     transition {
         row.boundary_id != call.site.boundary_id || call.result_scalar != 0 -> UnitOutcome::Refused,
@@ -512,11 +521,11 @@ machine structural_at(
     host_bufs: @mutable |dependencies|::HostBuffers,
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
-    artifact: @[u8],
     semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     transition index >= rows.length {
         true -> |binding_response|::refuse(),
@@ -549,7 +558,7 @@ machine structural_at(
                     };
                     |requests|::Response::Opaque { reply: reply }
                 },
-                _ -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, artifact, vm)
+                _ -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, semantic, vm)
             }
         }
     }
@@ -562,7 +571,8 @@ machine find_provider_sorted(
     end: u64
 ) -> u64
     requires first <= end && end <= rows.length
-    terminates by end - first {
+    terminates by end - first
+{
     transition first == end {
         true -> rows.length,
         false -> {
@@ -592,13 +602,14 @@ machine commit_provider_at(
     host_bufs: @mutable |dependencies|::HostBuffers,
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
-    artifact: @[u8],
+    semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     transition {
-        index >= rows.length -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, artifact, vm),
+        index >= rows.length -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, semantic, vm),
         call.receiver_root != host.roots.original.root || call.result_scalar != 0 -> |binding_response|::refuse(),
         _ -> {
             host.last_serial = call.serial;
@@ -627,16 +638,17 @@ machine commit_provider(
     host_bufs: @mutable |dependencies|::HostBuffers,
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
-    artifact: @[u8],
+    semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     transition providers_sorted {
         true -> {
             let index: u64 = find_provider_sorted(rows, vm.waiting.call.site, 0, rows.length);
-            commit_provider_at(rows, index, host, host_bufs, buffers, dep_bufs, artifact, vm)
+            commit_provider_at(rows, index, host, host_bufs, buffers, dep_bufs, semantic, vm)
         },
-        false -> commit(rows, host, host_bufs, buffers, dep_bufs, artifact, vm, 0)
+        false -> commit(rows, host, host_bufs, buffers, dep_bufs, semantic, vm, 0)
     }
 }
 
@@ -646,18 +658,19 @@ machine commit(
     host_bufs: @mutable |dependencies|::HostBuffers,
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
-    artifact: @[u8],
+    semantic: @[u8],
     vm: @|storage|::InterpreterState,
     index: u64
 ) -> |requests|::Response
     requires index <= rows.length
     reaches |os_vm|::OsPageMemory
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     let call: |requests|::Pending = vm.waiting.call;
     transition {
-        index == rows.length -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, artifact, vm),
+        index == rows.length -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, semantic, vm),
         rows[index].select.machine_id != call.site.machine_id || rows[index].select.operation_id != call.site.operation_id ->
-            commit(rows, host, host_bufs, buffers, dep_bufs, artifact, vm, index + 1),
+            commit(rows, host, host_bufs, buffers, dep_bufs, semantic, vm, index + 1),
         call.receiver_root != host.roots.original.root || call.result_scalar != 0 -> |binding_response|::refuse(),
         _ -> {
             host.last_serial = call.serial;
@@ -688,7 +701,8 @@ machine can_pause(
     calls: @[|requests|::Site],
     waiting: @|requests|::Waiting
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = waiting.call;
     transition {
         !call.aggregate || call.serial <= host.last_serial || !host.roots.active -> false,
@@ -744,7 +758,8 @@ machine drive_verified(
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     reaches |os_vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     transition step {
         |engine|::RecordStart::Finished { invocation } -> finish_step(host, buffers, semantic, identities, types, invocation, vm),
         |engine|::RecordStart::Requested { call } -> {
@@ -825,7 +840,8 @@ public machine drive_session(
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     reaches |os_vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     transition step {
         |engine|::RecordStart::Finished { invocation } -> finish_step(host, buffers, semantic, identities, types, invocation, vm),
         |engine|::RecordStart::Requested { call } -> {
@@ -978,7 +994,8 @@ public machine drive(
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     reaches |os_vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     mutable binding_ready: bool8 = false;
     mutable binding_bytes: [u8; 32];
     drive_session(

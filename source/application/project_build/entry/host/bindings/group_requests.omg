@@ -45,7 +45,8 @@ machine lookup(
         limit: u64
     ) -> |records|::StructuralRow
         requires first <= limit && limit <= rows.length
-        terminates by limit - first {
+        terminates by limit - first
+    {
         transition first == limit {
             true -> |records|::StructuralRow { .. },
             false -> {
@@ -151,7 +152,8 @@ machine capture(
         index: u64
     ) -> bool8
         requires index <= groups.length
-        terminates by groups.length - index {
+        terminates by groups.length - index
+    {
         transition {
             index == groups.length -> true,
             _ -> {
@@ -231,7 +233,8 @@ public machine install(
     rows: @[|records|::StructuralRow],
     declarations: @[|calling|::BoundaryMachineRow]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let entry: u64 = match summary.entry {
         |prefix|::CallableEntry::Machine { id } -> id,
         _ -> 0
@@ -243,7 +246,7 @@ public machine install(
         !host.active || host.issued != 0 || host.group_sites != 0 || publication.refused -> false,
         entry == 0 || publication.entry_id != entry || !|closed|::digest32_eq(@publication.fingerprint, @host.owner.fingerprint) -> false,
         !|closed|::digest32_eq(@host.owner.fingerprint, @summary.identity.program_fingerprint) -> false,
-        semantic.length != summary.sections.semantic_len || names.length != summary.identity_count -> false,
+        semantic.length != summary.expanded_length || names.length != summary.identity_count -> false,
         rows.length != summary.counts.structural_type_count || declarations.length != summary.counts.boundary_machine_count -> false,
         count > publication.groups.rows.length -> false,
         install_rows(host, buffers, @publication.groups.rows[..count], group_name_count, semantic, names, rows, declarations, 0) -> true,
@@ -279,7 +282,8 @@ machine install_rows(
 ) -> bool8
     requires index <= bindings.length
     reaches |os_vm|::OsPageMemory
-    terminates by bindings.length - index {
+    terminates by bindings.length - index
+{
     transition {
         index == bindings.length -> true,
         _ -> {
@@ -306,7 +310,8 @@ machine install_pair(
     rows: @[|records|::StructuralRow],
     declarations: @[|calling|::BoundaryMachineRow]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let settings_reference: u64 = result_reference(semantic, rows, declarations, prepare.boundary_id, registration.boundary_id);
     let tests: |records|::NamedField = |records|::find_field(semantic, names, rows, host.original.record_type, "tests");
     let ty: u64 = child(tests);
@@ -380,7 +385,8 @@ public machine dispatch(
     invocation: u64,
     vm: @|storage|::InterpreterState
 ) -> |tickets|::Result
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     let owner: |tickets|::Owner = |tickets|::Owner {
         invocation: invocation,
@@ -402,7 +408,8 @@ public machine respond(
     invocation: u64,
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     transition dispatch(host, buffers, invocation, vm) {
         |tickets|::Result::Ticket { value } -> |requests|::Response::Unsigned { serial: call.serial, value: value },
@@ -426,7 +433,8 @@ machine setting_at(
     index: u64
 ) -> Setting
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index == rows.length -> Setting::Other,
         rows[index].machine_id != site.machine_id || rows[index].operation_id != site.operation_id -> setting_at(rows, site, index + 1),
@@ -447,7 +455,8 @@ machine configure(
     rows: @[|records|::StructuralRow],
     vm: @|storage|::InterpreterState
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let call: |requests|::Pending = vm.waiting.call;
     let loan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     let reference: |records|::StructuralRow = lookup(rows, host.group_layout.settings_reference, rows.length);
@@ -500,7 +509,8 @@ machine retain_fixture(
     semantic: @[u8],
     vm: @|storage|::InterpreterState
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let selector: |values|::ScalarVal = |storage|::tmp_scalar_at(vm, 0).val;
     let payload: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
     transition {
@@ -566,7 +576,8 @@ machine retain_tag(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition {
             index == rows.length -> false,
             _ -> {

@@ -1,3 +1,4 @@
+use {psi_packed_tables}/columns.omg;
 // Resolve references from the decoded service, entry and provider tables.
 // A valid reference is only one part of validating a service surface.
 use codecs/sections/calling/access_and_calling_catalog.omg as calls;
@@ -28,7 +29,8 @@ machine contains_schema(
     index: u64
 ) -> bool8
     requires index <= schemas.length
-    terminates by schemas.length - index {
+    terminates by schemas.length - index
+{
     transition {
         index == schemas.length -> false,
         schemas[index].declaration == declaration && schemas[index].application == application -> true,
@@ -43,7 +45,8 @@ machine valid_schemas(
     index: u64
 ) -> bool8
     requires index <= schemas.length
-    terminates by schemas.length - index {
+    terminates by schemas.length - index
+{
     transition index < schemas.length {
         true -> {
             let row: |providers|::ServiceSchemaRow = schemas[index];
@@ -70,7 +73,8 @@ machine valid_selections(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition index == rows.length {
         true -> true,
         false -> {
@@ -106,7 +110,8 @@ machine valid_selections(
         next: u64
     ) -> bool8
         requires next <= rows.length
-        terminates by rows.length - next {
+        terminates by rows.length - next
+    {
         transition {
             next == rows.length -> true,
             rows[next].schema_declaration == row.schema_declaration && rows[next].schema_application == row.schema_application && rows[next].target_length == row.target_length && |wire|::spans_equal_loop(bytes, row.target_start, rows[next].target_start, row.target_length) ->
@@ -121,7 +126,8 @@ machine committed(
     index: u64
 ) -> bool8
     requires index <= digest.length
-    terminates by digest.length - index {
+    terminates by digest.length - index
+{
     transition {
         index == digest.length -> false,
         digest[index] != 0 -> true,
@@ -137,7 +143,8 @@ machine unique_target(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
+    terminates by entries.length - index
+{
     transition {
         index == entries.length -> true,
         entries[index].target_length == byte_length && |wire|::spans_equal_loop(bytes, start, entries[index].target_start, byte_length) -> false,
@@ -153,7 +160,8 @@ machine valid_entries(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
+    terminates by entries.length - index
+{
     transition index < entries.length {
         true -> {
             let entry: |providers|::ProgramEntryContractRow = entries[index];
@@ -177,7 +185,7 @@ machine valid_entries(
 // A matching target alone is enough for inspection. Dispatch also needs
 // the calling policy of the exact schema application.
 public machine entry_for_execution(
-    semantic: @[u8],
+    packed: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
     calling_abi_signatures: @[|calls|::CallingAbiSignatureRow],
@@ -187,11 +195,11 @@ public machine entry_for_execution(
     identity_count: u64,
     target: @[u8]
 ) -> u64 {
-    transition identity_count <= names.length {
+    transition |columns|::header(packed) && identity_count <= names.length {
         false -> 0,
         true -> {
             let selected: |providers|::ProgramEntryContractRow = selected_contract(
-                semantic,
+                |catalog|::semantic(tables),
                 counts,
                 tables,
                 calling_abi_signatures,
@@ -300,7 +308,8 @@ machine select(
         selected: u64
     ) -> u64
         requires index <= entries.length
-        terminates by entries.length - index {
+        terminates by entries.length - index
+    {
         transition index == entries.length {
             true -> selected,
             false -> {

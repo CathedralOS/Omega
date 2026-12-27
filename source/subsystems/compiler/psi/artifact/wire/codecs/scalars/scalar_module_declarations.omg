@@ -117,7 +117,8 @@ machine known_parameters(
     param_index: u64
 ) -> bool8
     requires param_index <= used
-    terminates by used - param_index {
+    terminates by used - param_index
+{
     transition {
         param_index == used -> true,
         param_index >= indices.length || !known(indices[param_index], count) -> false,
@@ -157,7 +158,8 @@ machine empty_lists(
     cursor_position: @mutable |cursor|::Cursor,
     count: u64
 ) -> bool8
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 -> true,
         !count_is(bytes, cursor_position, 0) -> false,
@@ -287,7 +289,8 @@ machine service_names(
     index: u64
 ) -> bool8
     requires index <= names.length
-    terminates by names.length - index {
+    terminates by names.length - index
+{
     transition index == names.length {
         true -> true,
         false -> {
@@ -340,7 +343,8 @@ machine same(
     right: u64,
     left: u64
 ) -> bool8
-    terminates by left {
+    terminates by left
+{
     transition {
         left == 0 -> true,
         left >= 8u64 && first <= bytes.length && 8u64 <= bytes.length - first && right <= bytes.length && 8u64 <= bytes.length - right ->
@@ -359,7 +363,8 @@ machine nonzero(
     end: u64
 ) -> bool8
     requires at <= end
-    terminates by end - at {
+    terminates by end - at
+{
     transition {
         at >= end || at >= bytes.length -> false,
         bytes[at] != 0 -> true,
@@ -374,7 +379,7 @@ public machine fixed_unsigned_widths(
     count: u64,
     out: @mutable [u16]
 ) -> bool8 {
-    fixed_unsigned_widths_at(bytes, 26, count, out)
+    fixed_unsigned_widths_at(bytes, 4, count, out)
 }
 
 public machine fixed_unsigned_widths_at(
@@ -502,7 +507,8 @@ machine resolved_types(
     index: u64
 ) -> bool8
     requires index <= identities.length && identities.length <= out.length
-    terminates by identities.length - index {
+    terminates by identities.length - index
+{
     match index == identities.length {
         true -> true,
         false -> {
@@ -526,7 +532,8 @@ machine widths(
     identity_index: u64
 ) -> bool8
     requires identity_index <= count
-    terminates by count - identity_index {
+    terminates by count - identity_index
+{
     transition {
         identity_index == count -> true,
         identity_index >= out.length -> false,
@@ -553,7 +560,8 @@ machine piece(
     pattern_index: u64
 ) -> bool8
     requires pattern_index <= pattern.length
-    terminates by pattern.length - pattern_index {
+    terminates by pattern.length - pattern_index
+{
     transition {
         pattern_index == pattern.length -> true,
         at >= text.length || text[at] != pattern[pattern_index] -> false,
@@ -675,7 +683,8 @@ public machine boundary_declarations(
         slot: u64
     ) -> bool8
         requires slot <= slots.length
-        terminates by slots.length - slot {
+        terminates by slots.length - slot
+    {
         transition {
             slot == slots.length -> row == rows.length,
             !slots[slot].present -> walk(rows, slots, names, row, slot + 1),
@@ -982,7 +991,8 @@ machine visit_slices(
     descriptors: @[|ccat|::MachineDescriptorRow]
 ) -> bool8
     requires index <= queue.length
-    terminates by queue.length - index {
+    terminates by queue.length - index
+{
     transition {
         index == $selected_count -> true,
         index >= queue.length -> false,
@@ -1055,7 +1065,8 @@ machine visit_slices(
         count: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -1082,7 +1093,8 @@ machine visit_slices(
         index: u64
     ) -> bool8
         requires index <= edges.length
-        terminates by edges.length - index {
+        terminates by edges.length - index
+    {
         transition index == edges.length {
             true -> true,
             _ -> {
@@ -1107,7 +1119,8 @@ machine visit_slices(
         site: u64,
         left: u64
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         transition {
             left == 0 -> true,
             site >= sites.length -> false,
@@ -1127,7 +1140,8 @@ machine selected_seals_all(
     index: u64
 ) -> bool8
     requires index <= evidence.length
-    terminates by evidence.length - index {
+    terminates by evidence.length - index
+{
     transition index < evidence.length {
         false -> true,
         true -> {
@@ -1150,7 +1164,8 @@ machine selected_seals_slices(
     index: u64
 ) -> bool8
     requires index <= evidence.length
-    terminates by evidence.length - index {
+    terminates by evidence.length - index
+{
     transition index < evidence.length {
         false -> true,
         true -> {
@@ -1270,7 +1285,8 @@ machine clear_selection(
     count: u64
 )
     requires count <= seen.length
-    terminates by count {
+    terminates by count
+{
     transition count == 0 {
         true -> {},
         false -> {
@@ -1321,7 +1337,8 @@ public machine select_closure_in_slices(
         owners: u64
     )
         requires index <= graph_rows.length, used <= index, owners <= used
-        terminates by graph_rows.length - index {
+        terminates by graph_rows.length - index
+    {
         transition {
             index >= graph.count || index >= seen.length || index == graph_rows.length -> {
                 graph.count = used;
@@ -1495,7 +1512,8 @@ machine progress_scope(
         progress: @mutable [bool8],
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -1533,7 +1551,8 @@ machine progress_scope(
         component: u32,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -1560,7 +1579,8 @@ machine progress_scope(
         component: u32,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -1604,7 +1624,8 @@ machine declarations(
     row_index: u64
 ) -> bool8
     requires row_index <= declared.length
-    terminates by declared.length - row_index {
+    terminates by declared.length - row_index
+{
     transition {
         row_index == declared.length -> true,
         _ -> {
@@ -1639,7 +1660,8 @@ machine headers(
     row_index: u64
 ) -> bool8
     requires row_index <= declared.length
-    terminates by declared.length - row_index {
+    terminates by declared.length - row_index
+{
     transition {
         row_index == declared.length -> true,
         row_index >= 4294967295u64 -> false,
@@ -1683,7 +1705,8 @@ machine associations(
     index: u64
 ) -> bool8
     requires index <= declared.length
-    terminates by declared.length - index {
+    terminates by declared.length - index
+{
     transition index == declared.length {
         true -> true,
         false -> {
@@ -1747,7 +1770,8 @@ public machine boundary_index(
     at: u64
 ) -> u64
     requires at <= rows.length
-    terminates by rows.length - at {
+    terminates by rows.length - at
+{
     transition {
         at == rows.length || rows[at].boundary_id > id -> rows.length,
         rows[at].boundary_id == id -> at,
@@ -1777,7 +1801,8 @@ machine check_rows(
     exits: u64
 ) -> bool8
     requires index <= bodies.length
-    terminates by bodies.length - index {
+    terminates by bodies.length - index
+{
     transition {
         index == bodies.length -> {
             graph.process_exit_boundary_count = exits;
@@ -1819,7 +1844,8 @@ machine link_calls(
     index: u64
 ) -> bool8
     requires index <= sites.length
-    terminates by sites.length - index {
+    terminates by sites.length - index
+{
     transition {
         index == graph.call_count -> true,
         index == sites.length -> false,
@@ -1860,7 +1886,8 @@ public machine machine_index(
         first: u64,
         span: u64
     ) -> u64
-        terminates by span {
+        terminates by span
+    {
         let half: u64 = span / 2;
         let middle: u64 = first +| half;
         transition {
@@ -1907,7 +1934,8 @@ machine obligation_owners(
     remaining: u32,
     previous: u32
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         _ -> {
@@ -1931,7 +1959,8 @@ machine plans(
     row_index: u64
 ) -> bool8
     requires row_index <= count
-    terminates by count - row_index {
+    terminates by count - row_index
+{
     transition {
         row_index == count -> true,
         row_index >= 4294967295u64 -> false,
@@ -1951,7 +1980,8 @@ machine ordinals(
     row_index: u64
 ) -> bool8
     requires row_index <= count
-    terminates by count - row_index {
+    terminates by count - row_index
+{
     transition {
         row_index == count -> true,
         row_index >= 4294967295u64 -> false,
@@ -1975,7 +2005,8 @@ machine summaries(
     row_index: u64
 ) -> bool8
     requires row_index <= graph.count
-    terminates by graph.count - row_index {
+    terminates by graph.count - row_index
+{
     transition {
         row_index == graph.count -> true,
         row_index >= graph_rows.length || row_index >= 4294967295u64 -> false,
@@ -2016,7 +2047,8 @@ machine summary_calls(
     end: u64
 ) -> bool8
     requires site_index <= end
-    terminates by end - site_index {
+    terminates by end - site_index
+{
     transition {
         site_index == end -> true,
         site_index >= sites.length || site_index >= progress.length || !count_is(bytes, position, 0) -> false,
@@ -2074,7 +2106,8 @@ machine closed_reach(
         left: u64
     ) -> bool8
         requires index <= roots.length
-        terminates by left {
+        terminates by left
+    {
         transition left == 0 {
             true -> true,
             false -> {
@@ -2094,7 +2127,8 @@ machine closed_reach(
         id: u64
     ) -> u64
         requires index <= roots.length
-        terminates by roots.length - index {
+        terminates by roots.length - index
+    {
         transition {
             index >= roots.length || roots[index] > id -> roots.length,
             roots[index] == id -> index,
@@ -2115,7 +2149,8 @@ public machine valid_service_parents(
         index: u64
     ) -> u64
         requires index <= services.length
-        terminates by services.length - index {
+        terminates by services.length - index
+    {
         transition {
             index == services.length || services[index].service_id > target_id -> services.length,
             services[index].service_id == target_id -> index,
@@ -2130,7 +2165,8 @@ public machine valid_service_parents(
         target_id: u64
     ) -> bool8
         requires start <= end && end <= parents.length
-        terminates by end - start {
+        terminates by end - start
+    {
         transition {
             start == end || parents[start] > target_id -> false,
             parents[start] == target_id -> true,
@@ -2146,7 +2182,8 @@ public machine valid_service_parents(
         inner_end: u64
     ) -> bool8
         requires outer_start <= outer_end && outer_end <= parents.length && inner_at <= inner_end && inner_end <= parents.length
-        terminates by inner_end - inner_at {
+        terminates by inner_end - inner_at
+    {
         transition {
             inner_at == inner_end -> true,
             !has_parent(parents, outer_start, outer_end, parents[inner_at]) -> false,
@@ -2163,7 +2200,8 @@ public machine valid_service_parents(
         at: u64
     ) -> bool8
         requires row_start <= at && at <= row_end && row_end <= parents.length
-        terminates by row_end - at {
+        terminates by row_end - at
+    {
         transition {
             at == row_end -> true,
             parents[at] == self_id -> false,
@@ -2195,7 +2233,8 @@ public machine valid_service_parents(
         index: u64
     ) -> bool8
         requires index <= services.length
-        terminates by services.length - index {
+        terminates by services.length - index
+    {
         transition index == services.length {
             true -> true,
             false -> {
@@ -2221,7 +2260,8 @@ public machine service_identity(
     id: u64,
     left: u64
 ) -> u32
-    terminates by left {
+    terminates by left
+{
     transition {
         left == 0 || left > tables.services.length -> 0,
         tables.services[left - 1].service_id == id -> tables.services[left - 1].identity,
@@ -2266,7 +2306,8 @@ public machine evaluation_reach(
         left: u64
     ) -> bool8
         requires left <= names.length
-        terminates by left {
+        terminates by left
+    {
         transition left == 0 {
             true -> true,
             false -> {
@@ -2296,7 +2337,8 @@ public machine evaluation_reach(
         index: u64
     ) -> u64
         requires index <= names.length
-        terminates by names.length - index {
+        terminates by names.length - index
+    {
         transition {
             index == names.length -> index,
             key.start < key.end && key.end <= bytes.length && key.end - key.start == names[index].end -| names[index].start && same(bytes, key.start, names[index].start, key.end - key.start) ->
@@ -2352,7 +2394,8 @@ public machine invoked_parameter(
         scalars: u64
     ) -> u64
         requires index <= order.length && scalars <= index
-        terminates by order.length - index {
+        terminates by order.length - index
+    {
         transition {
             index >= order.length -> 18446744073709551615u64,
             index == position ->
@@ -2383,7 +2426,8 @@ machine bind_machines(
     index: u64
 ) -> bool8
     requires index <= graph_rows.length
-    terminates by graph_rows.length - index {
+    terminates by graph_rows.length - index
+{
     transition {
         index == graph.count -> true,
         index >= graph_rows.length -> false,
@@ -2468,7 +2512,8 @@ machine has_process_exit_boundary(
     at: u64
 ) -> bool8
     requires at <= graph.process_exit_boundaries.length
-    terminates by graph.process_exit_boundaries.length - at {
+    terminates by graph.process_exit_boundaries.length - at
+{
     transition {
         at >= graph.process_exit_boundary_count || at >= graph.process_exit_boundaries.length -> false,
         graph.process_exit_boundaries[at] == boundary_id -> true,
@@ -2488,7 +2533,8 @@ machine behavior_rows(
     remaining: u64
 ) -> bool8
     requires site_index <= end && machine_row < graph_rows.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> (site_index == end),
         _ -> {
@@ -2584,7 +2630,8 @@ public machine index_primitive_domains(
         remaining: u64
     ) -> bool8
         requires remaining <= rows.domains.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -2607,7 +2654,8 @@ public machine index_primitive_domains(
         remaining: u64
     ) -> bool8
         requires remaining <= domains.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> true,
             false -> {

@@ -170,11 +170,12 @@ machine verify(
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
     check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
-    let bytes: @[u8] = @artifact[start..start + length];
+    let packed: @[u8] = @artifact[start..start + length];
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: |fixture|::TestCatalogSlices;
-    let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(bytes, @mutable ids[..], @mutable tables, @mutable slices);
+    let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(packed, @mutable ids[..], @mutable tables, @mutable slices);
+    let bytes: @[u8] = |catalog|::semantic(@tables);
     check(module.status == 0 && module.counts.provider_candidate_count == 1);
     let row: |selected|::ProviderCandidateRow = tables.provider_candidates[0];
     check(row.boundary == 1 && row.candidate == 1 && row.has_source_candidate_package);
@@ -296,11 +297,12 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
     check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
-    let bytes: @[u8] = @artifact[start..start + length];
+    let packed: @[u8] = @artifact[start..start + length];
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: |fixture|::TestCatalogSlices;
-    let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(bytes, @mutable ids[..], @mutable tables, @mutable slices);
+    let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(packed, @mutable ids[..], @mutable tables, @mutable slices);
+    let bytes: @[u8] = |catalog|::semantic(@tables);
     check(module.status == 0 && module.counts.boundary_machine_count == 1 && module.counts.boundary_envelope_count == 2);
     check(slices.boundary_machines[0].has_declaration && !slices.boundary_envelopes[0].present && slices.boundary_envelopes[1].present);
     check(slices.boundary_envelopes[1].owner_id == 2 && slices.boundary_envelopes[1].envelope.terminates);
@@ -474,7 +476,7 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
     check(module.status == 0 && module.counts.boundary_machine_count == 2);
     check(slices.boundary_machines[0].execution.tag == 19 && slices.boundary_machines[1].execution.tag == 20);
     mutable bodies: [|scope|::ProviderBody; 2];
-    let semantic: @[u8] = @artifact[start..start + length];
+    let semantic: @[u8] = |catalog|::semantic(@tables);
     check(!|install|::install(
         semantic,
         "linux_x86_64",

@@ -434,7 +434,8 @@ public machine decode_float_meaning_catalogs(
 // `proposition_applications`, `evidence_terms`, and `evidence_contract_lanes`.
 public machine decode_proof_declarations_and_evidence(
     bytes: @[u8],
-    offset: u64
+    offset: u64,
+    predicates: @mutable u64
 ) -> ProofDeclarationsAndEvidenceResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let declaration_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 12u64);
@@ -445,11 +446,13 @@ public machine decode_proof_declarations_and_evidence(
     transition {
         declaration_status != |codec|::CODEC_OK -> |pc_wire|::failed_proof_declarations_result(declaration_status, offset),
         _ -> {
-            let predicate_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 13u64);
+            mutable declarations: |wire|::WireReader = |wire|::WireReader { offset: $predicates };
+            let predicate_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable declarations, bytes, 13u64);
             let predicate_status: u8 = match predicate_count.status != |codec|::CODEC_OK {
                 true -> predicate_count.status,
-                false -> |pc_fp|::decode_scalar_predicates_loop(@mutable reader, bytes, 0u64, predicate_count.value, 0u32)
+                false -> |pc_fp|::decode_scalar_predicates_loop(@mutable declarations, bytes, 0u64, predicate_count.value, 0u32)
             };
+            $predicates = declarations.offset;
             transition {
                 predicate_status != |codec|::CODEC_OK -> |pc_wire|::failed_proof_declarations_result(predicate_status, offset),
                 _ -> {
@@ -744,15 +747,17 @@ public machine decode_operation_crash_contracts(
 public machine decode_proof_and_crash_catalogs(
     bytes: @[u8],
     offset: u64,
+    proof: @mutable u64,
     scratch: @mutable [|fields|::CanonicalStructuralSegment]
 ) -> ProofAndCrashCatalogsResult {
     mutable discard: [InvariantSpan; 0];
-    index_proof_and_crash_catalogs(bytes, offset, scratch, @mutable discard[..])
+    index_proof_and_crash_catalogs(bytes, offset, proof, scratch, @mutable discard[..])
 }
 
 public machine index_proof_and_crash_catalogs(
     bytes: @[u8],
     offset: u64,
+    proof: @mutable u64,
     scratch: @mutable [|fields|::CanonicalStructuralSegment],
     spans: @mutable [InvariantSpan]
 ) -> ProofAndCrashCatalogsResult {
@@ -760,7 +765,8 @@ public machine index_proof_and_crash_catalogs(
     transition {
         float_result.status != |codec|::CODEC_OK -> |pc_wire|::failed_combined_result(float_result.status, offset, 0u64),
         _ -> {
-            let proof_decl_result: ProofDeclarationsAndEvidenceResult = decode_proof_declarations_and_evidence(bytes, float_result.next_offset);
+            mutable predicates: u64 = float_result.next_offset;
+            let proof_decl_result: ProofDeclarationsAndEvidenceResult = decode_proof_declarations_and_evidence(bytes, $proof, @mutable predicates);
             transition {
                 proof_decl_result.status != |codec|::CODEC_OK -> |pc_wire|::failed_combined_result(proof_decl_result.status, offset, 0u64),
                 _ -> {
@@ -780,14 +786,14 @@ public machine index_proof_and_crash_catalogs(
                                         conformance_result.status != |codec|::CODEC_OK ->
                                             |pc_wire|::failed_combined_result(conformance_result.status, offset, 0u64),
                                         _ -> {
-                                            let suspension_result: SuspensionCatalogsResult = decode_suspension_catalogs(bytes, conformance_result.next_offset);
+                                            let suspension_result: SuspensionCatalogsResult = decode_suspension_catalogs(bytes, predicates);
                                             transition {
                                                 suspension_result.status != |codec|::CODEC_OK ->
                                                     |pc_wire|::failed_combined_result(suspension_result.status, offset, 0u64),
                                                 _ -> {
                                                     let invariant_result: ScalarBlockInvariantsResult = index_invariants(
                                                         bytes,
-                                                        suspension_result.next_offset,
+                                                        conformance_result.next_offset,
                                                         scratch,
                                                         spans
                                                     );
@@ -806,6 +812,7 @@ public machine index_proof_and_crash_catalogs(
                                                                 @mutable none[..],
                                                                 false
                                                             );
+                                                            $proof = crash_result.next_offset;
                                                             match crash_result.status != |codec|::CODEC_OK {
                                                                 true ->
                                                                     |pc_wire|::failed_combined_result(
@@ -832,7 +839,7 @@ public machine index_proof_and_crash_catalogs(
                                                                         scalar_block_invariant_count: invariant_result.invariant_count,
                                                                         scalar_invariant_max_owner: invariant_result.scalar_invariant_max_owner,
                                                                         operation_crash_contract_count: crash_result.contract_count,
-                                                                        next_offset: crash_result.next_offset
+                                                                        next_offset: suspension_result.next_offset
                                                                     }
                                                             }
                                                         }
@@ -863,7 +870,8 @@ machine decode_float_meaning_projections_loop(
     next_transitional_source_id: u32
 ) -> u8
     requires projection_index <= projection_count
-    terminates by projection_count - projection_index {
+    terminates by projection_count - projection_index
+{
     match projection_index == projection_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1025,7 +1033,8 @@ machine decode_scalar_block_invariants_loop(
     max_owner: u64
 ) -> ScalarInvariantsLoopResult
     requires invariant_index <= invariant_count
-    terminates by invariant_count - invariant_index {
+    terminates by invariant_count - invariant_index
+{
     match invariant_index == invariant_count {
         true -> ScalarInvariantsLoopResult {
                 status: |codec|::CODEC_OK,

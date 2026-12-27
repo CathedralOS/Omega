@@ -1,0 +1,89 @@
+// The catalog keeps identity, declaration and proof offsets in one arena.
+// Machine offsets address the joined digest rows immediately after the proofs.
+use {psi_packed_tables}/columns.omg;
+use {wire}/codec_bytes.omg as bytes;
+use codecs/values/semantic_prefix.omg as prefix;
+use codecs/sections/structure/machine_columns.omg as rows;
+use loading_and_sections.omg as loading;
+
+public const CAPACITY: u64 = 134217728;
+public data Layout [copy] {
+    proofs: u64;
+    machines: u64;
+    length: u64;
+}
+
+public data Storage {
+    layout: Layout;
+    bytes: [u8; CAPACITY];
+}
+
+public machine open(
+    input: @[u8],
+    output: @mutable Storage,
+    names: @mutable [|prefix|::IdentitySlot],
+    work: @mutable |loading|::LoadAccount
+) -> |prefix|::PrefixResult {
+    mutable page: |prefix|::PageScratch;
+    mutable arena: [u8; CAPACITY];
+    mutable tables: |columns|::Columns;
+    output.layout = Layout { .. };
+    let result: |prefix|::PrefixResult = |prefix|::open_header(input, @mutable arena[..], @mutable tables, names, work, @mutable page);
+    transition result in |prefix|::PrefixResult::Decoded {
+        false -> result,
+        true -> {
+            let machines: u64 = tables.machines;
+            let blocks: u64 = tables.blocks;
+            let operations: u64 = tables.operations;
+            let end: u64 = tables.end;
+            transition {
+                tables.proofs >= machines || machines >= blocks || blocks > operations || operations > end || end > arena.length ->
+                    |prefix|::PrefixResult::Truncated,
+                !|bytes|::write_bytes(@mutable output.bytes[..], 0, @arena[..machines]).ok -> |prefix|::PrefixResult::ResourceLimit,
+                _ -> {
+                    let length: u64 = |rows|::join(
+                        @arena[machines..blocks],
+                        @arena[blocks..operations],
+                        @arena[operations..end],
+                        @mutable output.bytes[machines..]
+                    );
+                    transition length == 0 || length > CAPACITY - machines {
+                        true -> |prefix|::PrefixResult::Truncated,
+                        false -> {
+                            output.layout = Layout {
+                                proofs: tables.proofs,
+                                machines: machines,
+                                length: machines + length
+                            };
+                            result
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retain(
+    output: @mutable Storage,
+    input: @Storage
+) -> bool8 {
+    let length: u64 = input.layout.length;
+    transition length == 0 || length > CAPACITY || !|bytes|::write_bytes(@mutable output.bytes[..], 0, @input.bytes[..length]).ok {
+        true -> false,
+        false -> {
+            output.layout = input.layout;
+            true
+        }
+    }
+}
+
+public machine semantic<'module>(
+    storage: @'module Storage
+) -> @'module [u8] {
+    let length: u64 = storage.layout.length;
+    transition length <= storage.bytes.length {
+        true -> @storage.bytes[..length],
+        false -> @storage.bytes[..0]
+    }
+}

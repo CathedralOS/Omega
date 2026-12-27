@@ -27,7 +27,8 @@ public machine finish(
 ) -> |engine|::RunEvent
     reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     mutable table: |handles|::Table = |handles|::empty();
     let result: |engine|::RunEvent = blocks? drive(active, @mutable table, event, artifact, tables, catalog_bufs, vm);
     |handles|::release(move table);
@@ -45,10 +46,11 @@ machine drive(
 ) -> |engine|::RunEvent
     reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory + |time_host|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     transition event {
         |engine|::RunEvent::Filesystem -> {
-            transition blocks? |files|::answer(active, table, artifact, vm) {
+            transition blocks? |files|::answer(active, table, |catalog|::semantic(tables), vm) {
                 false -> |engine|::RunEvent::SynchronizationRefused,
                 true -> {
                     let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
@@ -112,7 +114,8 @@ machine drain(
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RunEvent
     reaches |process|::StandardOutput + |process|::StandardError + |vmem|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let output: @[u8] = |storage|::opt_slice_prefix::<u8>(@vm.out_buf, length);
     transition length == vm.out_len && output.length == length {
         false -> |engine|::RunEvent::SynchronizationRefused,
@@ -132,7 +135,8 @@ machine drain(
 machine answer_clock(
     vm: @mutable |storage|::InterpreterState
 ) -> bool8
-    reaches |time_host|::TimeHost + |vmem|::OsPageMemory {
+    reaches |time_host|::TimeHost + |vmem|::OsPageMemory
+{
     transition {
         !vm.pending_clock.active -> false,
         vm.pending_clock.wall -> {

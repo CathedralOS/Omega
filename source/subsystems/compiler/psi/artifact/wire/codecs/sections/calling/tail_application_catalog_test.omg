@@ -16,7 +16,8 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -28,7 +29,8 @@ machine require_true(
 machine write_ok(
     status: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(status == |codec|::CODEC_OK);
 }
 
@@ -45,7 +47,8 @@ machine fill_digest(
         byte_index: u64
     )
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
+        terminates by 32u64 - byte_index
+    {
         transition byte_index < 32u64 {
             true -> {
                 destination[byte_index] = value;
@@ -64,7 +67,8 @@ machine write_sample_machine_declaration(
     include_specialization: bool8,
     parameter_types: @[u32]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let contract_digest: [u8; 32] = fill_digest(0x33u8);
     let specialization_digest: [u8; 32] = fill_digest(0x44u8);
     let capture_template_digest: [u8; 32] = fill_digest(0x55u8);
@@ -115,7 +119,8 @@ machine write_sample_callback_application(
     include_specialization: bool8,
     parameter_types: @[u32]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let published_contract: [u8; 32] = fill_digest(0x22u8);
     write_ok(|wire|::write_u32(writer, buffer, application_index));
     write_ok(|wire|::write_id(writer, buffer, registrar_machine));
@@ -136,7 +141,8 @@ machine write_sample_boundary_demand(
     include_package: bool8,
     include_arguments: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let package_digest: [u8; 32] = fill_digest(0x11u8);
     write_ok(|wire|::write_id(writer, buffer, terminal_operation));
     write_ok(|wire|::write_u32(writer, buffer, 3u32));
@@ -171,7 +177,8 @@ machine write_sample_task_demand(
     entry_index: u32,
     include_frames_and_crossings: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let owner_package: [u8; 32] = fill_digest(0x77u8);
     let specialization_commitment: [u8; 32] = fill_digest(0x88u8);
     match is_runtime_origin {
@@ -296,7 +303,8 @@ machine write_sample_task_demand(
 
 public machine test_boundary_application_demands_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // Write 2 prefix bytes so non-zero offset handling is verified.
@@ -498,7 +506,8 @@ public machine test_boundary_application_demands_positive_and_refusals()
 
 public machine test_callback_applications_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 768];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let parameter_types: [u32; 2] = [100u32, 101u32];
@@ -653,7 +662,8 @@ public machine test_callback_applications_positive_and_refusals()
 
 public machine test_installed_interrupt_registrations_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 640];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let slot_commitment: [u8; 32] = fill_digest(0x41u8);
@@ -728,7 +738,8 @@ public machine test_installed_interrupt_registrations_positive_and_refusals()
 
 public machine test_boundary_application_candidates_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 768];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let requirement_package: [u8; 32] = fill_digest(0x12u8);
@@ -874,7 +885,8 @@ public machine test_boundary_application_candidates_positive_and_refusals()
 
 public machine test_task_activation_demands_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 1024];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -1064,7 +1076,8 @@ public machine test_task_activation_demands_positive_and_refusals()
 
 public machine test_package_catalog_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let schema_witnesses: [u64; 2] = [9u64, 8u64];
@@ -1261,7 +1274,8 @@ public machine test_package_catalog_positive_and_refusals()
 
 public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable disposal_buffer: [u8; 128];
     mutable disposal_writer: |wire|::WireWriter = |wire|::writer_new();
     write_ok(|wire|::write_u32(@mutable disposal_writer, @mutable disposal_buffer[..], 3u32));
@@ -1337,12 +1351,14 @@ public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
     // Combined empty 7-section tail (9 empty u32 lists = 36 zero bytes).
     mutable empty_tail: [u8; 36];
     mutable parameter_scratch: [u32; 4];
+    mutable empty_combined_proof: u64 = 32;
     let empty_combined: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
         @empty_tail[..],
         0u64,
+        @mutable empty_combined_proof,
         @mutable parameter_scratch[..]
     );
-    require_true(empty_combined.status == |codec|::CODEC_OK && empty_combined.next == 36u64);
+    require_true(empty_combined.status == |codec|::CODEC_OK && empty_combined.next == 32 && empty_combined_proof == 36);
     require_true(empty_combined.boundary_demand_count == 0u64 && empty_combined.callback_application_count == 0u64);
     require_true(empty_combined.installed_interrupt_count == 0u64 && empty_combined.boundary_candidate_count == 0u64);
     require_true(empty_combined.task_activation_demand_count == 0u64 && empty_combined.package_schema_count == 0u64);
@@ -1436,12 +1452,14 @@ public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
     let combined_end: u64 = combined_writer.offset;
     match combined_end > combined_start && combined_end > 0u64 && combined_end <= combined_buffer.length {
         true -> {
+            mutable full_result_proof: u64 = disposal_section_offset;
             let full_result: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
                 @combined_buffer[0..combined_end],
                 combined_start,
+                @mutable full_result_proof,
                 @mutable parameter_scratch[..]
             );
-            require_true(full_result.status == |codec|::CODEC_OK && full_result.next == combined_end);
+            require_true(full_result.status == |codec|::CODEC_OK && full_result.next == disposal_section_offset && full_result_proof == combined_end);
             require_true(full_result.boundary_demand_count == 1u64 && full_result.callback_application_count == 1u64);
             require_true(full_result.installed_interrupt_count == 1u64 && full_result.boundary_candidate_count == 1u64);
             require_true(full_result.task_activation_demand_count == 1u64 && full_result.package_schema_count == 1u64);
@@ -1450,9 +1468,11 @@ public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
 
             // Truncated combined payload resets all counts and returns combined_start.
             let truncated_end: u64 = combined_end - 1u64;
+            mutable truncated_combined_proof: u64 = disposal_section_offset;
             let truncated_combined: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
                 @combined_buffer[0..truncated_end],
                 combined_start,
+                @mutable truncated_combined_proof,
                 @mutable parameter_scratch[..]
             );
             require_true(truncated_combined.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_combined.next == combined_start);
@@ -1473,9 +1493,11 @@ public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
             crash Trap;
         }
     };
+    mutable corrupt_tail_proof: u64 = disposal_section_offset;
     let corrupt_tail: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
         @combined_buffer[0..combined_end],
         combined_start,
+        @mutable corrupt_tail_proof,
         @mutable parameter_scratch[..]
     );
     require_true(corrupt_tail.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && corrupt_tail.next == combined_start);

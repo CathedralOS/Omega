@@ -43,7 +43,7 @@ public machine inspect(
                                 summary.counts.boundary_machine_count != 0 || |frontend|::published_native_binding_count(workspace) != 0 -> Result::Unsupported,
                                 _ -> {
                                     let review: |report|::ExecutionReview = |report|::execution_review(
-                                        @bytes[start..start + length],
+                                        |catalog|::semantic(tables),
                                         @summary,
                                         |storage|::catalog_callable_descriptors(catalog_bufs),
                                         |storage|::catalog_machines(catalog_bufs),

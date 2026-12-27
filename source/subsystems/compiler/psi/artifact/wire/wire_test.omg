@@ -1,3 +1,4 @@
+use {psi_packed_tables}/columns.omg;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/invocations.omg;
 use codecs/sections/calling/access_and_calling_catalog.omg as access;
@@ -31,7 +32,8 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     match ok {
         true -> {},
         _ -> {
@@ -43,7 +45,8 @@ machine require_true(
 machine make_fp(
     seed: u8
 ) -> [u8; 32]
-    requires seed <= 200u8 {
+    requires seed <= 200u8
+{
     mutable out: [u8; 32] = |wire|::bytes32_zero();
     fill(@mutable out, seed, 0u64);
     out
@@ -54,7 +57,8 @@ machine make_fp(
         byte_index: u64
     )
         requires seed <= 200u8 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
+        terminates by 32u64 - byte_index
+    {
         transition byte_index < 32u64 {
             true -> {
                 out[byte_index] = seed + (byte_index as u8);
@@ -67,7 +71,8 @@ machine make_fp(
 
 public machine test_load_account_and_preparation_units()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let dflt: |wire|::PsiLoadLimits = |wire|::psi_load_limits_default();
     require_true(!dflt.has_max_input_bytes && dflt.work_units == |wire|::DEFAULT_LOAD_WORK_UNITS);
 
@@ -101,7 +106,8 @@ public machine test_load_account_and_preparation_units()
 
 public machine test_optimization_execution_record_roundtrip_and_errors()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let sem_a: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
@@ -179,7 +185,8 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
 
 public machine test_artifact_manifest_and_publication_sensitivity()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
@@ -267,7 +274,8 @@ public machine test_artifact_manifest_and_publication_sensitivity()
 
 public machine test_debug_map_validation_and_package_event_tags()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let src_a: [u8; 5] = "alpha";
     let src_b: [u8; 5] = "alphb";
@@ -318,7 +326,8 @@ public machine test_debug_map_validation_and_package_event_tags()
 
 public machine test_observation_profile_header_ordering_and_validation()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: |obs|::OBS_VOCABULARY_MARKER_CURRENT,
         program_fingerprint: make_fp(30u8)
@@ -422,7 +431,8 @@ public machine test_observation_profile_header_ordering_and_validation()
 
 public machine test_wire_verification_seals_citations_and_identity_rows()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Obligation evidence seal fingerprinting and tamper sensitivity.
     mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
     let parts_a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
@@ -527,207 +537,90 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
 
 public machine test_semantic_prefix()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
-    // Boundary(5), then the empty identity and two distinct names with the same initial bucket.
-    // The final byte belongs to the following table and must remain unread.
-    mutable encoded: [u8; 41] = "PSITERM\0I\x01\x8F\0\x01\x02\x05\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0A\x01\0\0\0O!";
-    mutable output: [u8; 40];
+    crashes? Trap
+{
+    mutable output: [u8; 256];
+    mutable arena: [u8; 128];
+    mutable names: [u8; 18];
+    mutable slots: [|prefix|::IdentitySlot; 6];
+    mutable page: |prefix|::PageScratch;
+    mutable tables: |columns|::Columns;
+    mutable work: |wire|::LoadAccount = |wire|::LoadAccount { limit: 10000, .. };
     let identities: [|prefix|::IdentitySlot; 2] = [
         |prefix|::IdentitySlot { start: 0, end: 1 },
         |prefix|::IdentitySlot { start: 1, end: 2 }
     ];
-    let written: |bytes|::WriteResult = |prefix|::encode_semantic_prefix(
+    require_true(|prefix|::write_identity_table(@mutable names[..], "AO", @identities[..]).next_pos == 18);
+    let length: u64 = |columns|::write(
+        @names[..],
+        "\x01\x02\x05\0\0\0\0\0\0\0",
+        "\0\0\0\0",
+        "\0\0\0\0",
+        "",
+        "",
         @mutable output[..],
-        |prefix|::CallableEntry::Boundary { id: 5 },
-        "AO",
-        @identities[..]
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
     );
-    require_true(written.ok && written.next_pos == output.length && same_prefix(@encoded[..], @output[..], 0));
-    require_true(|prefix|::prefix_slots(@encoded[..]) == 6);
-    require_true(|prefix|::prefix_slots(@encoded[..25]) == 0);
-    encoded[25] = 255;
-    require_true(|prefix|::prefix_slots(@encoded[..]) == 0);
-    encoded[25] = 0;
-    mutable slots: [|prefix|::IdentitySlot; 6];
-    mutable work: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 10000 };
-    let result: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);
-    let ok: bool8 = match result {
-        |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
-            match entry {
-                |prefix|::CallableEntry::Boundary { id } -> (id == 5 && identity_start == 26 && identity_count == 3 && next == 40),
-                _ -> false
-            },
-        _ -> false
-    };
-    require_true(ok);
-    // Probe collisions must not change the order of the retained text.
-    require_true(slots[0].start == 30 && slots[0].end == 30);
-    require_true(slots[1].start == 34 && slots[1].end == 35);
-    require_true(slots[2].start == 39 && slots[2].end == 40);
-    // Six scratch slots are charged as before, plus two text bytes,
-    // three probes and one byte compared at the colliding bucket.
-    require_true(work.used == 12);
-    let retained: |bytes|::WriteResult = |prefix|::encode_semantic_prefix(
-        @mutable output[..],
-        |prefix|::CallableEntry::Boundary { id: 5 },
-        @encoded[..],
-        @slots[1..3]
-    );
-    require_true(retained.ok && retained.next_pos == output.length && same_prefix(@encoded[..], @output[..], 0));
-    mutable limited: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 11 };
+    require_true(length > 12 && length <= output.length);
+    require_true(|prefix|::prefix_slots(@output[..length]) == 6 && |prefix|::prefix_slots(@output[..25]) == 0);
     require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable limited) {
-            |prefix|::PrefixResult::ResourceLimit -> true,
-            _ -> false
-        }
-    );
-    encoded[13] = 1;
-    let machine_entry: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);
-    require_true(
-        match machine_entry {
+        match |prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) {
             |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
                 match entry {
-                    |prefix|::CallableEntry::Machine { id } -> (id == 5 && identity_start == 26 && identity_count == 3 && next == 40),
+                    |prefix|::CallableEntry::Boundary { id } -> id == 5 && identity_count == 3 && identity_start == 4 && next == 28,
                     _ -> false
                 },
             _ -> false
         }
     );
-    encoded[13] = 2;
-    let empty: [u8; 21] = "PSITERM\0I\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
-    let no_entry: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@empty[..], @mutable slots[..], @mutable work);
-    require_true(slots[0].start == 21 && slots[0].end == 21);
+    require_true(slots[1].start == 12 && slots[2].start == 17 && arena[17] == 79);
+    require_true(|prefix|::read_entry(@arena[..28], 18, @mutable slots[..5], @mutable work) in |prefix|::PrefixResult::ResourceLimit);
+    mutable limited: |wire|::LoadAccount;
+    require_true(|prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable limited) in |prefix|::PrefixResult::ResourceLimit);
+    arena[19] = 1;
     require_true(
-        match no_entry {
-            |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
-                match entry {
-                    |prefix|::CallableEntry::None -> (identity_start == 17 && identity_count == 1 && next == 21),
-                    _ -> false
-                },
+        match |prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::Decoded { entry,.. } -> entry in |prefix|::CallableEntry::Machine,
             _ -> false
         }
     );
+    arena[19] = 3;
+    require_true(|prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidEntry);
+    arena[19] = 1;
+    arena[20] = 0;
+    require_true(|prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidEntry);
+    arena[18] = 0;
     require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[0..39], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::Truncated -> true,
+        match |prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::Decoded { entry,.. } -> entry in |prefix|::CallableEntry::None,
             _ -> false
         }
     );
+    arena[17] = 65;
+    require_true(|prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidIdentities);
+    arena[17] = 255;
+    require_true(|prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidIdentities);
+    arena[4] = 1;
+    require_true(|prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidIdentities);
+    output[8] = 73;
     require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[0..5], @mutable work) {
-            |prefix|::PrefixResult::ResourceLimit -> true,
-            _ -> false
-        }
-    );
-    encoded[39] = 65;
-    require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::InvalidIdentities -> true,
-            _ -> false
-        }
-    );
-    encoded[39] = 255;
-    require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::InvalidIdentities -> true,
-            _ -> false
-        }
-    );
-    encoded[39] = 79;
-    encoded[14] = 0;
-    require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::InvalidEntry -> true,
-            _ -> false
-        }
-    );
-    encoded[14] = 5;
-    encoded[36] = 0;
-    encoded[37] = 16;
-    require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::InvalidIdentities -> true,
-            _ -> false
-        }
-    );
-    encoded[37] = 0;
-    encoded[13] = 3;
-    require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::InvalidEntry -> true,
-            _ -> false
-        }
-    );
-    encoded[13] = 2;
-    encoded[8] = 72;
-    require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[0..10], @mutable slots[..], @mutable work) {
+        match |prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) {
             |prefix|::PrefixResult::InvalidHeader { reason } ->
                 match reason {
-                    |prefix|::SemanticHeaderError::UnsupportedFormatMarker { marker } -> (marker == 328u16),
+                    |prefix|::SemanticHeaderError::UnsupportedFormatMarker { marker } -> marker == 329,
                     _ -> false
                 },
             _ -> false
         }
     );
-    encoded[8] = 73;
-    require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[0..11], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::InvalidHeader { reason } ->
-                match reason {
-                    |prefix|::SemanticHeaderError::UnexpectedEnd -> true,
-                    _ -> false
-                },
-            _ -> false
-        }
-    );
-    encoded[10] = 0;
-    encoded[11] = 255;
-    require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[0..12], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::InvalidHeader { reason } ->
-                match reason {
-                    |prefix|::SemanticHeaderError::UnsupportedVocabularyMarker { marker } -> (marker == 65280u16),
-                    _ -> false
-                },
-            _ -> false
-        }
-    );
-    encoded[0] = 0;
-    require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[0..12], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::InvalidHeader { reason } ->
-                match reason {
-                    |prefix|::SemanticHeaderError::InvalidMagic -> true,
-                    _ -> false
-                },
-            _ -> false
-        }
-    );
-    encoded[0] = 80;
-    encoded[10] = 143;
-    encoded[11] = 0;
-    work.limit = work.used;
-    require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::ResourceLimit -> true,
-            _ -> false
-        }
-    );
-}
-
-machine same_prefix(
-    expected: @[u8],
-    actual: @[u8],
-    byte_index: u64
-) -> bool8
-    requires byte_index <= actual.length
-    terminates by actual.length - byte_index {
-    transition {
-        byte_index == actual.length -> true,
-        byte_index >= expected.length || actual[byte_index] != expected[byte_index] -> false,
-        _ -> same_prefix(expected, actual, byte_index + 1)
-    }
+    output[8] = 74;
+    require_true(|prefix|::open_header(@output[..11], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |prefix|::PrefixResult::InvalidHeader);
+    output[10] = 0;
+    require_true(|prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |prefix|::PrefixResult::InvalidHeader);
+    output[0] = 0;
+    require_true(|prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |prefix|::PrefixResult::InvalidHeader);
 }
 
 machine machine_header_matches(
@@ -754,7 +647,8 @@ machine matches_header(
 
 public machine test_toolchain_callable_header()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Counted name "x", declaration 1, callable 2, absent package.
     mutable row: [u8; 48];
     row[0] = 1;
@@ -835,7 +729,8 @@ public machine test_toolchain_callable_header()
 
 public machine test_evaluation_services_follow_identity_across_different_orders()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Text order A, B. Service IDs 1, 2 name B, A respectively.
     mutable bytes: [u8; 36];
     bytes[0] = 65;
@@ -870,7 +765,8 @@ public machine test_evaluation_services_follow_identity_across_different_orders(
 
 public machine test_package_callable_header()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The package key occurs twice, once in the header and once in custody.
     mutable row: [u8; 113];
     row[0] = 1;
@@ -932,7 +828,8 @@ public machine test_package_callable_header()
 
 public machine test_declaration_graph_obligation_owners()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable graph_rows: [|scalar_scope|::GraphMachine; 32];
     mutable data: [u8; 349];
@@ -1068,7 +965,8 @@ machine check_call_location(
     graph_rows: @mutable [|scalar_scope|::GraphMachine]
 )
     requires proof.length == 317
-    crashes? Trap {
+    crashes? Trap
+{
     mutable raw: [u8; 343];
     mutable sites: [|scalar_values|::CallSite; 4];
     mutable progress: [bool8; 4];
@@ -1246,7 +1144,8 @@ machine check_call_location(
 
 public machine test_scalar_type_identity_and_trailing_catalogs()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let boolean: [u8; 46] = "\x2A\0\0\0named(name(compiler-type\\(atom\\(bool\\)\\)))";
     mutable retained: [|scalar_values|::ScalarType; 1];
     let names: [|prefix|::IdentitySlot; 1] = [|prefix|::IdentitySlot { start: 4, end: 46 }];
@@ -1259,16 +1158,16 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
     require_true(!|scalar_scope|::signature_matches(@boolean[..45], @sparse[..], 4096, retained[0]));
     require_true(!|scalar_values|::same_type(retained[0], |scalar_values|::unsigned_type(1)));
     require_true(!|scalar_scope|::scalar_types(@boolean[0..45], @names[..], @mutable retained[..]));
-    // Present machine, two identities, empty sentinel, then canonical u32.
-    mutable encoded: [u8; 75] = "PSITERM\0I\x01\x8F\0\x01\x01\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x29\0\0\0named(name(compiler-type\\(atom\\(u32\\)\\)))";
+    // Two identities, empty sentinel, then canonical u32.
+    mutable encoded: [u8; 53] = "\x02\0\0\0\0\0\0\0\x29\0\0\0named(name(compiler-type\\(atom\\(u32\\)\\)))";
     mutable widths: [u16; 2];
     require_true(|scalar_scope|::fixed_unsigned_widths(@encoded[..], 2, @mutable widths[..]));
     require_true(widths[0] == 0 && widths[1] == 32);
-    encoded[67] = 54;
-    encoded[68] = 53;
+    encoded[45] = 54;
+    encoded[46] = 53;
     require_true(|scalar_scope|::fixed_unsigned_widths(@encoded[..], 2, @mutable widths[..]));
     require_true(widths[1] == 0);
-    require_true(!|scalar_scope|::fixed_unsigned_widths(@encoded[0..74], 2, @mutable widths[..]));
+    require_true(!|scalar_scope|::fixed_unsigned_widths(@encoded[0..52], 2, @mutable widths[..]));
     require_true(!|scalar_scope|::fixed_unsigned_widths(@encoded[..], 2, @mutable widths[0..1]));
 
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
@@ -1286,7 +1185,8 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
 
 public machine test_scalar_identity_forms_and_service_parent_dag_twins()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twin: wrapped `named(name(...))` and bare atom forms decode to exact scalar types.
     let ident_bytes: [u8; 56] = "named(name(u64))named(name(bool8))named(name(f64))u32bad";
     let slots: [|prefix|::IdentitySlot; 5] = [
@@ -1353,7 +1253,8 @@ machine check_boundary_scope(
     graph_rows: @mutable [|scalar_scope|::GraphMachine]
 )
     requires source.length == 301 && graph_rows.length > 0
-    crashes? Trap {
+    crashes? Trap
+{
     mutable data: [u8; 417];
     mutable sites: [|scalar_values|::CallSite; 4];
     mutable progress: [bool8; 4];
@@ -1431,7 +1332,8 @@ machine check_boundary_scope(
 
 public machine test_process_exit_installations_check_the_entire_catalog()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable graph_rows: [|scalar_scope|::GraphMachine; 32];
     mutable rows: [|access|::BoundaryMachineRow; 2];
@@ -1472,7 +1374,8 @@ public machine test_process_exit_installations_check_the_entire_catalog()
 
 public machine test_selected_boundary_declarations_keep_their_wire_coordinates()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|access|::BoundaryMachineRow; 2];
     mutable slots: [|ccat|::OptionalEnvelopeRow; 3];
     rows[0] = |access|::BoundaryMachineRow {
@@ -1516,7 +1419,8 @@ public machine test_selected_boundary_declarations_keep_their_wire_coordinates()
 
 public machine test_dense_and_sparse_wire_lookups()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let dense_callables: [u64; 3] = [1u64, 2u64, 3u64];
     require_true(|ver|::closed_callable_contains(@dense_callables[..], 1u64));
     require_true(|ver|::closed_callable_contains(@dense_callables[..], 2u64));
@@ -1602,7 +1506,8 @@ public machine test_dense_and_sparse_wire_lookups()
 // selected program starts in the middle and its call graph has a cycle.
 public machine test_scalar_entry_closure()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let edges: [u64; 0] = [];
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable graph_rows: [|scalar_scope|::GraphMachine; 32];
@@ -1770,7 +1675,8 @@ public machine test_scalar_entry_closure()
 
 public machine test_selection_keeps_only_live_descriptor_targets()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable graph_rows: [|scalar_scope|::GraphMachine; 32];
     mutable machines: [|catalog|::MachineEntryRow; 4];
@@ -1863,7 +1769,8 @@ public machine test_selection_keeps_only_live_descriptor_targets()
 
 public machine test_scalar_closure_preserves_high_catalog_ids()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let edges: [u64; 0] = [];
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable graph_rows: [|scalar_scope|::GraphMachine; 512];
@@ -1937,34 +1844,35 @@ public machine test_scalar_closure_preserves_high_catalog_ids()
 // sentinel. Fill the remaining names with distinct printable ASCII pairs.
 public machine test_large_identity_index()
     satisfies PsiArtifactWireTests::run
-    crashes? Trap {
-    mutable encoded: [u8; 49173];
+    crashes? Trap
+{
+    mutable encoded: [u8; 49161];
     mutable slots: [|prefix|::IdentitySlot; 16386];
     mutable work: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 10000000 };
-    require_true(|bytes|::write_bytes(@mutable encoded[..], 0, "PSITERM\0I\x01\x8F\0\0\x01\x20\0\0\0\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable encoded[..], 0, "\x01\x20\0\0\0\0\0\0").ok);
     names(@mutable encoded[..], 0);
-    require_true(|prefix|::prefix_slots(@encoded[..]) == slots.length);
-    require_true(|prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..16385], @mutable work) in |prefix|::PrefixResult::ResourceLimit);
+    require_true(|prefix|::read_entry(@encoded[..], 49160, @mutable slots[..16385], @mutable work) in |prefix|::PrefixResult::ResourceLimit);
     require_true(
-        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
+        match |prefix|::read_entry(@encoded[..], 49160, @mutable slots[..], @mutable work) {
             |prefix|::PrefixResult::Decoded { identity_count, next,.. } -> identity_count == 8193 && next == encoded.length,
             _ -> false
         }
     );
-    require_true(slots[8192].start == 49171 && slots[8192].end == encoded.length);
-    encoded[49171] = encoded[25];
-    encoded[49172] = encoded[26];
-    require_true(|prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidIdentities);
+    require_true(slots[8192].start == 49158 && slots[8192].end == 49160);
+    encoded[49158] = encoded[12];
+    encoded[49159] = encoded[13];
+    require_true(|prefix|::read_entry(@encoded[..], 49160, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidIdentities);
 
     machine names(
         output: @mutable [u8],
         index: u64
     )
-        requires index <= 8192 && output.length == 49173
-        terminates by 8192 - index {
+        requires index <= 8192 && output.length == 49161
+        terminates by 8192 - index
+    {
         transition index < 8192 {
             true -> {
-                let position: u64 = 21 + index * 6;
+                let position: u64 = 8 + index * 6;
                 output[position] = 2;
                 output[position + 4] = (33 + index / 94) as u8;
                 output[position + 5] = (33 + index % 94) as u8;

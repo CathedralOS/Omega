@@ -291,7 +291,8 @@ public machine write_nonzero_ids(
         requires start <= ids.length
         requires count <= ids.length - start
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index >= count {
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {
@@ -316,7 +317,8 @@ public machine digest_is_all_zero(
     ) -> bool8
         requires buf.length == 32u64
         requires index <= 32u64
-        terminates by 32u64 - index {
+        terminates by 32u64 - index
+    {
         transition index >= 32u64 {
             true -> true,
             false ->
@@ -397,7 +399,8 @@ public machine encode_assembly_linear_disposals_section(
         index: u64
     ) -> ExtensionWriteStatus
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition index >= rows.length {
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {
@@ -448,7 +451,8 @@ public machine decode_assembly_linear_disposals_section(
         index: u64
     ) -> ExtensionDecodeStatus
         requires count <= out_rows.length && index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index >= count {
             true -> ExtensionDecodeStatus { code: EXT_OK, offset: cursor, count: count, pool_used: 0u64 },
             false -> {
@@ -504,7 +508,8 @@ public machine encode_package_schemas_section(
         index: u64
     ) -> ExtensionWriteStatus
         requires start <= witnesses.length && count <= witnesses.length - start && index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index >= count {
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {
@@ -531,7 +536,8 @@ public machine encode_package_schemas_section(
         index: u64
     ) -> ExtensionWriteStatus
         requires index <= schemas.length
-        terminates by schemas.length - index {
+        terminates by schemas.length - index
+    {
         transition index >= schemas.length {
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {
@@ -602,7 +608,8 @@ public machine decode_package_schemas_section(
         requires count <= out_witnesses.length - start
         requires index <= count
         ensures result.pool_used <= out_witnesses.length
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index >= count {
             true -> ExtensionDecodeStatus {
                     code: EXT_OK,
@@ -647,7 +654,8 @@ public machine decode_package_schemas_section(
         requires count <= out_schemas.length
         requires index <= count
         requires wit_used <= out_witnesses.length
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index >= count {
             true -> ExtensionDecodeStatus {
                     code: EXT_OK,
@@ -813,7 +821,8 @@ public machine encode_opaque_representations_section(
         index: u64
     ) -> ExtensionWriteStatus
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition index >= rows.length {
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {
@@ -882,7 +891,8 @@ machine read_length_prefixed_into(
         byte_len: u64
     ) -> SpanRead
         requires pool_used <= out_pool.length
-        requires byte_len <= out_pool.length - pool_used {
+        requires byte_len <= out_pool.length - pool_used
+    {
         let empty_span: ExtensionByteSpan = ExtensionByteSpan { start: pool_used, len: 0u64 };
         match src_start <= encoded.length {
             false -> SpanRead {
@@ -926,7 +936,8 @@ machine copy_bytes_loop(
     requires src_start <= src.length && byte_len <= src.length - src_start
     requires dst_start <= dst.length && byte_len <= dst.length - dst_start
     requires index <= byte_len
-    terminates by byte_len - index {
+    terminates by byte_len - index
+{
     transition index >= byte_len {
         true -> {},
         false -> {
@@ -1270,7 +1281,8 @@ public machine decode_opaque_representations_section(
         pool_used: u64
     ) -> ExtensionDecodeStatus
         requires count <= out_rows.length && index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index >= count {
             true -> ExtensionDecodeStatus {
                     code: EXT_OK,
@@ -1318,18 +1330,16 @@ public machine write_exports_and_opaque(
     }
 }
 
-// Writes the 9 tail sections after `native_layouts`:
+// Writes the declaration tail after `native_layouts`:
 // `boundary_application_demands`, `callback_applications`,
 // `installed_interrupt_registrations`, `boundary_application_candidates`,
-// `task_activation_demands`, `packages.{schemas,openings,sites}`, and
-// `assembly_linear_disposals`. Fails closed on any non-zero unsupported count.
-public machine write_tail_extension_sections(
+// `task_activation_demands` and `packages.{schemas,openings,sites}`. Fails closed on any non-zero unsupported count.
+public machine write_declaration_tail(
     out: @mutable [u8],
     offset: u64,
     unsupported: SemanticUnsupportedCounts,
     package_schemas: @[PackageSchemaRow],
-    package_witnesses: @[u64],
-    disposals: @[|mod_wire|::AssemblyLinearDisposalRow]
+    package_witnesses: @[u64]
 ) -> ExtensionWriteStatus {
     let any_unsupported: bool8 = unsupported.boundary_application_demands != 0u64 || unsupported.callback_applications != 0u64 || unsupported.installed_interrupt_registrations != 0u64
         || unsupported.boundary_application_candidates != 0u64 || unsupported.task_activation_demands != 0u64 || unsupported.package_openings != 0u64
@@ -1342,13 +1352,9 @@ public machine write_tail_extension_sections(
                 true -> encode_package_schemas_section(out, w0.next_pos, package_schemas, package_witnesses),
                 false -> w0
             };
-            let w2: ExtensionWriteStatus = match w1.code == EXT_OK {
+            match w1.code == EXT_OK {
                 true -> write_zero_counts(out, w1.next_pos, 2u64),
                 false -> w1
-            };
-            match w2.code == EXT_OK {
-                true -> encode_assembly_linear_disposals_section(out, w2.next_pos, disposals),
-                false -> w2
             }
         }
     }
@@ -1358,7 +1364,8 @@ public machine write_tail_extension_sections(
         cursor: u64,
         remaining: u64
     ) -> ExtensionWriteStatus
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
             false -> {

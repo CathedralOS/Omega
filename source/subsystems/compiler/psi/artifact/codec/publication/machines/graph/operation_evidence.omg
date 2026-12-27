@@ -1,3 +1,5 @@
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_packed_tables}/packed.omg;
 use {wire}/codec_bytes.omg;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs;
 use {wire}/hashes/digest_encoder.omg as digest;
@@ -10,7 +12,8 @@ machine encode_operation_evidence_seals(
     index: u64
 ) -> |codec_bytes|::WriteResult
     requires index <= |canon|::CANONICAL_MAX_EVIDENCE_SEALS
-    terminates by |canon|::CANONICAL_MAX_EVIDENCE_SEALS - index {
+    terminates by |canon|::CANONICAL_MAX_EVIDENCE_SEALS - index
+{
     transition index < input.evidence_seal_count && index < |canon|::CANONICAL_MAX_EVIDENCE_SEALS {
         false -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
         true -> {
@@ -57,21 +60,40 @@ machine encode_operation_evidence_section(
     fp: @[u8; 32],
     out: @mutable [u8]
 ) -> |codec_bytes|::WriteResult {
-    transition input.evidence_seal_count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS {
-        true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
+    mutable page: |prefix|::PageScratch;
+    mutable rows: [u8; |canon|::CANONICAL_MAX_EVIDENCE_BYTES];
+    let length: u64 = encode_packed(input, fp, out, @mutable rows[..], @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..]);
+    |codec_bytes|::WriteResult { ok: length != 0, next_pos: length }
+}
+
+// Fingerprint each seal over its original parts, then pack the concatenated
+// rows once. The count and module fingerprint remain in the clear header.
+public machine encode_packed(
+    input: @|canon|::CanonicalPublishInput,
+    fingerprint: @[u8; 32],
+    output: @mutable [u8],
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8]
+) -> u64 {
+    transition {
+        input.evidence_seal_count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS || output.length < 49 -> 0u64,
+        !|codec_bytes|::write_bytes(output, 0, "PSIOEVD\0\x02\0\x8F\0").ok -> 0u64,
+        !|codec_bytes|::write_bytes(output, 12, @fingerprint[..]).ok -> 0u64,
+        !|codec_bytes|::write_u32(output, 44, input.evidence_seal_count as u32).ok -> 0u64,
         _ -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, 0u64, "PSIOEVD\0\x01\0\x8F\0");
-            let w1: |codec_bytes|::WriteResult = match w0.ok {
-                true -> |codec_bytes|::write_bytes(out, 12u64, @fp[..]),
-                _ -> w0
-            };
-            let w2: |codec_bytes|::WriteResult = match w1.ok {
-                true -> |codec_bytes|::write_u32(out, 44u64, input.evidence_seal_count as u32),
-                _ -> w1
-            };
-            transition !w2.ok {
-                true -> w2,
-                _ -> encode_operation_evidence_seals(input, out, 48u64, 0u64)
+            let encoded: |codec_bytes|::WriteResult = encode_operation_evidence_seals(input, rows, 0, 0);
+            let end: u64 = encoded.next_pos;
+            transition !encoded.ok || end > rows.length {
+                true -> 0u64,
+                false -> {
+                    let length: u64 = |packed|::write(@rows[..end], @mutable output[48..], dictionary, model, stream);
+                    transition length == 0 || length > output.length - 48 {
+                        true -> 0u64,
+                        false -> 48 + length
+                    }
+                }
             }
         }
     }

@@ -27,7 +27,8 @@ public trait ResidentResultTests {
 machine records(
     right: @mutable |fixtures|::EngineTestBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let st_rows: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable right.catalog_bufs);
     st_rows[0].header.type_id = 15;
     st_rows[0].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
@@ -73,7 +74,8 @@ machine prepare(
     place: u64,
     budget: u64
 ) -> |mi|::ModuleSummary
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
     let start: u64 = writer.offset;
@@ -133,7 +135,8 @@ public machine test_release_charges_once_and_retires_only_the_result(
 )
     satisfies ResidentResultTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let summary: |mi|::ModuleSummary = prepare(b, 9, 100);
     |fixtures|::require_ok(supply(b, @summary, 17).kind == 0);
     |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 42 && b.vm.cell_count == 2 && |fixtures|::vm_frame(@b.vm, 0).ops_remaining == 0);
@@ -154,7 +157,8 @@ public machine test_stale_or_mismatched_loans_never_advance(
 )
     satisfies ResidentResultTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let wrong: |mi|::ModuleSummary = prepare(b, 8, 100);
     |fixtures|::require_ok(supply(b, @wrong, 17).event in |eng|::RunEvent::SynchronizationRefused);
     let summary: |mi|::ModuleSummary = prepare(b, 9, 100);
@@ -179,7 +183,8 @@ public machine test_failed_materialization_or_exhausted_work_leaves_no_loan(
 )
     satisfies ResidentResultTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let summary: |mi|::ModuleSummary = prepare(b, 9, 0);
     |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::WorkExhausted);
     |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == 0 && |fixtures|::vm_frame(@b.vm, 0).ops_remaining == 1);
@@ -198,7 +203,8 @@ machine begin_request(
     release: u64
 ) -> |eng|::RecordStart
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
     let result: u64 = writer.offset;
@@ -290,6 +296,8 @@ machine begin_request(
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(calls.length, 12);
     summary.counts.structural_type_count = 3;
     summary.sections.semantic_len = writer.offset;
+    summary.expanded_length = writer.offset;
+    |fixtures|::retain_semantic(@mutable right.tables, @right.semantic[..], writer.offset);
     right.vm.next_root_id = 41;
     mutable pending: |requests|::Pending;
     let event: |eng|::RunEvent = |eng|::step_until_event(
@@ -310,7 +318,8 @@ public machine test_scoped_reply_executes_the_indexed_release_once(
 )
     satisfies ResidentResultTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let calls: [|requests|::Site; 1] = [|tests|::site()];
     let first: |requests|::Pending = |tests|::require_request(begin_request(b, @calls[..], 9));
     |fixtures|::require_ok(first.scoped_reference && !first.aggregate && first.result_type == 22 && first.result_place == 9);
@@ -333,7 +342,8 @@ public machine test_scoped_reply_rejects_wrong_release_identity_or_declaration(
 )
     satisfies ResidentResultTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let calls: [|requests|::Site; 1] = [|tests|::site()];
     |fixtures|::require_ok(|tests|::refused(begin_request(b, @calls[..], 8)));
     let first: |requests|::Pending = |tests|::require_request(begin_request(b, @calls[..], 9));
@@ -357,7 +367,8 @@ public machine test_consumer_borrows_the_issued_record_until_its_release(
 )
     satisfies ResidentResultTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let calls: [|requests|::Site; 2] = [
         |tests|::site(),
         |requests|::Site { machine_id: 1, operation_id: 203, boundary_id: 14 }
@@ -386,7 +397,8 @@ public machine test_release_keeps_later_places_and_rejects_a_second_release(
 )
     satisfies ResidentResultTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     _ = prepare(b, 9, 100);
     |fixtures|::require_ok(|st|::frame_set_place(@mutable b.vm, 9, |st|::PlaceBinding { root_id: 42,.. }));
     |fixtures|::require_ok(|st|::frame_set_place(@mutable b.vm, 10, |st|::PlaceBinding { root_id: 43,.. }));

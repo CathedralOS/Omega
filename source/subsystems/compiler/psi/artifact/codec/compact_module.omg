@@ -1,0 +1,36 @@
+use {psi_packed_tables}/columns.omg;
+use {psi_artifact_wire}/codecs/sections/structure/machine_columns.omg as rows;
+
+// Field encoders supply the first three tables in module_wire order. Split
+// the existing digest records without serializing each child a second time.
+public machine write(
+    identities: @[u8],
+    declarations: @[u8],
+    proofs: @[u8],
+    nested: @[u8],
+    machines: @mutable [u8],
+    blocks: @mutable [u8],
+    operations: @mutable [u8],
+    output: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8]
+) -> u64 {
+    let sizes: |rows|::Rows = |rows|::split(nested, machines, blocks, operations);
+    transition !sizes.valid || sizes.machines > machines.length || sizes.blocks > blocks.length || sizes.operations > operations.length {
+        true -> 0u64,
+        false ->
+            |columns|::write(
+                identities,
+                declarations,
+                proofs,
+                @machines[..sizes.machines],
+                @blocks[..sizes.blocks],
+                @operations[..sizes.operations],
+                output,
+                dictionary,
+                model,
+                stream
+            )
+    }
+}

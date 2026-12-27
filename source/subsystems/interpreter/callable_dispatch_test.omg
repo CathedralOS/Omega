@@ -46,7 +46,8 @@ machine build_call(
     bufs: @mutable |fixtures|::EngineTestBufs,
     returns_record: bool8
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let start: u64 = writer.offset;
@@ -108,13 +109,14 @@ public machine test_closed_descriptor_call_enters_selected_machine(
 )
     satisfies CallableDispatchTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = build_call(bufs, false);
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
     summary.counts.machine_count = 2;
     summary.counts.callable_contract_count = 1;
     summary.counts.callable_descriptor_count = 1;
-    summary.sections.semantic_len = length;
+    summary.expanded_length = length;
     transition length <= bufs.semantic.length {
         false -> {
             crash Trap;
@@ -182,7 +184,8 @@ public machine test_closed_descriptor_call_places_owned_result(
 )
     satisfies CallableDispatchTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = build_call(bufs, true);
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
     summary.counts.machine_count = 2;
@@ -202,7 +205,7 @@ public machine test_closed_descriptor_call_places_owned_result(
     write_result(@mutable writer, @mutable bufs.semantic[..], 37);
     let proof_end: u64 = writer.offset;
     write_result(@mutable writer, @mutable bufs.semantic[..], 43);
-    summary.sections.semantic_len = writer.offset;
+    summary.expanded_length = writer.offset;
     let contracts: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
     contracts[0].result_tag = |tags|::CALL_RESULT_STRUCTURAL;
     contracts[0].proof_result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
@@ -280,7 +283,8 @@ public machine test_dispatch_rejects_stale_or_mismatched_operands(
 )
     satisfies CallableDispatchTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     _ = build_call(bufs, false);
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
     summary.counts.machine_count = 2;
@@ -338,7 +342,8 @@ public machine test_interpreter_entrypoints(
 )
     satisfies CallableDispatchTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // boundaries: find_boundary_row positive hit + negative miss
     mutable bnd_rows: [|access_calling|::BoundaryMachineRow; 1];
     bnd_rows[0u64].boundary_id = 42u64;

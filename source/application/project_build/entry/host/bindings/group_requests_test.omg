@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/publication_facts.omg as published;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
@@ -314,7 +315,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             mutable host: |tickets|::Activation;
             let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9, fingerprint: published.fingerprint };
             |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, |tickets|::Receiver { root: 41, record_type: 2 });
-            let semantic: @[u8] = @artifact[start..start + size];
+            let semantic: @[u8] = |catalog|::semantic(@buffers.tables);
             let names: @[|prefix|::IdentitySlot] = @buffers.identities[..summary.identity_count];
             buffers.companion.entry_id = 1;
             buffers.companion.fingerprint = published.fingerprint;

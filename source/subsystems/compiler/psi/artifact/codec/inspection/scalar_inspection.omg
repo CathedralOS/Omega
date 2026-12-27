@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/array_guarantees.omg;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/transfer_bounds.omg as transfers;
 use {psi_artifact_wire}/codecs/machines/records/integer_predicates.omg as predicates;
@@ -667,13 +668,13 @@ public machine inspect_program_with_tables(
             let count: u64 = summary.identity_count;
             let size: u64 = summary.evidence_index_size;
             transition {
-                start > bytes.length || byte_length > bytes.length - start ->
+                summary.expanded_length > scratch.tables.expanded.bytes.length || start > bytes.length || byte_length > bytes.length - start ->
                     HostedInspectOutcome::Done {
                         status: InspectionStatus::RecordRefusal { reason: |records|::invalid_sections() }
                     },
                 count > ids.length || size > ids.length - count || size > goals.length || summary.counts.machine_count > graph_rows.length ->
                     HostedInspectOutcome::Retry,
-                !within_work(summary.work, byte_length, parameters.length, operations.length) ->
+                !within_work(summary.work, summary.expanded_length, parameters.length, operations.length) ->
                     HostedInspectOutcome::Done {
                         status: InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit }
                     },
@@ -682,7 +683,7 @@ public machine inspect_program_with_tables(
                         true -> summary.counts.boundary_machine_count,
                         false -> 0
                     };
-                    let semantic: @[u8] = @bytes[start..start + byte_length];
+                    let semantic: @[u8] = @scratch.tables.expanded.bytes[..summary.expanded_length];
                     let checked: u64 = match native_admission {
                         true -> size,
                         false -> 0
@@ -760,7 +761,6 @@ public machine inspect_program_with_tables(
                                     changes,
                                     field_bindings,
                                     bytes,
-                                    semantic,
                                     @ids[..count],
                                     @ids[count..count + size],
                                     scratch,
@@ -1602,12 +1602,12 @@ public machine inspect_bodies_with_externals(
     let size: u64 = module.evidence_index_size;
     transition {
         start > artifact.length || byte_length > artifact.length - start -> InspectionStatus::RecordRefusal { reason: |records|::invalid_sections() },
-        count > ids.length || size > ids.length - count || size > goals.length || !within_work(module.work, byte_length, parameters.length, operations.length) ->
+        count > ids.length || size > ids.length - count || size > goals.length || !within_work(module.work, module.expanded_length, parameters.length, operations.length) ->
             InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
         _ ->
             close_scalar(
                 artifact,
-                @artifact[start..start + byte_length],
+
                 @ids[..count],
                 @ids[count..count + size],
                 scratch,
@@ -1699,7 +1699,7 @@ machine inspect_bodies_with_externals_and_bindings(
     let size: u64 = module.evidence_index_size;
     transition {
         start > artifact.length || byte_length > artifact.length - start -> InspectionStatus::RecordRefusal { reason: |records|::invalid_sections() },
-        count > ids.length || size > ids.length - count || size > goals.length || !within_work(module.work, byte_length, parameters.length, operations.length) ->
+        count > ids.length || size > ids.length - count || size > goals.length || !within_work(module.work, module.expanded_length, parameters.length, operations.length) ->
             InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
         _ -> {
             let installed: u64 = match native_admission && target.length != 0 && module.counts.boundary_machine_count != 0 {
@@ -1708,7 +1708,7 @@ machine inspect_bodies_with_externals_and_bindings(
             };
             close_scalar_with_bindings(
                 artifact,
-                @artifact[start..start + byte_length],
+
                 @ids[..count],
                 @ids[count..count + size],
                 scratch,
@@ -1757,7 +1757,7 @@ machine inspect_bodies_with_externals_and_bindings(
 
 machine close_scalar(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -1798,7 +1798,8 @@ machine close_scalar(
     rr_rows: @mutable [|inputs|::RecordResult],
     native_admission: bool8
 ) -> InspectionStatus
-    requires keys.length <= goals.length {
+    requires keys.length <= goals.length
+{
     let installed: u64 = match native_admission && target.length != 0 && module.counts.boundary_machine_count != 0 {
         true -> module.counts.boundary_machine_count,
         false -> 0
@@ -1807,7 +1808,7 @@ machine close_scalar(
         true ->
             close_scalar_small_bindings(
                 artifact,
-                bytes,
+
                 identities,
                 keys,
                 scratch,
@@ -1852,7 +1853,7 @@ machine close_scalar(
         false ->
             close_scalar_large_bindings(
                 artifact,
-                bytes,
+
                 identities,
                 keys,
                 scratch,
@@ -1899,7 +1900,7 @@ machine close_scalar(
 
 machine close_scalar_small_bindings(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -1941,11 +1942,12 @@ machine close_scalar_small_bindings(
     native_admission: bool8,
     installed: u64
 ) -> InspectionStatus
-    requires keys.length <= goals.length {
+    requires keys.length <= goals.length
+{
     mutable bindings: [|scope|::ProviderBody; 128];
     close_scalar_with_bindings(
         artifact,
-        bytes,
+
         identities,
         keys,
         scratch,
@@ -1992,7 +1994,7 @@ machine close_scalar_small_bindings(
 
 machine close_scalar_large_bindings(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -2034,13 +2036,14 @@ machine close_scalar_large_bindings(
     native_admission: bool8,
     installed: u64
 ) -> InspectionStatus
-    requires keys.length <= goals.length {
+    requires keys.length <= goals.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = installed;
     mutable bindings: [|scope|::ProviderBody; |catalog|::MAX_MACHINES];
     close_scalar_with_bindings(
         artifact,
-        bytes,
+
         identities,
         keys,
         scratch,
@@ -2092,7 +2095,8 @@ machine count_catalog_blocks(
     total: u64
 ) -> u64
     requires index <= count && count <= machines.length
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         true -> count_catalog_blocks(machines, count, index + 1u64, total +| machines[index].body.block_count),
         false -> total
@@ -2101,7 +2105,7 @@ machine count_catalog_blocks(
 
 machine close_scalar_with_bindings(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -2144,7 +2148,8 @@ machine close_scalar_with_bindings(
     installed: u64,
     bindings: @mutable [|scope|::ProviderBody]
 ) -> InspectionStatus
-    requires keys.length <= goals.length {
+    requires keys.length <= goals.length
+{
     // Each call site in `summary_calls` consumes at least 20 wire bytes
     // (count_is(0) + u32 target + 3 empty_lists). Sizing the site table from
     // `proof_scope_bytes / 16` is strictly sufficient with zero retries.
@@ -2153,7 +2158,7 @@ machine close_scalar_with_bindings(
         proof_scope_bytes < 64u64 * 16u64 ->
             close_scalar_sites_tiny(
                 artifact,
-                bytes,
+
                 identities,
                 keys,
                 scratch,
@@ -2199,7 +2204,7 @@ machine close_scalar_with_bindings(
         proof_scope_bytes < 512u64 * 16u64 ->
             close_scalar_sites_small(
                 artifact,
-                bytes,
+
                 identities,
                 keys,
                 scratch,
@@ -2245,7 +2250,7 @@ machine close_scalar_with_bindings(
         proof_scope_bytes < 4160u64 * 16u64 ->
             close_scalar_sites_medium(
                 artifact,
-                bytes,
+
                 identities,
                 keys,
                 scratch,
@@ -2291,7 +2296,7 @@ machine close_scalar_with_bindings(
         _ ->
             close_scalar_sites_large(
                 artifact,
-                bytes,
+
                 identities,
                 keys,
                 scratch,
@@ -2339,7 +2344,7 @@ machine close_scalar_with_bindings(
 
 machine close_scalar_sites_tiny(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -2382,12 +2387,13 @@ machine close_scalar_sites_tiny(
     installed: u64,
     bindings: @mutable [|scope|::ProviderBody]
 ) -> InspectionStatus
-    requires keys.length <= goals.length {
+    requires keys.length <= goals.length
+{
     mutable graph_sites: [|scalar|::CallSite; 64];
     mutable graph_progress: [bool8; 64];
     close_scalar_with_sites(
         artifact,
-        bytes,
+
         identities,
         keys,
         scratch,
@@ -2436,7 +2442,7 @@ machine close_scalar_sites_tiny(
 
 machine close_scalar_sites_small(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -2479,14 +2485,15 @@ machine close_scalar_sites_small(
     installed: u64,
     bindings: @mutable [|scope|::ProviderBody]
 ) -> InspectionStatus
-    requires keys.length <= goals.length {
+    requires keys.length <= goals.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable graph_sites: [|scalar|::CallSite; 512];
     mutable graph_progress: [bool8; 512];
     close_scalar_with_sites(
         artifact,
-        bytes,
+
         identities,
         keys,
         scratch,
@@ -2535,7 +2542,7 @@ machine close_scalar_sites_small(
 
 machine close_scalar_sites_medium(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -2578,14 +2585,15 @@ machine close_scalar_sites_medium(
     installed: u64,
     bindings: @mutable [|scope|::ProviderBody]
 ) -> InspectionStatus
-    requires keys.length <= goals.length {
+    requires keys.length <= goals.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable graph_sites: [|scalar|::CallSite; 4160];
     mutable graph_progress: [bool8; 4160];
     close_scalar_with_sites(
         artifact,
-        bytes,
+
         identities,
         keys,
         scratch,
@@ -2634,7 +2642,7 @@ machine close_scalar_sites_medium(
 
 machine close_scalar_sites_large(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -2677,14 +2685,15 @@ machine close_scalar_sites_large(
     installed: u64,
     bindings: @mutable [|scope|::ProviderBody]
 ) -> InspectionStatus
-    requires keys.length <= goals.length {
+    requires keys.length <= goals.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable graph_sites: [|scalar|::CallSite; |scalar|::MAX_CALL_SITES];
     mutable graph_progress: [bool8; |scalar|::MAX_CALL_SITES];
     close_scalar_with_sites(
         artifact,
-        bytes,
+
         identities,
         keys,
         scratch,
@@ -2733,7 +2742,7 @@ machine close_scalar_sites_large(
 
 machine close_scalar_with_sites(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -2778,7 +2787,9 @@ machine close_scalar_with_sites(
     graph_sites: @mutable [|scalar|::CallSite],
     graph_progress: @mutable [bool8]
 ) -> InspectionStatus
-    requires keys.length <= goals.length {
+    requires keys.length <= goals.length
+{
+    let bytes: @[u8] = |expanded|::semantic(@scratch.tables.expanded);
     let checked: u64 = match native_admission {
         true -> keys.length,
         false -> 0
@@ -2839,7 +2850,7 @@ machine close_scalar_with_sites(
                 scratch.graph.count <= 32u64 && total_blocks <= 128u64 && record_count == 0u64 -> {
                     let micro: InspectionStatus = close_scalar_micro_links(
                         artifact,
-                        bytes,
+
                         identities,
                         keys,
                         scratch,
@@ -2880,7 +2891,7 @@ machine close_scalar_with_sites(
                             |retained|::reset(@mutable scratch.summary.layouts);
                             let tiny: InspectionStatus = close_scalar_tiny_links(
                                 artifact,
-                                bytes,
+
                                 identities,
                                 keys,
                                 scratch,
@@ -2921,7 +2932,7 @@ machine close_scalar_with_sites(
                                     |retained|::reset(@mutable scratch.summary.layouts);
                                     close_scalar_small_links(
                                         artifact,
-                                        bytes,
+
                                         identities,
                                         keys,
                                         scratch,
@@ -2963,7 +2974,7 @@ machine close_scalar_with_sites(
                 scratch.graph.count <= 128u64 && total_blocks <= 512u64 -> {
                     let tiny: InspectionStatus = close_scalar_tiny_links(
                         artifact,
-                        bytes,
+
                         identities,
                         keys,
                         scratch,
@@ -3004,7 +3015,7 @@ machine close_scalar_with_sites(
                             |retained|::reset(@mutable scratch.summary.layouts);
                             close_scalar_small_links(
                                 artifact,
-                                bytes,
+
                                 identities,
                                 keys,
                                 scratch,
@@ -3044,7 +3055,7 @@ machine close_scalar_with_sites(
                 scratch.graph.count <= 512u64 && total_blocks <= 2048u64 ->
                     close_scalar_small_links(
                         artifact,
-                        bytes,
+
                         identities,
                         keys,
                         scratch,
@@ -3081,7 +3092,7 @@ machine close_scalar_with_sites(
                 _ ->
                     close_scalar_large_links(
                         artifact,
-                        bytes,
+
                         identities,
                         keys,
                         scratch,
@@ -3122,7 +3133,7 @@ machine close_scalar_with_sites(
 
 machine close_scalar_micro_links(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -3162,7 +3173,8 @@ machine close_scalar_micro_links(
         && module.sections.pub_evidence_start <= artifact.length
         && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
         && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length {
+        && module.counts.callable_descriptor_count <= callable_descriptors.length
+{
     mutable loans: [|inputs|::Loan; 32];
     mutable heads: [u64; 128];
     mutable folded_by: [u64; 32];
@@ -3177,7 +3189,7 @@ machine close_scalar_micro_links(
     mutable route_rows: [|crash_routes|::RoutePredicates; 32];
     close_scalar_in_slices(
         artifact,
-        bytes,
+
         identities,
         keys,
         scratch,
@@ -3227,7 +3239,7 @@ machine close_scalar_micro_links(
 
 machine close_scalar_tiny_links(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -3267,7 +3279,8 @@ machine close_scalar_tiny_links(
         && module.sections.pub_evidence_start <= artifact.length
         && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
         && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length {
+        && module.counts.callable_descriptor_count <= callable_descriptors.length
+{
     mutable loans: [|inputs|::Loan; 256];
     mutable heads: [u64; 512];
     mutable folded_by: [u64; 128];
@@ -3282,7 +3295,7 @@ machine close_scalar_tiny_links(
     mutable route_rows: [|crash_routes|::RoutePredicates; 256];
     close_scalar_in_slices(
         artifact,
-        bytes,
+
         identities,
         keys,
         scratch,
@@ -3332,7 +3345,7 @@ machine close_scalar_tiny_links(
 
 machine close_scalar_small_links(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -3372,7 +3385,8 @@ machine close_scalar_small_links(
         && module.sections.pub_evidence_start <= artifact.length
         && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
         && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length {
+        && module.counts.callable_descriptor_count <= callable_descriptors.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable loans: [|inputs|::Loan; |inputs|::MAX_INPUTS];
@@ -3389,7 +3403,7 @@ machine close_scalar_small_links(
     mutable route_rows: [|crash_routes|::RoutePredicates; 1024];
     close_scalar_in_slices(
         artifact,
-        bytes,
+
         identities,
         keys,
         scratch,
@@ -3439,7 +3453,7 @@ machine close_scalar_small_links(
 
 machine close_scalar_large_links(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -3479,7 +3493,8 @@ machine close_scalar_large_links(
         && module.sections.pub_evidence_start <= artifact.length
         && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
         && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length {
+        && module.counts.callable_descriptor_count <= callable_descriptors.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable loans: [|inputs|::Loan; |inputs|::MAX_INPUTS];
@@ -3496,7 +3511,7 @@ machine close_scalar_large_links(
     mutable route_rows: [|crash_routes|::RoutePredicates; |crash_routes|::MAX_COLD_ROUTES];
     close_scalar_in_slices(
         artifact,
-        bytes,
+
         identities,
         keys,
         scratch,
@@ -3546,7 +3561,7 @@ machine close_scalar_large_links(
 
 machine close_scalar_in_slices(
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -3598,9 +3613,11 @@ machine close_scalar_in_slices(
         && module.sections.pub_evidence_start <= artifact.length
         && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
         && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length {
+        && module.counts.callable_descriptor_count <= callable_descriptors.length
+{
     mutable proof: |obligations|::InlineProof;
     mutable work: |loading|::LoadAccount = module.work;
+    let bytes: @[u8] = |expanded|::semantic(@scratch.tables.expanded);
     mutable policy_bindings: |policies|::Bindings;
     mutable array_defs: |array_reads|::StorageDefinitions;
     mutable block_defs: |value_checks|::BlockDefinitions;
@@ -3609,7 +3626,7 @@ machine close_scalar_in_slices(
     transition {
         !|scope|::index_primitive_domains(bytes, @structural_types[..record_count], @scratch.tables.structural_domains[..], module.counts.structural_domain_count, @mutable scratch.tables.qualifications) ->
             InspectionStatus::UnsupportedShape,
-        !bodies(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, @graph_rows[..], graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_params, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
+        !bodies(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @scratch.tables.evidence_rows[..], keys, @goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, @graph_rows[..], graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_params, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
             InspectionStatus::UnsupportedShape,
         !|callbacks|::resolve(@scratch.graph, @graph_rows[..], @scratch.summary, @machines[..], parameters, operations, arguments, @callable_descriptors[..module.counts.callable_descriptor_count], formals) ->
             InspectionStatus::UnsupportedShape,
@@ -3627,7 +3644,7 @@ machine close_scalar_in_slices_with_flow(
     changes: @mutable [|predicates|::Field],
     field_bindings: @mutable [|predicates|::Field],
     artifact: @[u8],
-    bytes: @[u8],
+
     identities: @[|prefix|::IdentitySlot],
     keys: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace,
@@ -3691,8 +3708,10 @@ machine close_scalar_in_slices_with_flow(
         && module.sections.pub_evidence_start <= artifact.length
         && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
         && module.counts.callable_contract_count <= callable_contracts.length
-        && module.counts.callable_descriptor_count <= callable_descriptors.length {
+        && module.counts.callable_descriptor_count <= callable_descriptors.length
+{
     mutable work: |loading|::LoadAccount = module.work;
+    let bytes: @[u8] = |expanded|::semantic(@scratch.tables.expanded);
     mutable policy_bindings: |policies|::Bindings;
     mutable array_defs: |array_reads|::StorageDefinitions;
     mutable block_defs: |value_checks|::BlockDefinitions;
@@ -3701,7 +3720,7 @@ machine close_scalar_in_slices_with_flow(
     transition {
         !|scope|::index_primitive_domains(bytes, @structural_types[..record_count], @scratch.tables.structural_domains[..], module.counts.structural_domain_count, @mutable scratch.tables.qualifications) ->
             InspectionStatus::UnsupportedShape,
-        !bodies_with_flow(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, graph_rows, graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_params, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, tail_edges, tail_callees, runtime_ids, block_transfers, flow_offsets, flow_targets, flow_order, flow_stack, flow_marks, flow_cursors, flow_reached, flow_parents, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
+        !bodies_with_flow(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @scratch.tables.evidence_rows[..], keys, @goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, graph_rows, graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_params, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, tail_edges, tail_callees, runtime_ids, block_transfers, flow_offsets, flow_targets, flow_order, flow_stack, flow_marks, flow_cursors, flow_reached, flow_parents, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
             InspectionStatus::UnsupportedShape,
         !|callbacks|::resolve(@scratch.graph, graph_rows, @scratch.summary, @machines[..], parameters, operations, arguments, @callable_descriptors[..module.counts.callable_descriptor_count], formals) ->
             InspectionStatus::UnsupportedShape,
@@ -3776,7 +3795,8 @@ machine bodies_with_flow(
     first_argument: u64
 ) -> bool8
     requires machine_index <= graph.count
-    terminates by graph.count - machine_index {
+    terminates by graph.count - machine_index
+{
     let pc: u64 = parameters.length;
     let oc: u64 = operations.length;
     transition {
@@ -4125,7 +4145,8 @@ machine bodies(
     first_argument: u64
 ) -> bool8
     requires machine_index <= graph.count
-    terminates by graph.count - machine_index {
+    terminates by graph.count - machine_index
+{
     let pc: u64 = parameters.length;
     let oc: u64 = operations.length;
     transition {
@@ -4351,7 +4372,8 @@ machine bind_transfer_seals(
         slot: u64
     ) -> bool8
         requires slot <= operations.length
-        terminates by operations.length - slot {
+        terminates by operations.length - slot
+    {
         transition slot == operations.length {
             true -> true,
             false -> {
@@ -4388,7 +4410,8 @@ machine bind_transfer_seals(
         slot: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             slot >= rows.length -> false,
@@ -4433,7 +4456,8 @@ machine bind_transfer_seals(
         slot: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             slot >= blocks.length -> false,
@@ -4472,7 +4496,8 @@ machine bind_transfer_seals(
         slot: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             slot >= rows.length -> false,
@@ -4517,7 +4542,8 @@ machine bind_operation_seals(
     operations: @mutable [|scalar|::ScalarOperation],
     index: u64
 ) -> bool8
-    requires index <= operations.length {
+    requires index <= operations.length
+{
     mutable expected: |integer|::Payload;
     bind_operation_seals_with_payload(section, keys, goals, work, owner, proofs, proof_rows, runtime_indices, rt_rows, operations, @mutable expected, index)
 }
@@ -4556,7 +4582,8 @@ machine bind_operation_seals_with_payload(
     index: u64
 ) -> bool8
     requires index <= operations.length
-    terminates by operations.length - index {
+    terminates by operations.length - index
+{
     transition index < operations.length {
         false -> true,
         true -> {
@@ -4793,7 +4820,8 @@ machine linked_slices(
     machine_index: u64
 ) -> bool8
     requires machine_index <= graph.count
-    terminates by graph.count - machine_index {
+    terminates by graph.count - machine_index
+{
     transition {
         machine_index == graph.count -> true,
         machine_index >= machines.length -> false,
@@ -4922,7 +4950,8 @@ machine linked_slices(
         caller_index: u64,
         hops: u64
     ) -> bool8
-        terminates by hops {
+        terminates by hops
+    {
         transition hops == 0 || caller_index >= machines.length {
             true -> false,
             false -> {
@@ -4969,7 +4998,8 @@ machine linked_slices(
             idx: u64
         ) -> u64
             requires idx <= machines.length
-            terminates by machines.length - idx {
+            terminates by machines.length - idx
+        {
             transition {
                 idx == machines.length -> machines.length,
                 machines[idx].id == wanted -> idx,
@@ -5005,7 +5035,8 @@ machine linked_heads_slices(
     owner: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> true,
         owner >= machines.length -> false,
@@ -5140,7 +5171,8 @@ machine check_calls_slices(
     ordinal: u64
 ) -> bool8
     requires operation_index <= caller.body.operation_count
-    terminates by caller.body.operation_count - operation_index {
+    terminates by caller.body.operation_count - operation_index
+{
     transition {
         operation_index == caller.body.operation_count -> {
             let caller_ok: bool8 = |inputs|::complete(@origins) && |transfers|::complete(@caller_ops[..], caller.body.operation_count) && |scalar|::proves_normal_bound_with_facts(
@@ -5795,7 +5827,8 @@ machine restore_saved_wrappers(
         saved: @SavedWrappers,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || remaining > saved.rows.length {
             true -> {},
             false -> {
@@ -5832,7 +5865,8 @@ machine call_rows_slices(
     index: u64
 ) -> bool8
     requires index <= graph_rows.length
-    terminates by graph_rows.length - index {
+    terminates by graph_rows.length - index
+{
     transition {
         index == graph.count -> |components|::find_in_slices(visits, open, discovered, open_count, graph, graph_rows, machines, heads, @ops[..]),
         index >= graph_rows.length || index >= machines.length || index >= formals.length -> false,
@@ -5882,7 +5916,8 @@ machine call_rows_slices(
         base: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             base >= heads.length -> false,
@@ -5916,7 +5951,8 @@ machine call_rows_slices(
         ordinal: u64
     ) -> bool8
         requires index <= ops.length
-        terminates by ops.length - index {
+        terminates by ops.length - index
+    {
         transition {
             index >= ops.length -> ordinal == row.call_count,
             !|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE ->
@@ -6026,7 +6062,8 @@ machine matching_parameters(
     parameter_index: u64
 ) -> bool8
     requires parameter_index <= count
-    terminates by count - parameter_index {
+    terminates by count - parameter_index
+{
     transition {
         parameter_index == count -> true,
         parameter_index >= types.length || parameter_index >= values.length -> false,

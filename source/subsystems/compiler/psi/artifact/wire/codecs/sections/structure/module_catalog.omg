@@ -1,26 +1,4 @@
-// Unified full-module TerminalModule wire catalog decoder chaining all 15
-// stages of `module_wire.rs` from byte 0 (`PSITERM\0`) through exact EOF
-// (`assembly_linear_disposals`):
-//   1. semantic_prefix (header, vocabulary marker, entry, identities)
-//   2. prelude_and_proof_scope (lines 184-193)
-//   3. structural_types (line 194)
-//   4. structural_referents (line 195)
-//   5. structural_domains (line 196)
-//   6. post_domain_service_reach (lines 197-199)
-//   7. access_and_calling (lines 200-207)
-//   8. provider_and_schema (lines 208-216)
-//   9. callables (line 217)
-//  10. proof_and_crash (lines 218-232)
-//  11. declaration_contracts (line 233)
-//  12. machines (line 234: body fields 1-12 + field 13 contract, strict machine_id order)
-//  13. layouts (lines 235-236: target_layout_applications + native_layouts)
-//  14. tail_applications (lines 237-243)
-//  15. exact EOF check (`next == bytes.length`)
-//
-// Zero `crashes?`, zero heap allocation, full rollback to zero counts and
-// original offset on any refusal, with `failed_section` pinpointing the exact
-// failing stage (`1..=15`).
-
+use codecs/sections/structure/expanded_module.omg as expanded;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
@@ -209,6 +187,9 @@ public const MAX_OPERATIONS: u64 = 49152;
 public const MAX_CALLING_POLICY_REQUESTS: u64 = 256;
 
 public data ModuleCatalogTables {
+    expanded: |expanded|::Storage;
+    proof_cursor: u64;
+    evidence_rows: [u8; 163840];
     dirty_scalar_invariant_limit: u64;
     qualifications: |prelude|::QualificationRows;
     proof_scope_start: u64;
@@ -252,7 +233,8 @@ machine clear_value_slot_owners(
     index: u64
 )
     requires index <= values.length
-    terminates by values.length - index {
+    terminates by values.length - index
+{
     transition index < values.length {
         true -> {
             values[index].owner = 0u64;
@@ -456,7 +438,8 @@ machine decode_machines_loop(
     values: @mutable [|evidence|::ValueSlot]
 ) -> u8
     requires machine_index <= machine_count && machine_count <= out_machines.length
-    terminates by machine_count - machine_index {
+    terminates by machine_count - machine_index
+{
     match machine_index == machine_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -714,7 +697,8 @@ machine decode_machines_catalog_with_values_body(
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot]
 ) -> MachinesCatalogResult
-    requires machine_count <= out_machines.length {
+    requires machine_count <= out_machines.length
+{
     let status: u8 = decode_machines_loop(
         reader,
         bytes,
@@ -784,7 +768,7 @@ machine decode_module_tail_stages(
         true -> failed_module_catalog(decl_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
         false -> {
             counts.declaration_contract_count = decl_contracts_result.contract_count;
-            let machines_offset: u64 = decl_contracts_result.next;
+            let machines_offset: u64 = tables.expanded.layout.machines;
             // Stage 12: machines (line 234)
             let machines_result: MachinesCatalogResult = decode_machines_catalog_with_values(
                 bytes,
@@ -805,7 +789,16 @@ machine decode_module_tail_stages(
                 goals,
                 @mutable tables.value_slots_scratch[..]
             );
-            decode_module_layout_and_tail_stages(bytes, origin_offset, machines_offset, tables, structural_types, native_layouts, counts, machines_result)
+            decode_module_layout_and_tail_stages(
+                bytes,
+                origin_offset,
+                decl_contracts_result.next,
+                tables,
+                structural_types,
+                native_layouts,
+                counts,
+                machines_result
+            )
         }
     }
 }
@@ -842,7 +835,7 @@ machine decode_module_tail_stages_in_tables(
         true -> failed_module_catalog(decl_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
         false -> {
             counts.declaration_contract_count = decl_contracts_result.contract_count;
-            let machines_offset: u64 = decl_contracts_result.next;
+            let machines_offset: u64 = tables.expanded.layout.machines;
             // Stage 12: machines (line 234)
             let machines_result: MachinesCatalogResult = decode_machines_catalog_with_values(
                 bytes,
@@ -863,7 +856,16 @@ machine decode_module_tail_stages_in_tables(
                 @mutable tables.goals_scratch[..],
                 @mutable tables.value_slots_scratch[..]
             );
-            decode_module_layout_and_tail_stages(bytes, origin_offset, machines_offset, tables, structural_types, native_layouts, counts, machines_result)
+            decode_module_layout_and_tail_stages(
+                bytes,
+                origin_offset,
+                decl_contracts_result.next,
+                tables,
+                structural_types,
+                native_layouts,
+                counts,
+                machines_result
+            )
         }
     }
 }
@@ -871,7 +873,7 @@ machine decode_module_tail_stages_in_tables(
 machine decode_module_layout_and_tail_stages(
     bytes: @[u8],
     origin_offset: u64,
-    machines_offset: u64,
+    layouts_offset: u64,
     tables: @mutable ModuleCatalogTables,
     structural_types: @[|structural|::StructuralRow],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
@@ -879,10 +881,10 @@ machine decode_module_layout_and_tail_stages(
     machines_result: MachinesCatalogResult
 ) -> ModuleCatalogResult {
     match machines_result.status != |codec|::CODEC_OK {
-        true -> failed_module_catalog(machines_result.status, SECTION_MACHINES, machines_offset, origin_offset),
+        true -> failed_module_catalog(machines_result.status, SECTION_MACHINES, tables.expanded.layout.machines, origin_offset),
         false -> {
             counts.machine_count = machines_result.machine_count;
-            let layouts_offset: u64 = machines_result.next;
+
             // Stage 13: target_layout_applications + native_layouts (lines 235-236)
             let layouts_result: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs_with_types(
                 bytes,
@@ -902,6 +904,7 @@ machine decode_module_layout_and_tail_stages(
                     let tail_result: |tail_apps|::TailApplicationCatalogsResult = |tail_apps|::decode_tail_application_catalogs(
                         bytes,
                         tail_offset,
+                        @mutable tables.proof_cursor,
                         @mutable tables.param_types_scratch[..]
                     );
                     match tail_result.status != |codec|::CODEC_OK {
@@ -917,14 +920,15 @@ machine decode_module_layout_and_tail_stages(
                             counts.package_site_count = tail_result.package_site_count;
                             counts.assembly_linear_disposal_count = tail_result.assembly_linear_disposal_count;
                             // Stage 15: exact EOF check
-                            match tail_result.next != bytes.length {
+                            match tail_result.next != tables.expanded.layout.proofs || tables.proof_cursor != tables.expanded.layout.machines
+                                    || machines_result.next != bytes.length {
                                 true -> failed_module_catalog(|codec|::CODEC_ERR_TRAILING_BYTES, SECTION_EOF, tail_result.next, origin_offset),
                                 false ->
                                     ModuleCatalogResult {
                                         status: |codec|::CODEC_OK,
                                         failed_section: SECTION_NONE,
                                         failed_offset: 0u64,
-                                        next: tail_result.next,
+                                        next: machines_result.next,
                                         counts: $counts
                                     }
                             }
@@ -1281,6 +1285,7 @@ machine decode_module_middle_stages_with_scratch(
                             let proof_result: |proof_crash|::ProofAndCrashCatalogsResult = |proof_crash|::index_proof_and_crash_catalogs(
                                 bytes,
                                 proof_offset,
+                                @mutable tables.proof_cursor,
                                 @mutable tables.path_scratch[..],
                                 scalar_invariants
                             );
@@ -1330,7 +1335,8 @@ machine clear_scalar_invariant_prefix(
 )
     requires index <= limit
     requires limit <= spans.length
-    terminates by limit - index {
+    terminates by limit - index
+{
     match index == limit {
         true -> {},
         false -> {
@@ -1346,7 +1352,8 @@ machine sift_down_u64(
     root_index: u64
 )
     requires heap_len <= values.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -1382,7 +1389,8 @@ machine build_u64_heap(
     remaining: u64
 )
     requires count <= values.length && remaining <= count
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -1398,7 +1406,8 @@ machine extract_u64_heap(
     heap_len: u64
 )
     requires heap_len <= values.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     transition heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -1435,7 +1444,8 @@ machine unique_nonempty_identities_inplace(
         index: u64
     ) -> bool8
         requires index <= values.length
-        terminates by values.length - index {
+        terminates by values.length - index
+    {
         transition {
             index == values.length -> true,
             values[index] == 0u64 -> false,
@@ -1486,7 +1496,8 @@ machine structural_catalog_error(
         index: u64
     ) -> u8
         requires index <= names.length
-        terminates by names.length - index {
+        terminates by names.length - index
+    {
         transition {
             index == names.length -> SECTION_NONE,
             index < type_count -> {
@@ -1538,7 +1549,8 @@ machine structural_reference_error(
         index: u64
     ) -> bool8
         requires index <= type_count && type_count <= structural_types.length
-        terminates by type_count - index {
+        terminates by type_count - index
+    {
         transition {
             index == type_count -> true,
             _ -> {
@@ -1569,7 +1581,8 @@ machine structural_reference_error(
         index: u64
     ) -> bool8
         requires index <= used.length
-        terminates by used.length - index {
+        terminates by used.length - index
+    {
         transition {
             index == used.length -> true,
             !used[index] -> false,
@@ -1587,7 +1600,8 @@ machine structural_reference_error(
         start: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         let half: u64 = remaining / 2;
         let middle: u64 = start +% half;
         transition half < remaining && middle >= start {
@@ -1637,7 +1651,8 @@ machine valid_declaration_names(
         index: u64
     ) -> bool8
         requires index <= names.length
-        terminates by names.length - index {
+        terminates by names.length - index
+    {
         transition {
             index == names.length -> true,
             section == SECTION_STRUCTURAL_DOMAINS && index < structural_domains.length -> {
@@ -1984,7 +1999,8 @@ machine index_byte_domains(
     domains: @[|domains|::StructuralDomainRow],
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         type_count > types.length || remaining > domains.length -> false,
         remaining == 0 -> true,
@@ -2084,9 +2100,11 @@ machine decode_module_prefix_and_middle_with_scratch(
             },
         false -> {
             // Stage 2: prelude_and_proof_scope (lines 184-193)
+            tables.proof_cursor = tables.expanded.layout.proofs;
             let prelude_result: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
                 bytes,
                 first_table_offset,
+                @mutable tables.proof_cursor,
                 identity_count,
                 @mutable tables.param_types_scratch[..]
             );
@@ -2392,7 +2410,8 @@ public machine retained_machine_index(
         index: u64
     ) -> u64
         requires index <= machines.length
-        terminates by machines.length - index {
+        terminates by machines.length - index
+    {
         transition {
             index == machines.length -> machines.length,
             machines[index].body.machine_id == id -> index,
@@ -2449,14 +2468,16 @@ public machine decode_semantic_module(
         true -> failed_semantic_module(|codec|::CODEC_ERR_INPUT_TOO_LARGE, SECTION_SEMANTIC_PREFIX, 0u64),
         false -> {
             mutable work: |loading|::LoadAccount = account_open.account;
-            let prefix_result: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(bytes, identity_slots, @mutable work);
+            mutable storage: |expanded|::Storage;
+            let prefix_result: |prefix|::PrefixResult = |expanded|::open(bytes, @mutable storage, identity_slots, @mutable work);
             match prefix_result {
                 |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } -> {
-                    let catalog_result: ModuleCatalogResult = match identity_count > identity_slots.length || identity_count > identity_slots.length - identity_count {
+                    let catalog_result: ModuleCatalogResult = match identity_count > identity_slots.length || identity_count > identity_slots.length - identity_count
+                            || storage.layout.length > storage.bytes.length || !|expanded|::retain(@mutable tables.expanded, @storage) {
                         true -> failed_module_catalog(|codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED, SECTION_SEMANTIC_PREFIX, 0, 0),
                         false ->
                             decode_module_catalog(
-                                bytes,
+                                @storage.bytes[..storage.layout.length],
                                 next,
                                 @mutable identity_slots[identity_count..identity_count + identity_count],
                                 tables,
@@ -2490,7 +2511,7 @@ public machine decode_semantic_module(
                                 identity_count: identity_count,
                                 identity_start: identity_start,
                                 first_table_offset: next,
-                                next: catalog_result.next,
+                                next: bytes.length,
                                 counts: catalog_result.counts
                             }
                     }
@@ -2511,4 +2532,10 @@ public machine decode_semantic_module(
             }
         }
     }
+}
+
+public machine semantic<'catalog>(
+    tables: @'catalog ModuleCatalogTables
+) -> @'catalog [u8] {
+    |expanded|::semantic(@tables.expanded)
 }

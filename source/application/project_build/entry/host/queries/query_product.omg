@@ -70,7 +70,7 @@ machine observes(
     transition {
         start > artifact.length || length > artifact.length - start -> false,
         names.length != vm.waiting.summary.identity_count || count > st_rows.length -> false,
-        _ -> matches(source, host.registrations.owner.activation_id, host.receiver_type, root, @artifact[start..start + length], names, @st_rows[..count], vm)
+        _ -> matches(source, host.registrations.owner.activation_id, host.receiver_type, root, |catalog|::semantic(tables), names, @st_rows[..count], vm)
     }
 }
 

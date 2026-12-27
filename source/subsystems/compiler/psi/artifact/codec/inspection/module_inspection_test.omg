@@ -1,3 +1,4 @@
+use codec_test.omg as fixtures330;
 // End-to-end positive and negative-twin tests for `module_inspection.omg`:
 // 1. Non-scalar populated published and unpublished v4 modules (structural types, referents,
 //    domains, service parent graph, root reach, service schema, program entry
@@ -145,7 +146,8 @@ public data ModuleInspectionTestBufs {
 public data ModuleInspectionTestFn = machine(bufs: @mutable ModuleInspectionTestBufs) crashes? Trap;
 
 public machine with_module_inspection_bufs<const Test: ModuleInspectionTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ModuleInspectionTestBufs;
     Test(@mutable bufs);
 }
@@ -191,7 +193,8 @@ machine require_ok(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -244,7 +247,8 @@ machine put_u8(
     target: @mutable [u8],
     value: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_u8(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -253,7 +257,8 @@ machine put_bool(
     target: @mutable [u8],
     value: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -262,7 +267,8 @@ machine put_u32(
     target: @mutable [u8],
     value: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_u32(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -271,7 +277,8 @@ machine put_id(
     target: @mutable [u8],
     value: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_id(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -280,7 +287,8 @@ machine put_bytes(
     target: @mutable [u8],
     raw: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_bytes(writer, target, raw) == |codec|::CODEC_OK);
 }
 
@@ -289,7 +297,8 @@ machine put_string(
     target: @mutable [u8],
     text: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_string(writer, target, text) == |codec|::CODEC_OK);
 }
 
@@ -299,7 +308,8 @@ machine put_zero_u32_list(
     remaining_lists: u64
 )
     terminates by remaining_lists
-    crashes? Trap {
+    crashes? Trap
+{
     transition remaining_lists == 0u64 {
         true -> {},
         false -> {
@@ -315,7 +325,8 @@ machine put_domain(
     id: u64,
     identity: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     put_id(writer, target, id);
     put_id(writer, target, id);
     put_bool(writer, target, false);
@@ -333,7 +344,8 @@ machine put_minimal_machine_contract(
     with_declaration: bool8,
     parameter_sign: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     put_id(writer, target, contract_id); // 1. id
     put_bool(writer, target, with_declaration); // 2. declaration
     match with_declaration {
@@ -388,7 +400,8 @@ machine put_parameter(
     target: @mutable [u8],
     sign: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     put_id(writer, target, 1);
     put_u8(writer, target, 2);
     put_u8(writer, target, sign);
@@ -403,7 +416,8 @@ machine put_safety_op(
     obligation_id: u64,
     safety_tag: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     put_id(writer, target, op_id); // operation_id
     put_u8(writer, target, 0u8); // optional reach
     put_u8(writer, target, 0u8); // optional contract
@@ -432,7 +446,8 @@ machine put_machine_body(
     machine_id: u64,
     spec: SemanticBuildSpec
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let safety_op_count: u8 = spec.safety_op_count;
     let safety_tag: u8 = spec.safety_tag;
     put_id(writer, target, machine_id);
@@ -488,7 +503,8 @@ machine build_non_scalar_semantic(
     spec: SemanticBuildSpec
 ) -> u64
     ensures result <= 4096u64
-    crashes? Trap {
+    crashes? Trap
+{
     let identity_text: @[u8] = "mainServiceAAddressBorrowEntryDeclEntryApp";
     mutable live_identities: [|prefix|::IdentitySlot; 6];
     live_identities[0u64] = |prefix|::IdentitySlot { start: 0u64, end: 4u64 }; // 1: "main"
@@ -497,19 +513,11 @@ machine build_non_scalar_semantic(
     live_identities[3u64] = |prefix|::IdentitySlot { start: 19u64, end: 25u64 }; // 4: "Borrow"
     live_identities[4u64] = |prefix|::IdentitySlot { start: 25u64, end: 34u64 }; // 5: "EntryDecl"
     live_identities[5u64] = |prefix|::IdentitySlot { start: 34u64, end: 42u64 }; // 6: "EntryApp"
-    let prefix_write: |bytes|::WriteResult = |prefix|::encode_semantic_prefix(
-        target,
-        |prefix|::CallableEntry::Machine { id: spec.entry_machine_id },
-        identity_text,
-        @live_identities[..]
-    );
+    let prefix_write: |bytes|::WriteResult = |prefix|::write_identity_table(target, identity_text, @live_identities[..]);
     require_ok(prefix_write.ok);
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     writer.offset = prefix_write.next_pos;
-
-    // Stage 2: prelude_and_proof_scope with folded_constants target present
-    put_zero_u32_list(@mutable writer, target, 5u64);
-    put_zero_u32_list(@mutable writer, target, 2u64);
+    require_ok(|prefix|::write_entry(target, @mutable writer, |prefix|::CallableEntry::Machine { id: spec.entry_machine_id }));
     put_zero_u32_list(@mutable writer, target, 8u64);
     put_zero_u32_list(@mutable writer, target, 3u64);
     put_bool(@mutable writer, target, true);
@@ -597,12 +605,19 @@ machine build_non_scalar_semantic(
     // Stage 9: callables (5 empty lists)
     put_zero_u32_list(@mutable writer, target, 5u64);
     // Stage 10: proof_and_crash (15 empty lists)
-    put_zero_u32_list(@mutable writer, target, 15u64);
+    put_zero_u32_list(@mutable writer, target, 6u64);
 
     // Stage 11: declaration_contracts (1 contract id=10)
     put_u32(@mutable writer, target, 1u32);
     put_minimal_machine_contract(@mutable writer, target, 10u64, false, 0);
 
+    put_zero_u32_list(@mutable writer, target, 10);
+    let proofs: u64 = writer.offset;
+    put_zero_u32_list(@mutable writer, target, 16);
+    put_u32(@mutable writer, target, 1);
+    put_id(@mutable writer, target, 1);
+    put_id(@mutable writer, target, 5);
+    let machines: u64 = writer.offset;
     // Stage 12: machines (machine 1 has checked declaration; machine 2 is minimal)
     put_u32(@mutable writer, target, 2u32);
     put_machine_body(@mutable writer, target, 1u64, spec);
@@ -610,21 +625,7 @@ machine build_non_scalar_semantic(
     put_machine_body(@mutable writer, target, 2u64, SemanticBuildSpec { .. });
     put_minimal_machine_contract(@mutable writer, target, 200u64, false, 0);
 
-    // Stage 13: layouts (0 target, 0 native)
-    put_zero_u32_list(@mutable writer, target, 2u64);
-
-    // Stage 14: tail_applications (1 assembly_linear_disposal)
-    put_zero_u32_list(@mutable writer, target, 8u64);
-    put_u32(@mutable writer, target, 1u32);
-    put_id(@mutable writer, target, 1u64);
-    put_id(@mutable writer, target, 5u64);
-
-    transition writer.offset <= 4096u64 {
-        true -> writer.offset,
-        false -> {
-            crash Trap;
-        }
-    }
+    |fixtures330|::pack_fixture(target, prefix_write.next_pos, proofs, machines, writer.offset)
 }
 
 machine build_publication_metadata(
@@ -632,7 +633,8 @@ machine build_publication_metadata(
     include_entry_owner: bool8
 ) -> u64
     ensures result <= 1024u64
-    crashes? Trap {
+    crashes? Trap
+{
     |publication|::pub_init(@mutable bufs.metadata, false);
     let zero_span: |st|::SourceSpan = |st|::SourceSpan {
         source_id: |st|::source_id_new(0u64),
@@ -672,7 +674,8 @@ machine write_sealed_entry(
     corrupt_proof_payload: bool8
 )
     requires start <= 430u64
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], start, owner).ok);
     require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], start + 8u64, obligation).ok);
     // Truth goal + 0 assumptions + 0 axioms (13 bytes)
@@ -697,7 +700,8 @@ machine write_integer_seal(
     ev: EvidenceSpec
 ) -> u64
     ensures result <= 1024
-    crashes? Trap {
+    crashes? Trap
+{
     mutable payload: |integer|::Payload;
     let ty: |scalar|::ScalarType = |scalar|::unsigned_type(32);
     let lhs: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 23, .. };
@@ -726,11 +730,12 @@ machine build_evidence_section(
     ev: EvidenceSpec
 ) -> u64
     ensures result <= 1024u64
-    crashes? Trap {
+    crashes? Trap
+{
     match !ev.has_evidence {
         true -> 0u64,
         false -> {
-            require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 0u64, "PSIOEVD\0\x01\0\x8f\0").ok);
+            require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 0u64, "PSIOEVD\0\x02\0\x8f\0").ok);
             require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 12u64, @fp[..]).ok);
             require_ok(|bytes|::write_u32(@mutable bufs.evidence_buf[..], 44u64, ev.seal_count).ok);
             match {
@@ -762,7 +767,8 @@ machine wrap_artifact(
 ) -> u64
     requires sem_len <= 4096u64
     ensures result <= 8192u64
-    crashes? Trap {
+    crashes? Trap
+{
     |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
     |de|::dde_bytes(@mutable bufs.enc, @bufs.semantic[0u64..sem_len]);
     let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
@@ -775,7 +781,8 @@ machine wrap_artifact(
     let pub_len: u64 = match has_publication {
         true -> {
             let meta_len: u64 = build_publication_metadata(bufs, include_entry_owner);
-            let ev_len: u64 = build_evidence_section(bufs, fp, ev);
+            let rows_end: u64 = build_evidence_section(bufs, fp, ev);
+            let ev_len: u64 = |fixtures330|::pack_seals(@mutable bufs.evidence_buf[..], rows_end);
             let pub_enc: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(
                 @bufs.pub_meta_buf[0u64..meta_len],
                 ev.has_evidence,
@@ -825,7 +832,8 @@ machine inspect_default(
     bufs: @mutable ModuleInspectionTestBufs,
     art_len: u64
 ) -> |mi|::ModuleInspection
-    requires art_len <= 8192u64 {
+    requires art_len <= 8192u64
+{
     mi_read_test(
         @bufs.artifact[0u64..art_len],
         |cm|::default_load_limits(),
@@ -874,7 +882,8 @@ machine no_seals_evidence(
 machine verify_populated_counts(
     counts: @|catalog|::ModuleSectionCounts
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(counts.folded_constant_has_target);
     require_ok(counts.structural_type_count == 3u64);
     require_ok(counts.structural_referent_count == 1u64);
@@ -893,7 +902,8 @@ public machine test_module_inspection_non_scalar_populated(
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base_spec: SemanticBuildSpec = SemanticBuildSpec {
         entry_machine_id: 1u64,
         service_cycle: false,
@@ -938,9 +948,9 @@ public machine test_module_inspection_non_scalar_populated(
             require_ok(bufs.slices.machines[0u64].contract.has_declaration);
             require_ok(bufs.slices.machines[1u64].body.machine_id == 2u64 && bufs.slices.machines[1u64].contract.contract_id == 200u64);
             let slot_main: |prefix|::IdentitySlot = |mi|::identity_slot(@bufs.identities[..], summary.identity_count, 1u32);
-            require_ok(slot_main.start == 34u64 && slot_main.end == 38u64);
+            require_ok(slot_main.start == 12 && slot_main.end == 16);
             let slot_decl: |prefix|::IdentitySlot = |mi|::identity_slot(@bufs.identities[..], summary.identity_count, 5u32);
-            require_ok(slot_decl.start == 75u64 && slot_decl.end == 84u64);
+            require_ok(slot_decl.start == 53 && slot_decl.end == 62);
             let slot_oob: |prefix|::IdentitySlot = |mi|::identity_slot(@bufs.identities[..], summary.identity_count, 99u32);
             require_ok(slot_oob.start == 0u64 && slot_oob.end == 0u64);
         },
@@ -980,7 +990,7 @@ public machine test_module_inspection_non_scalar_populated(
     match v4_dec.status == |env|::ENV_OK && sem_l > 0u64 && sem_s <= v4_len && sem_l <= v4_len - sem_s {
         true -> {
             let sem_end: u64 = sem_s + sem_l;
-            let sem_flip: u64 = sem_end - 1u64;
+            let sem_flip: u64 = sem_s +| 25;
             match sem_flip < 8192u64 {
                 true -> {
                     bufs.artifact[sem_flip] = bufs.artifact[sem_flip] ^ 1u8;
@@ -1022,26 +1032,12 @@ public machine test_module_inspection_non_scalar_populated(
         }
     );
 
-    // Negative twin: trailing byte in re-bound semantic payload -> InvalidCatalog(CODEC_ERR_TRAILING_BYTES, SECTION_EOF).
+    // Framing rejects unconsumed bytes and missing operation pages.
     bufs.semantic[sem_len] = 0xAAu8;
     let trail_len: u64 = wrap_artifact(bufs, sem_len + 1u64, false, true, true, no_seals_evidence());
-    require_ok(
-        match inspect_default(bufs, trail_len) {
-            |mi|::ModuleInspection::InvalidCatalog { status, failed_section, failed_offset } ->
-                status == |codec|::CODEC_ERR_TRAILING_BYTES && failed_section == |catalog|::SECTION_EOF && failed_offset == sem_len,
-            _ -> false
-        }
-    );
-
-    // Negative twin: truncated re-bound semantic payload -> InvalidCatalog(CODEC_ERR_UNEXPECTED_END).
+    require_ok(is_record_refusal(inspect_default(bufs, trail_len), REFUSAL_INVALID_SEMANTIC_PREFIX));
     let trunc_len: u64 = wrap_artifact(bufs, sem_len - 5u64, false, true, true, no_seals_evidence());
-    require_ok(
-        match inspect_default(bufs, trunc_len) {
-            |mi|::ModuleInspection::InvalidCatalog { status, failed_section, failed_offset } ->
-                status == |codec|::CODEC_ERR_UNEXPECTED_END && failed_section == |catalog|::SECTION_TAIL_APPLICATIONS && failed_offset < sem_len,
-            _ -> false
-        }
-    );
+    require_ok(is_record_refusal(inspect_default(bufs, trunc_len), REFUSAL_INVALID_SEMANTIC_PREFIX));
 
     // Negative twin: service parent cycle -> InvalidDeclarations.
     let cycle_spec: SemanticBuildSpec = SemanticBuildSpec {
@@ -1091,16 +1087,48 @@ public machine test_module_inspection_non_scalar_populated(
 
 // Both seals have valid fingerprints and claim machine 1, obligation 101.
 // Only the first goal actually names the right operand in that operation.
-public machine test_integer_seal_must_match_the_site(
+public machine test_integer_seal_matches_divide_site(
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
-    check(bufs, |op|::OP_EXACT_INTEGER_DIVIDE);
-    check(bufs, |op|::OP_EXACT_INTEGER_ADD);
-    check(bufs, |op|::OP_EXACT_INTEGER_SHIFT_LEFT);
-    check(bufs, |op|::OP_EXACT_INTEGER_SHIFT_RIGHT);
+    crashes? Trap
+{
+    check_integer_site(bufs, |op|::OP_EXACT_INTEGER_DIVIDE);
+}
 
+public machine test_integer_seal_matches_add_site(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    check_integer_site(bufs, |op|::OP_EXACT_INTEGER_ADD);
+}
+
+public machine test_integer_seal_matches_shift_left_site(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    check_integer_site(bufs, |op|::OP_EXACT_INTEGER_SHIFT_LEFT);
+}
+
+public machine test_integer_seal_matches_shift_right_site(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    check_integer_site(bufs, |op|::OP_EXACT_INTEGER_SHIFT_RIGHT);
+}
+
+public machine test_truth_seal_requires_the_exact_input_declaration(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
     // An identity cast and a u5 count on u32 both have the Truth
     // goal. Change only the input declaration and the seal no longer fits.
     let truth: EvidenceSpec = EvidenceSpec {
@@ -1127,77 +1155,80 @@ public machine test_integer_seal_must_match_the_site(
     expect_declaration(bufs, spec, truth, true);
     spec.safety_tag = |op|::OP_EXACT_INTEGER_SHIFT_LEFT;
     expect_declaration(bufs, spec, truth, false);
+}
 
-    machine check(
-        bufs: @mutable ModuleInspectionTestBufs,
-        operation: u8
-    )
-        crashes? Trap {
-        mutable spec: SemanticBuildSpec = SemanticBuildSpec {
-            entry_machine_id: 1,
-            safety_op_count: 1,
-            safety_tag: operation,
-            parameter_sign: 2,
-            ..
-        };
-        let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
-        require_ok(sem_len <= bufs.semantic.length);
-        mutable ev: EvidenceSpec = EvidenceSpec {
-            has_evidence: true,
-            seal_count: 1,
-            owner0: 1,
-            obligation0: 101,
-            integer_op: operation,
-            integer_rhs: 3,
-            ..
-        };
-        let valid: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
-        require_ok(valid <= bufs.artifact.length);
-        require_ok(inspect_default(bufs, valid) in |mi|::ModuleInspection::Module);
-        ev.integer_rhs = 2;
-        let other: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
-        require_ok(other == valid && other <= bufs.artifact.length);
-        require_ok(is_record_refusal(inspect_default(bufs, other), REFUSAL_INVALID_EVIDENCE));
-        mutable dummy_machines: [|si|::MachineSummary; 4];
-        match |si|::read_with_arguments(
-                @bufs.artifact[..other],
-                |cm|::default_load_limits(),
-                @mutable dummy_machines[..],
-                @mutable bufs.scalar_params[..],
-                @mutable bufs.scalar_ops[..],
-                @mutable bufs.scalar_arguments[..]
-            ) {
-            |si|::Inspection::RecordRefusal { reason } -> require_ok(reason in |records|::InspectionRecords::InvalidEvidence),
-            _ -> require_ok(false)
-        };
-        // Hold the seal, operation, IDs and result type fixed. The left
-        // operand must have exactly one u32 declaration in this machine.
-        ev.integer_rhs = 3;
-        spec.parameter_sign = 1;
-        expect_declaration(bufs, spec, ev, false);
-        spec.parameter_sign = 0;
-        expect_declaration(bufs, spec, ev, false);
-        spec.block_parameter = true;
-        expect_declaration(bufs, spec, ev, true);
-        spec.parameter_sign = 2;
-        expect_declaration(bufs, spec, ev, false);
-    }
+machine check_integer_site(
+    bufs: @mutable ModuleInspectionTestBufs,
+    operation: u8
+)
+    crashes? Trap
+{
+    mutable spec: SemanticBuildSpec = SemanticBuildSpec {
+        entry_machine_id: 1,
+        safety_op_count: 1,
+        safety_tag: operation,
+        parameter_sign: 2,
+        ..
+    };
+    let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
+    require_ok(sem_len <= bufs.semantic.length);
+    mutable ev: EvidenceSpec = EvidenceSpec {
+        has_evidence: true,
+        seal_count: 1,
+        owner0: 1,
+        obligation0: 101,
+        integer_op: operation,
+        integer_rhs: 3,
+        ..
+    };
+    let valid: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
+    require_ok(valid <= bufs.artifact.length);
+    require_ok(inspect_default(bufs, valid) in |mi|::ModuleInspection::Module);
+    ev.integer_rhs = 2;
+    let other: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
+    // The packed length can change with the sealed operand.
+    require_ok(other > 0 && other <= bufs.artifact.length);
+    require_ok(is_record_refusal(inspect_default(bufs, other), REFUSAL_INVALID_EVIDENCE));
+    mutable dummy_machines: [|si|::MachineSummary; 4];
+    match |si|::read_with_arguments(
+            @bufs.artifact[..other],
+            |cm|::default_load_limits(),
+            @mutable dummy_machines[..],
+            @mutable bufs.scalar_params[..],
+            @mutable bufs.scalar_ops[..],
+            @mutable bufs.scalar_arguments[..]
+        ) {
+        |si|::Inspection::RecordRefusal { reason } -> require_ok(reason in |records|::InspectionRecords::InvalidEvidence),
+        _ -> require_ok(false)
+    };
+    // Hold the seal, operation, IDs and result type fixed. The left
+    // operand must have exactly one u32 declaration in this machine.
+    ev.integer_rhs = 3;
+    spec.parameter_sign = 1;
+    expect_declaration(bufs, spec, ev, false);
+    spec.parameter_sign = 0;
+    expect_declaration(bufs, spec, ev, false);
+    spec.block_parameter = true;
+    expect_declaration(bufs, spec, ev, true);
+    spec.parameter_sign = 2;
+    expect_declaration(bufs, spec, ev, false);
+}
 
-    machine expect_declaration(
-        bufs: @mutable ModuleInspectionTestBufs,
-        spec: SemanticBuildSpec,
-        evidence: EvidenceSpec,
-        valid: bool8
-    )
-        crashes? Trap {
-        let length: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
-        require_ok(length <= bufs.semantic.length);
-        let size: u64 = wrap_artifact(bufs, length, false, true, true, evidence);
-        require_ok(size <= bufs.artifact.length);
-        transition valid {
-            true -> require_ok(inspect_default(bufs, size) in |mi|::ModuleInspection::Module),
-            false -> require_ok(is_record_refusal(inspect_default(bufs, size), REFUSAL_INVALID_EVIDENCE))
-        }
+machine expect_declaration(
+    bufs: @mutable ModuleInspectionTestBufs,
+    spec: SemanticBuildSpec,
+    evidence: EvidenceSpec,
+    valid: bool8
+)
+    crashes? Trap
+{
+    let length: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
+    require_ok(length <= bufs.semantic.length);
+    let size: u64 = wrap_artifact(bufs, length, false, true, true, evidence);
+    require_ok(size <= bufs.artifact.length);
+    transition valid {
+        true -> require_ok(inspect_default(bufs, size) in |mi|::ModuleInspection::Module),
+        false -> require_ok(is_record_refusal(inspect_default(bufs, size), REFUSAL_INVALID_EVIDENCE))
     }
 }
 
@@ -1207,9 +1238,10 @@ machine flip_evidence_byte(
     offset: u64
 )
     requires ev_start <= artifact.length
-    requires 130u64 <= artifact.length - ev_start
-    requires offset < 130u64 {
-    let ev: @mutable [u8] = @mutable artifact[ev_start..ev_start + 130u64];
+    requires 131u64 <= artifact.length - ev_start
+    requires offset < 131u64
+{
+    let ev: @mutable [u8] = @mutable artifact[ev_start..ev_start + 131u64];
     ev[offset] = ev[offset] ^ 1u8;
 }
 
@@ -1217,7 +1249,8 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sealed_spec: SemanticBuildSpec = SemanticBuildSpec {
         entry_machine_id: 1u64,
         service_cycle: false,
@@ -1374,12 +1407,12 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
     // Negative twins on the in-place evidence section of the sealed artifact.
     let dec: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
     let ev_start: u64 = dec.slices.pub_evidence_start;
-    match dec.status == |env|::ENV_OK && dec.slices.has_pub_evidence && dec.slices.pub_evidence_len == 130u64 && ev_start <= art_len && 130u64 <= art_len - ev_start {
+    match dec.status == |env|::ENV_OK && dec.slices.has_pub_evidence && dec.slices.pub_evidence_len == 131u64 && ev_start <= art_len && 131u64 <= art_len - ev_start {
         true -> {
             // Corrupted seal BLAKE3 digest -> InvalidEvidence.
-            flip_evidence_byte(@mutable bufs.artifact[..art_len], ev_start, 98u64);
+            flip_evidence_byte(@mutable bufs.artifact[..art_len], ev_start, 99u64);
             require_ok(is_record_refusal(inspect_default(bufs, art_len), REFUSAL_INVALID_EVIDENCE));
-            flip_evidence_byte(@mutable bufs.artifact[..art_len], ev_start, 98u64);
+            flip_evidence_byte(@mutable bufs.artifact[..art_len], ev_start, 99u64);
 
             // Corrupted module fingerprint in PSIOEVD\0 -> InvalidEvidence.
             flip_evidence_byte(@mutable bufs.artifact[..art_len], ev_start, 12u64);
@@ -1477,7 +1510,8 @@ public machine test_inspection_preserves_the_first_envelope_refusal(
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: @[u8] = "";
     let encoded: |env|::EnvelopeEncodeResult = |env|::envelope_encode(empty, empty, false, empty, false, empty, @mutable bufs.artifact[..]);
     require_ok(encoded.status == |env|::ENV_OK && encoded.written == 35u64);
@@ -1509,7 +1543,8 @@ public machine test_inspection_preserves_the_first_envelope_refusal(
         length: u64
     ) -> |records|::EnvelopeError
         requires length <= 8192u64
-        crashes? Trap {
+        crashes? Trap
+    {
         match inspect_default(buffers, length) {
             |mi|::ModuleInspection::RecordRefusal { reason } ->
                 match reason {
@@ -1529,7 +1564,8 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     |publication|::pub_init(@mutable bufs.metadata, false);
 
@@ -1643,7 +1679,8 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
         index: u64
     )
         requires index <= 20u64 && 20u64 <= calling_policy_requests.length
-        terminates by 20u64 - index {
+        terminates by 20u64 - index
+    {
         transition index < 20u64 {
             false -> {},
             true -> {
@@ -1664,7 +1701,8 @@ public machine test_provider_signatures_bind_types_and_positions_across_local_id
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter;
     let boundary: u64 = writer.offset;
     put_u32(@mutable writer, @mutable bufs.semantic[..], 1);
@@ -1721,7 +1759,8 @@ public machine test_provider_signatures_bind_types_and_positions_across_local_id
         at: u64,
         replacement: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         transition at < bufs.semantic.length {
             false -> {
                 crash Trap;
@@ -1742,7 +1781,8 @@ public machine test_provider_signatures_bind_types_and_positions_across_local_id
         place: u64,
         storage: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         put_u32(writer, out, 1);
         put_id(writer, out, place);
         put_u32(writer, out, 0);
@@ -1759,7 +1799,8 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter;
     candidate(@mutable writer, @mutable bufs.semantic[..]);
     let read: |providers|::CatalogResult = |providers|::decode_provider_candidate_catalog(@bufs.semantic[..], 0, @mutable bufs.tables.provider_candidates[..]);
@@ -1832,7 +1873,8 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
         writer: @mutable |wire|::WireWriter,
         out: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         put_u32(writer, out, 1);
         put_id(writer, out, 19);
         put_u32(writer, out, 1);
@@ -1870,7 +1912,8 @@ public machine test_selected_provider_requires_unique_schema_target_and_exact_cu
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     counts.service_schema_count = 1;
     counts.provider_selection_count = 1;
@@ -1962,7 +2005,8 @@ public machine test_callable_rows_resolve_against_live_names_and_declarations(
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     counts.callable_contract_count = 1;
     counts.machine_envelope_count = 2;
@@ -2025,7 +2069,8 @@ public machine test_boundary_service_references_use_the_live_inventory(
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     counts.boundary_machine_count = 1;
     counts.service_count = 2;
@@ -2097,7 +2142,8 @@ public machine test_invocation_positions_follow_the_complete_signature(
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     counts.machine_count = 1;
     counts.machine_envelope_count = 1;
@@ -2188,7 +2234,8 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
     bufs: @mutable ModuleInspectionTestBufs
 )
     satisfies ModuleInspectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     counts.callable_contract_count = 1;
     counts.callable_descriptor_count = 2;
@@ -2280,7 +2327,8 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
         stop: u64
     )
         terminates by count
-        crashes? Trap {
+        crashes? Trap
+    {
         transition {
             count <= stop -> {},
             _ -> {

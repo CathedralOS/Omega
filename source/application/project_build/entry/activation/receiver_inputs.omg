@@ -268,7 +268,8 @@ public machine invoke_compiled_build(
     product_text: @mutable [u8]
 ) -> Invocation
     reaches |os_vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let install_code: u8 = |installed|::install_reason(companion, selected, @fingerprint, session, buffers);
     transition install_code == 0u8 {
         false -> Invocation::InvalidPublication { reason: install_code },
@@ -313,7 +314,8 @@ machine launch(
     product_text: @mutable [u8]
 ) -> Invocation
     reaches |os_vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     match |engine|::prepare_bound_record(artifact, fingerprint, selected, identities, declaration_scratch, metadata, tables, @mutable buffers.catalog_bufs, vm) {
         |engine|::RecordPreparation::Stopped { event } ->
             match event {
@@ -336,7 +338,7 @@ machine launch(
                 _ -> {
                     session.program = summary.identity;
                     session.work_budget = work_budget;
-                    let semantic: @[u8] = @artifact[start..start + size];
+                    let semantic: @[u8] = |catalog|::semantic(tables);
                     let receiver: u64 = receiver_type(semantic, @m_rows[..count], selected);
                     mutable initial: InitialRecord = InitialRecord { .. };
                     let supplied: |arguments|::InitialValues = initial_contents(
@@ -442,7 +444,8 @@ machine launch_advance(
     product_text: @mutable [u8]
 ) -> Invocation
     reaches |os_vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let calls_resume: @[|requests|::Site] = |db|::as_slice::<|requests|::Site>(@buffers.calls);
     transition request_count > calls_resume.length {
         true -> Invocation::InvalidReceiver,
@@ -472,7 +475,8 @@ machine advance(
     product_text: @mutable [u8]
 ) -> Invocation
     reaches |os_vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let count: u64 = session.call_count;
     let start: u64 = summary.sections.semantic_start;
     let length: u64 = summary.sections.semantic_len;
@@ -486,7 +490,7 @@ machine advance(
             Invocation::InvalidPublication { reason: 24u8 },
         count > calls_view.length || receiver == 0 -> Invocation::InvalidReceiver,
         _ -> {
-            let semantic: @[u8] = @artifact[start..start + length];
+            let semantic: @[u8] = |catalog|::semantic(tables);
             let result: |engine|::RecordStart = |selections|::drive_session(
                 companion,
                 @buffers.published_names.services,
@@ -651,7 +655,8 @@ public machine after_query(
     product_text: @mutable [u8]
 ) -> Invocation
     reaches |os_vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let consumed: bool8 = match next {
         |engine|::RecordStart::Requested { call } -> vm.waiting.call.available && call.serial == vm.waiting.serial && call.serial > serial,
         |engine|::RecordStart::Finished { .. } -> !vm.waiting.call.available && vm.waiting.serial == serial

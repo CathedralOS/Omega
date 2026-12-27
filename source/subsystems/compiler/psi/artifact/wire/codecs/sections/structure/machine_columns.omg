@@ -1,0 +1,404 @@
+// The digest form nests children at the count field. The wire form leaves
+// the count in its parent and concatenates children in encounter order.
+use {psi_declaration_encoding}/wire.omg as fields;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_packed_tables}/operations.omg;
+use codecs/sections/structure/machine_body/body_fields.omg as body;
+use codecs/sections/structure/machine_body/terminators_and_exit.omg as exits;
+use codecs/sections/structure/machine_body_catalog.omg as catalog;
+use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use codecs/values/semantic_prefix.omg as prefix;
+use verification/operation_evidence.omg as evidence;
+
+public data Rows [copy] {
+    valid: bool8;
+    machines: u64;
+    blocks: u64;
+    operations: u64;
+}
+
+// All three spans are caller-owned and bounded by the active module.
+// On success each length is exact, including the leading machine count.
+public machine split(
+    input: @[u8],
+    machines: @mutable [u8],
+    blocks: @mutable [u8],
+    rows: @mutable [u8]
+) -> Rows {
+    mutable source: |fields|::WireReader;
+    mutable parents: |fields|::WireWriter;
+    mutable children: |fields|::WireWriter;
+    mutable leaves: |fields|::WireWriter;
+    let count: |fields|::ReadU32Result = |fields|::read_u32(@mutable source, input);
+    transition {
+        count.status != |err|::CODEC_OK || |fields|::write_u32(@mutable parents, machines, count.value) != |err|::CODEC_OK -> Rows { .. },
+        !split_machines(input, @mutable source, machines, @mutable parents, blocks, @mutable children, rows, @mutable leaves, count.value as u64, 0) || source.offset != input.length ->
+            Rows { .. },
+        _ -> Rows {
+                valid: true,
+                machines: parents.offset,
+                blocks: children.offset,
+                operations: leaves.offset
+            }
+    }
+}
+
+public machine join(
+    machines: @[u8],
+    blocks: @[u8],
+    rows: @[u8],
+    output: @mutable [u8]
+) -> u64 {
+    mutable parents: |fields|::WireReader;
+    mutable children: |fields|::WireReader;
+    mutable leaves: |fields|::WireReader;
+    mutable destination: |fields|::WireWriter;
+    let count: |fields|::ReadU32Result = |fields|::read_u32(@mutable parents, machines);
+    transition {
+        count.status != |err|::CODEC_OK || |fields|::write_u32(@mutable destination, output, count.value) != |err|::CODEC_OK -> 0u64,
+        !join_machines(machines, @mutable parents, blocks, @mutable children, rows, @mutable leaves, output, @mutable destination, count.value as u64, 0) ->
+            0u64,
+        parents.offset != machines.length || children.offset != blocks.length || leaves.offset != rows.length -> 0u64,
+        _ -> destination.offset
+    }
+}
+
+data Parent [copy] {
+    valid: bool8;
+    identity: u64;
+    entry: u64;
+    count: u64;
+}
+
+machine transfer(
+    source: @[u8],
+    start: u64,
+    end: u64,
+    output: @mutable [u8],
+    destination: @mutable |fields|::WireWriter
+) -> bool8 {
+    start <= end && end <= source.length && |fields|::write_bytes(destination, output, @source[start..end]) == |err|::CODEC_OK
+}
+
+machine machine_header(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter
+) -> Parent {
+    let start: u64 = reader.offset;
+    let identity: |fields|::ReadU64Result = |fields|::read_id(reader, input);
+    let target: |fields|::ReadU8Result = |fields|::read_u8(reader, input);
+    mutable sites: |evidence|::SiteMatches;
+    mutable keys: [|prefix|::IdentitySlot; 0];
+    transition {
+        identity.status != |err|::CODEC_OK || target.status != |err|::CODEC_OK || target.value > |catalog|::ASSEMBLY_TARGET_AARCH64 -> Parent { .. },
+        |fields|::read_optional_id(reader, input).status != |err|::CODEC_OK || |body|::decode_ranked_scc(reader, input) != |err|::CODEC_OK -> Parent { .. },
+        |body|::decode_structural_places(reader, input).status != |err|::CODEC_OK || |body|::decode_entry_claims(reader, input, @keys[..], @mutable sites) != |err|::CODEC_OK ->
+            Parent { .. },
+        |body|::decode_call_formations(reader, input).status != |err|::CODEC_OK || |body|::decode_loan_completions(reader, input, @keys[..], @mutable sites).status != |err|::CODEC_OK ->
+            Parent { .. },
+        |body|::decode_content_reshuffles(reader, input) != |err|::CODEC_OK || |body|::decode_content_partition_compositions(reader, input) != |err|::CODEC_OK ->
+            Parent { .. },
+        _ -> {
+            let entry: |fields|::ReadU64Result = |fields|::read_id(reader, input);
+            let count: |fields|::ReadU32Result = |fields|::read_u32(reader, input);
+            let valid: bool8 = entry.status == |err|::CODEC_OK && count.status == |err|::CODEC_OK && transfer(input, start, reader.offset, output, writer);
+            Parent {
+                valid: valid,
+                identity: identity.value,
+                entry: entry.value,
+                count: count.value as u64
+            }
+        }
+    }
+}
+
+machine contract(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter
+) -> bool8 {
+    let start: u64 = reader.offset;
+    mutable summary: |contracts|::MachineContractSummary;
+    |contracts|::decode_machine_contract(reader, input, @mutable summary) == |err|::CODEC_OK && transfer(input, start, reader.offset, output, writer)
+}
+
+machine block_header(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter,
+    entry: u64
+) -> Parent {
+    let start: u64 = reader.offset;
+    let identity: |fields|::ReadU64Result = |fields|::read_id(reader, input);
+    transition {
+        identity.status != |err|::CODEC_OK || |body|::skip_value_declarations(reader, input) != |err|::CODEC_OK -> Parent { .. },
+        |body|::skip_value_declarations(reader, input) != |err|::CODEC_OK || |body|::skip_proof_formals(reader, input) != |err|::CODEC_OK -> Parent { .. },
+        |catalog|::skip_block_structural_params_pub(reader, input, identity.value == entry) != |err|::CODEC_OK -> Parent { .. },
+        _ -> {
+            let count: |fields|::ReadU32Result = |fields|::read_u32(reader, input);
+            let valid: bool8 = count.status == |err|::CODEC_OK && transfer(input, start, reader.offset, output, writer);
+            Parent {
+                valid: valid,
+                identity: identity.value,
+                entry: entry,
+                count: count.value as u64
+            }
+        }
+    }
+}
+
+machine exit_fields(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter
+) -> bool8 {
+    let start: u64 = reader.offset;
+    let tag: |fields|::ReadU8Result = |fields|::read_u8(reader, input);
+    tag.status == |err|::CODEC_OK && |catalog|::skip_terminator_payload_pub(reader, input, tag.value) == |err|::CODEC_OK && |exits|::decode_optional_assembly_exit(
+        reader,
+        input
+    ) == |err|::CODEC_OK && transfer(input, start, reader.offset, output, writer)
+}
+
+machine payload(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    tag: u8
+) -> bool8 {
+    let status: u8 = match tag {
+        0u8 -> |err|::CODEC_OK,
+        1u8 -> |contracts|::decode_value_declaration(reader, input).status,
+        2u8 -> |catalog|::read_structural_result(reader, input).status,
+        _ -> |err|::CODEC_ERR_INVALID_TAG
+    };
+    transition status != |err|::CODEC_OK {
+        true -> false,
+        false -> {
+            let kind: |fields|::ReadU8Result = |fields|::read_u8(reader, input);
+            kind.status == |err|::CODEC_OK && |catalog|::skip_operation_kind_payload_pub(reader, input, kind.value) == |err|::CODEC_OK
+        }
+    }
+}
+
+machine split_operation(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter
+) -> bool8 {
+    let identity: |fields|::ReadU64Result = |fields|::read_id(reader, input);
+    let bound: |fields|::ReadBoolResult = |fields|::read_bool(reader, input);
+    let binding: |fields|::ReadU32Result = match bound.value {
+        true -> |fields|::read_u32(reader, input),
+        false -> |fields|::ReadU32Result { status: |err|::CODEC_OK, value: 0 }
+    };
+    let required: |fields|::ReadOptIdResult = |fields|::read_optional_id(reader, input);
+    let tag: |fields|::ReadU8Result = |fields|::read_u8(reader, input);
+    let start: u64 = reader.offset;
+    let offset: u64 = writer.offset;
+    transition {
+        identity.status != |err|::CODEC_OK || bound.status != |err|::CODEC_OK || binding.status != |err|::CODEC_OK -> false,
+        required.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK || offset >= output.length || !payload(input, reader, tag.value) -> false,
+        _ -> {
+            let end: u64 = reader.offset;
+            let crossing: |fields|::ReadOptIdResult = |fields|::read_optional_id(reader, input);
+            let header: |operations|::OperationHeader = |operations|::OperationHeader {
+                identity: identity.value,
+                result_tag: tag.value,
+                has_binding: bound.value,
+                binding: binding.value,
+                contract: required.value,
+                crossing: crossing.value
+            };
+            let length: u64 = |operations|::write(header, @mutable output[offset..]);
+            transition crossing.status != |err|::CODEC_OK || length == 0 || length > output.length - offset {
+                true -> false,
+                false -> {
+                    writer.offset = offset + length;
+                    transfer(input, start, end, output, writer)
+                }
+            }
+        }
+    }
+}
+
+machine join_operation(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter
+) -> bool8 {
+    let offset: u64 = reader.offset;
+    transition offset >= input.length {
+        true -> false,
+        false -> {
+            let header: |operations|::Decoded = |operations|::read(@input[offset..]);
+            let row: |operations|::OperationHeader = header.row;
+            transition {
+                !header.ok || header.next > input.length - offset -> false,
+                |fields|::write_id(writer, output, row.identity) != |err|::CODEC_OK || |fields|::write_bool(writer, output, row.has_binding) != |err|::CODEC_OK ->
+                    false,
+                row.has_binding && |fields|::write_u32(writer, output, row.binding) != |err|::CODEC_OK -> false,
+                |fields|::write_optional_id(writer, output, row.contract != 0, row.contract) != |err|::CODEC_OK || |fields|::write_u8(writer, output, row.result_tag) != |err|::CODEC_OK ->
+                    false,
+                _ -> {
+                    let start: u64 = offset + header.next;
+                    reader.offset = start;
+                    payload(input, reader, row.result_tag) && transfer(input, start, reader.offset, output, writer) && |fields|::write_optional_id(
+                        writer,
+                        output,
+                        row.crossing != 0,
+                        row.crossing
+                    ) == |err|::CODEC_OK
+                }
+            }
+        }
+    }
+}
+
+machine split_machines(
+    input: @[u8],
+    source: @mutable |fields|::WireReader,
+    machines: @mutable [u8],
+    parents: @mutable |fields|::WireWriter,
+    blocks: @mutable [u8],
+    children: @mutable |fields|::WireWriter,
+    rows: @mutable [u8],
+    leaves: @mutable |fields|::WireWriter,
+    remaining: u64,
+    previous: u64
+) -> bool8
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let parent: Parent = machine_header(input, source, machines, parents);
+            transition {
+                !parent.valid || parent.identity <= previous -> false,
+                !split_blocks(input, source, blocks, children, rows, leaves, parent.entry, parent.count, 0) -> false,
+                !contract(input, source, machines, parents) -> false,
+                _ -> split_machines(input, source, machines, parents, blocks, children, rows, leaves, remaining - 1, parent.identity)
+            }
+        }
+    }
+}
+
+machine split_blocks(
+    input: @[u8],
+    source: @mutable |fields|::WireReader,
+    blocks: @mutable [u8],
+    children: @mutable |fields|::WireWriter,
+    rows: @mutable [u8],
+    leaves: @mutable |fields|::WireWriter,
+    entry: u64,
+    remaining: u64,
+    previous: u64
+) -> bool8
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let block: Parent = block_header(input, source, blocks, children, entry);
+            transition {
+                !block.valid || block.identity <= previous -> false,
+                !split_operations(input, source, rows, leaves, block.count) -> false,
+                !exit_fields(input, source, blocks, children) -> false,
+                _ -> split_blocks(input, source, blocks, children, rows, leaves, entry, remaining - 1, block.identity)
+            }
+        }
+    }
+}
+
+machine split_operations(
+    input: @[u8],
+    source: @mutable |fields|::WireReader,
+    rows: @mutable [u8],
+    leaves: @mutable |fields|::WireWriter,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        !split_operation(input, source, rows, leaves) -> false,
+        _ -> split_operations(input, source, rows, leaves, remaining - 1)
+    }
+}
+
+machine join_machines(
+    machines: @[u8],
+    parents: @mutable |fields|::WireReader,
+    blocks: @[u8],
+    children: @mutable |fields|::WireReader,
+    rows: @[u8],
+    leaves: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    destination: @mutable |fields|::WireWriter,
+    remaining: u64,
+    previous: u64
+) -> bool8
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let parent: Parent = machine_header(machines, parents, output, destination);
+            transition {
+                !parent.valid || parent.identity <= previous -> false,
+                !join_blocks(blocks, children, rows, leaves, output, destination, parent.entry, parent.count, 0) -> false,
+                !contract(machines, parents, output, destination) -> false,
+                _ -> join_machines(machines, parents, blocks, children, rows, leaves, output, destination, remaining - 1, parent.identity)
+            }
+        }
+    }
+}
+
+machine join_blocks(
+    blocks: @[u8],
+    children: @mutable |fields|::WireReader,
+    rows: @[u8],
+    leaves: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    destination: @mutable |fields|::WireWriter,
+    entry: u64,
+    remaining: u64,
+    previous: u64
+) -> bool8
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let block: Parent = block_header(blocks, children, output, destination, entry);
+            transition {
+                !block.valid || block.identity <= previous -> false,
+                !join_operations(rows, leaves, output, destination, block.count) -> false,
+                !exit_fields(blocks, children, output, destination) -> false,
+                _ -> join_blocks(blocks, children, rows, leaves, output, destination, entry, remaining - 1, block.identity)
+            }
+        }
+    }
+}
+
+machine join_operations(
+    rows: @[u8],
+    leaves: @mutable |fields|::WireReader,
+    output: @mutable [u8],
+    destination: @mutable |fields|::WireWriter,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        !join_operation(rows, leaves, output, destination) -> false,
+        _ -> join_operations(rows, leaves, output, destination, remaining - 1)
+    }
+}

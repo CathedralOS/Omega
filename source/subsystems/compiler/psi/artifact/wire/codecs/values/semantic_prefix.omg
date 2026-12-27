@@ -1,8 +1,7 @@
-// The first fields of Rust module_wire::Module, up to the first theorem table.
-// On success, next points at the first theorem table. Remaining semantic tables and
-// publication evidence require separate validation. The caller provides two scratch
-// slots per identity. On success slots[0..identity_count] index the original
-// text bytes in wire order, including the empty sentinel at index zero.
+use {psi_packed_tables}/packed.omg;
+// The identity table and the entry in the declarations table have independent cursors.
+// Identity slots always address the expanded identity bytes, starting at zero.
+use {psi_packed_tables}/columns.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {psi_declaration_encoding}/wire.omg as records;
 use {psi_declaration_encoding}/error.omg as err;
@@ -12,10 +11,6 @@ use {wire}/hashes/fnv1a.omg as fnv;
 use loading_and_sections.omg as loading;
 
 const SEMANTIC_MAGIC: [u8; 8] = "PSITERM\0";
-const FORMAT_MARKER: u16 = 329u16;
-const VOCABULARY_MARKER: u16 = 143u16;
-const SEMANTIC_MARKERS: u32 = (FORMAT_MARKER as u32) | ((VOCABULARY_MARKER as u32) << 16u32);
-
 public data SemanticHeaderError [copy] {
     case InvalidMagic;
     case UnsupportedFormatMarker(marker: u16);
@@ -60,18 +55,14 @@ public machine has_text(
 
 // The intern table owns UTF-8 validation and uniqueness. Its live rows
 // exclude the empty identity at index zero, which is always emitted first.
-public machine encode_semantic_prefix(
+public machine write_identity_table(
     out: @mutable [u8],
-    entry: CallableEntry,
     identity_text: @[u8],
     live_identities: @[IdentitySlot]
 ) -> |bytes|::WriteResult {
-    let header: |bytes|::WriteResult = |bytes|::encode_header(out, 0, @SEMANTIC_MAGIC, SEMANTIC_MARKERS);
     mutable writer: |records|::WireWriter = |records|::writer_new();
-    writer.offset = header.next_pos;
     transition {
-        !header.ok || live_identities.length >= |records|::U32_MAX_U64 -> |bytes|::WriteResult { ok: false, next_pos: 0 },
-        !write_entry(out, @mutable writer, entry) -> |bytes|::WriteResult { ok: false, next_pos: 0 },
+        live_identities.length >= |records|::U32_MAX_U64 -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         |records|::write_len(@mutable writer, out, live_identities.length + 1) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         |records|::write_u32(@mutable writer, out, 0) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         !write_identities(out, @mutable writer, identity_text, live_identities, 0) -> |bytes|::WriteResult { ok: false, next_pos: 0 },
@@ -79,7 +70,7 @@ public machine encode_semantic_prefix(
     }
 }
 
-machine write_entry(
+public machine write_entry(
     out: @mutable [u8],
     writer: @mutable |records|::WireWriter,
     entry: CallableEntry
@@ -112,7 +103,8 @@ machine write_identities(
     identity_index: u64
 ) -> bool8
     requires identity_index <= live_identities.length
-    terminates by live_identities.length - identity_index {
+    terminates by live_identities.length - identity_index
+{
     transition identity_index < live_identities.length {
         true -> {
             let row: IdentitySlot = live_identities[identity_index];
@@ -126,33 +118,13 @@ machine write_identities(
     }
 }
 
-public machine decode_semantic_prefix(
+public machine open_header(
     encoded: @[u8],
+    arena: @mutable [u8],
+    tables: @mutable |columns|::Columns,
     slots: @mutable [IdentitySlot],
-    work: @mutable |loading|::LoadAccount
-) -> PrefixResult {
-    mutable needed: u64 = 0;
-    decode_sized(encoded, @mutable needed, slots, work)
-}
-
-// Probe only the framing through the checked count. Never trust a count
-// that could not even fit its length fields in the remaining semantic bytes.
-// The real decode still charges work and validates every identity.
-public machine prefix_slots(
-    encoded: @[u8]
-) -> u64 {
-    mutable none: [IdentitySlot; 1];
-    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { .. };
-    mutable needed: u64 = 0;
-    _ = decode_sized(encoded, @mutable needed, @mutable none[..0], @mutable work);
-    needed
-}
-
-machine decode_sized(
-    encoded: @[u8],
-    needed: @mutable u64,
-    slots: @mutable [IdentitySlot],
-    work: @mutable |loading|::LoadAccount
+    work: @mutable |loading|::LoadAccount,
+    page: @mutable PageScratch
 ) -> PrefixResult {
     // Rust checks the format before reading the vocabulary, even on a short header.
     transition {
@@ -164,18 +136,19 @@ machine decode_sized(
             let format: |records|::ReadU16Result = |records|::read_u16(@mutable reader, encoded);
             transition {
                 format.status != |err|::CODEC_OK -> PrefixResult::InvalidHeader { reason: SemanticHeaderError::UnexpectedEnd },
-                format.value != FORMAT_MARKER -> PrefixResult::InvalidHeader {
+                format.value != |columns|::MARKER ->
+                    PrefixResult::InvalidHeader {
                         reason: SemanticHeaderError::UnsupportedFormatMarker { marker: format.value }
                     },
                 _ -> {
                     let vocabulary: |records|::ReadU16Result = |records|::read_u16(@mutable reader, encoded);
                     transition {
                         vocabulary.status != |err|::CODEC_OK -> PrefixResult::InvalidHeader { reason: SemanticHeaderError::UnexpectedEnd },
-                        vocabulary.value != VOCABULARY_MARKER ->
+                        vocabulary.value != |columns|::VOCABULARY ->
                             PrefixResult::InvalidHeader {
                                 reason: SemanticHeaderError::UnsupportedVocabularyMarker { marker: vocabulary.value }
                             },
-                        _ -> read_entry(encoded, @mutable reader, needed, slots, work)
+                        _ -> expand(encoded, arena, tables, slots, work, page)
                     }
                 }
             }
@@ -183,42 +156,88 @@ machine decode_sized(
     }
 }
 
-machine read_entry(
-    encoded: @[u8],
-    position: @mutable |records|::WireReader,
-    needed: @mutable u64,
+public data PageScratch {
+    dictionary: [u32; 1048576];
+    model: [u32; 77568];
+    stream: [u8; 2097152];
+}
+
+machine expand(
+    input: @[u8],
+    arena: @mutable [u8],
+    tables: @mutable |columns|::Columns,
     slots: @mutable [IdentitySlot],
-    work: @mutable |loading|::LoadAccount
+    work: @mutable |loading|::LoadAccount,
+    page: @mutable PageScratch
 ) -> PrefixResult {
-    let present: |records|::ReadU8Result = |records|::read_u8(position, encoded);
+    let available: u64 = work.limit -| work.used;
+    let capacity: u64 = match available < arena.length {
+        true -> available,
+        false -> arena.length
+    };
+    $tables = |columns|::read(input, @mutable arena[..capacity], @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..]);
+    let declarations: u64 = tables.declarations;
+    let proofs: u64 = tables.proofs;
     transition {
-        present.status != |err|::CODEC_OK -> PrefixResult::Truncated,
-        present.value == 0 -> read_count(encoded, position, needed, slots, work, CallableEntry::None),
-        present.value == 1 -> read_callable(encoded, position, needed, slots, work),
-        _ -> PrefixResult::InvalidEntry
+        !tables.ok ->
+            match capacity < arena.length {
+                true -> PrefixResult::ResourceLimit,
+                false -> PrefixResult::Truncated
+            },
+        !charge(work, tables.end) -> PrefixResult::ResourceLimit,
+        declarations >= proofs || proofs > arena.length -> PrefixResult::InvalidEntry,
+        _ -> read_entry(@arena[..proofs], declarations, slots, work)
     }
 }
 
-machine read_callable(
-    encoded: @[u8],
-    position: @mutable |records|::WireReader,
-    needed: @mutable u64,
+public machine read_entry(
+    arena: @[u8],
+    declarations: u64,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount
 ) -> PrefixResult {
-    let tag: |records|::ReadU8Result = |records|::read_u8(position, encoded);
+    mutable reader: |records|::WireReader = |records|::WireReader { offset: declarations };
+    let present: |records|::ReadBoolResult = |records|::read_bool(@mutable reader, arena);
     transition {
-        tag.status != |err|::CODEC_OK -> PrefixResult::Truncated,
-        tag.value != 1 && tag.value != 2 -> PrefixResult::InvalidEntry,
+        declarations > arena.length || present.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
+        !present.value -> read_names(@arena[..declarations], slots, work, CallableEntry::None, reader.offset),
         _ -> {
-            let id: |records|::ReadU64Result = |records|::read_id(position, encoded);
+            let tag: |records|::ReadU8Result = |records|::read_u8(@mutable reader, arena);
+            let identity: |records|::ReadU64Result = |records|::read_id(@mutable reader, arena);
             transition {
-                id.status == |err|::CODEC_ERR_UNEXPECTED_END -> PrefixResult::Truncated,
-                id.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
-                tag.value == 1 -> read_count(encoded, position, needed, slots, work, CallableEntry::Machine { id: id.value }),
-                _ -> read_count(encoded, position, needed, slots, work, CallableEntry::Boundary { id: id.value })
+                tag.status != |err|::CODEC_OK || identity.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
+                tag.value == 1 -> read_names(@arena[..declarations], slots, work, CallableEntry::Machine { id: identity.value }, reader.offset),
+                tag.value == 2 -> read_names(@arena[..declarations], slots, work, CallableEntry::Boundary { id: identity.value }, reader.offset),
+                _ -> PrefixResult::InvalidEntry
             }
         }
+    }
+}
+
+machine read_names(
+    encoded: @[u8],
+    slots: @mutable [IdentitySlot],
+    work: @mutable |loading|::LoadAccount,
+    entry: CallableEntry,
+    start: u64
+) -> PrefixResult {
+    mutable reader: |records|::WireReader;
+    match read_count(encoded, @mutable reader, slots, work, entry) {
+        PrefixResult::Decoded { entry as _, identity_count, identity_start, next } ->
+            match next == encoded.length {
+                true -> PrefixResult::Decoded {
+                        entry: entry,
+                        identity_count: identity_count,
+                        identity_start: identity_start,
+                        next: start
+                    },
+                false -> PrefixResult::InvalidIdentities
+            },
+        PrefixResult::InvalidHeader { reason } -> PrefixResult::InvalidHeader { reason: reason },
+        PrefixResult::InvalidEntry -> PrefixResult::InvalidEntry,
+        PrefixResult::InvalidIdentities -> PrefixResult::InvalidIdentities,
+        PrefixResult::Truncated -> PrefixResult::Truncated,
+        PrefixResult::ResourceLimit -> PrefixResult::ResourceLimit
     }
 }
 
@@ -234,7 +253,6 @@ machine charge(
 machine read_count(
     encoded: @[u8],
     position: @mutable |records|::WireReader,
-    needed: @mutable u64,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount,
     entry: CallableEntry
@@ -246,7 +264,6 @@ machine read_count(
         count == 0 -> PrefixResult::InvalidIdentities,
         _ -> {
             let size: u64 = count * 2;
-            $needed = size;
             transition {
                 size < count || size > slots.length -> PrefixResult::ResourceLimit,
                 charge(work, size) -> {
@@ -265,7 +282,8 @@ public machine clear_slots(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
+    terminates by slots.length - slot_index
+{
     transition slot_index < slots.length {
         true -> {
             slots[slot_index] = IdentitySlot { start: 0, end: 0 };
@@ -286,7 +304,8 @@ machine read_identities(
     identity_index: u64
 ) -> PrefixResult
     requires identity_index <= count && count > 0 && count <= slots.length
-    terminates by count - identity_index {
+    terminates by count - identity_index
+{
     transition identity_index < count {
         true -> {
             // Debit the byte scan before the declaration reader checks UTF-8.
@@ -373,7 +392,8 @@ machine insert(
     work: @mutable |loading|::LoadAccount
 ) -> InsertResult
     requires index < slots.length && bucket < slots.length && count <= slots.length
-    terminates by remaining_probes {
+    terminates by remaining_probes
+{
     let pair: u64 = bucket / 2;
     transition {
         remaining_probes == 0 || pair >= slots.length -> InsertResult::Exhausted,
@@ -433,7 +453,8 @@ machine same_bytes(
     byte_index: u64
 ) -> bool8
     requires byte_index <= left_slice.length && byte_index <= right_slice.length
-    terminates by left_slice.length - byte_index {
+    terminates by left_slice.length - byte_index
+{
     transition left_slice.length != right_slice.length {
         true -> false,
         false ->
@@ -453,5 +474,30 @@ machine same_bytes(
                             }
                     }
             }
+    }
+}
+
+// Probe the first table only. The full read still validates every identity.
+public machine prefix_slots(
+    encoded: @[u8]
+) -> u64 {
+    transition !|columns|::header(encoded) || encoded.length <= 12 {
+        true -> 0,
+        false -> {
+            mutable names: [u8; 134217728];
+            mutable page: PageScratch;
+            let result: |packed|::Read = |packed|::read(
+                @encoded[12..],
+                @mutable names[..],
+                @mutable page.dictionary[..],
+                @mutable page.model[..],
+                @mutable page.stream[..]
+            );
+            let count: u64 = |byte_obs|::load_u32_le(@names[..], 0) as u64;
+            transition !result.ok || result.length < 4 || count >(result.length - 4) / 4 {
+                true -> 0,
+                false -> count *% 2
+            }
+        }
     }
 }

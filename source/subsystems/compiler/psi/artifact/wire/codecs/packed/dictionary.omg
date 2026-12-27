@@ -1,0 +1,228 @@
+use {omega}/language/core/collections/byte_observation.omg as words;
+// The four most recent distances are tried before either four-way hash bucket.
+public data Recent [copy] {
+    first: u64;
+    second: u64;
+    third: u64;
+    fourth: u64;
+}
+
+public machine initial(
+) -> Recent {
+    Recent { first: 1, second: 2, third: 3, fourth: 4 }
+}
+
+public machine decode(
+    recent: Recent,
+    code: u64
+) -> u64 {
+    transition {
+        code == 0 -> recent.first,
+        code == 1 -> recent.second,
+        code == 2 -> recent.third,
+        code == 3 -> recent.fourth,
+        _ -> code -% 3u64
+    }
+}
+
+public machine encode(
+    recent: Recent,
+    distance: u64
+) -> u64 {
+    transition {
+        distance == recent.first -> 0u64,
+        distance == recent.second -> 1u64,
+        distance == recent.third -> 2u64,
+        distance == recent.fourth -> 3u64,
+        _ -> distance +% 3u64
+    }
+}
+
+public machine promote(
+    recent: Recent,
+    code: u64
+) -> Recent {
+    transition {
+        code == 0 -> recent,
+        code == 1 -> Recent {
+                first: recent.second,
+                second: recent.first,
+                third: recent.third,
+                fourth: recent.fourth
+            },
+        code == 2 -> Recent {
+                first: recent.third,
+                second: recent.first,
+                third: recent.second,
+                fourth: recent.fourth
+            },
+        _ -> Recent {
+                first: decode(recent, code),
+                second: recent.first,
+                third: recent.second,
+                fourth: recent.third
+            }
+    }
+}
+
+public machine bucket_count(
+    length: u64
+) -> u64 {
+    size(length, 16, 13)
+
+    machine size(
+        length: u64,
+        count: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition remaining == 0 || count >= length {
+            true -> count,
+            false -> size(length, count *% 2u64, remaining - 1)
+        }
+    }
+}
+
+data Keys [copy] {
+    short: u64;
+    long: u64;
+}
+
+machine keys(
+    input: @[u8],
+    position: u64,
+    buckets: u64
+) -> Keys {
+    let value: u64 = match position <= input.length && input.length - position >= 8 {
+        true -> |words|::load_u64_le(input, position),
+        false -> 0u64
+    };
+    let short: u64 = (value & 4294967295u64) *% 11400714819323198485u64;
+    let long: u64 = value *% 11400714819323198485u64;
+    // Multiplying the high 32 bits by a power of two extracts the high log2(buckets) bits.
+    Keys {
+        short: (((short >> 32u64) *% buckets) >> 32u64) *% 4u64,
+        long: ((((long >> 32u64) *% buckets) >> 32u64) +% buckets) *% 4u64
+    }
+}
+
+public data CopyRun [copy] {
+    distance: u64;
+    length: u64;
+}
+
+machine common(
+    input: @[u8],
+    position: u64,
+    distance: u64,
+    length: u64
+) -> u64
+    requires length <= 256
+    terminates by 256u64 - length
+{
+    let current: u64 = position +% length;
+    transition {
+        length == 256 || current >= input.length || current < distance -> length,
+        current - distance >= input.length || input[current] != input[current - distance] -> length,
+        _ -> common(input, position, distance, length + 1)
+    }
+}
+
+machine search(
+    input: @[u8],
+    position: u64,
+    recent: Recent,
+    table: @[u32],
+    slots: Keys,
+    best: CopyRun,
+    probe: u64,
+    ahead: bool8
+) -> CopyRun
+    requires probe <= 12
+    terminates by 12u64 - probe
+{
+    let start: u64 = match probe < 8 {
+        true -> slots.short,
+        false -> slots.long
+    };
+    let slot: u64 = start +% (probe & 3u64);
+    transition {
+        probe == 12 || best.length == 256 -> best,
+        slot >= table.length -> best,
+        _ -> {
+            let entry: u64 = table[slot] as u64;
+            let candidate: u64 = match probe < 4 {
+                true -> decode(recent, probe),
+                false -> position +% 1u64 -% entry
+            };
+            let matched: u64 = match candidate > 0 && candidate <= position {
+                true -> common(input, position, candidate, 0),
+                false -> 0u64
+            };
+            let bonus: u64 = match !ahead && probe >= 4 && best.length >= 4 && encode(recent, best.distance) < 4 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let next: CopyRun = match matched > best.length +% bonus {
+                true -> CopyRun { distance: candidate, length: matched },
+                false -> best
+            };
+            search(input, position, recent, table, slots, next, probe + 1, ahead)
+        }
+    }
+}
+
+machine insert(
+    table: @mutable [u32],
+    slot: u64,
+    entry: u32
+) -> bool8 {
+    transition slot >= table.length || slot +% 1u64 >= table.length || slot +% 2u64 >= table.length || slot +% 3u64 >= table.length {
+        true -> false,
+        false -> {
+            table[slot +% 3u64] = table[slot +% 2u64];
+            table[slot +% 2u64] = table[slot +% 1u64];
+            table[slot +% 1u64] = table[slot];
+            table[slot] = entry;
+            true
+        }
+    }
+}
+
+public machine remember(
+    input: @[u8],
+    position: u64,
+    table: @mutable [u32],
+    buckets: u64
+) -> bool8 {
+    let slots: Keys = keys(input, position, buckets);
+    let entry: u32 = ((position +% 1u64) & 4294967295u64) as u32;
+    insert(table, slots.short, entry) && insert(table, slots.long, entry)
+}
+
+public machine select_copy(
+    input: @[u8],
+    position: u64,
+    recent: Recent,
+    table: @mutable [u32],
+    buckets: u64
+) -> CopyRun {
+    let empty: CopyRun = CopyRun { distance: 1, length: 0 };
+    let slots: Keys = keys(input, position, buckets);
+    let best: CopyRun = search(input, position, recent, table, slots, empty, 0, false);
+    let entry: u32 = ((position +% 1u64) & 4294967295u64) as u32;
+    transition {
+        !insert(table, slots.short, entry) || !insert(table, slots.long, entry) -> CopyRun { distance: 0, length: 0 },
+        best.length < 4 -> empty,
+        best.length >= 32 || position +% 9u64 > input.length -> best,
+        _ -> {
+            let next: u64 = position +% 1u64;
+            let ahead: CopyRun = search(input, next, recent, table, keys(input, next, buckets), empty, 4, true);
+            transition ahead.length > best.length +% 1u64 {
+                true -> empty,
+                false -> best
+            }
+        }
+    }
+}

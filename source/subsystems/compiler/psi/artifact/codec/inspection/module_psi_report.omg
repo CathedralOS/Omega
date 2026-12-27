@@ -112,12 +112,12 @@ machine inspect_non_scalar_selected_in(
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let byte_length: u64 = summary.sections.semantic_len;
-            match summary.matched_seal_count == summary.seal_count && |fmt|::has_reportable_declarations(@summary.counts) && start <= bytes.length
-                    && byte_length <= bytes.length - start {
+            match summary.matched_seal_count == summary.seal_count && |fmt|::has_reportable_declarations(@summary.counts) && summary.expanded_length <= tables.expanded.bytes.length
+                    && start <= bytes.length && byte_length <= bytes.length - start {
                 true ->
                     ReportTierOutcome::Done {
                         result: format_summary(
-                            @bytes[start..start + byte_length],
+                            @tables.expanded.bytes[..summary.expanded_length],
                             @identities[..],
                             @summary,
                             tables,
@@ -400,7 +400,8 @@ machine write_machines(
     index: u64
 )
     requires index <= machines.length
-    terminates by machines.length - index {
+    terminates by machines.length - index
+{
     transition index == machines.length || !cursor.ok {
         true -> {},
         false -> {
@@ -746,7 +747,7 @@ public machine review_declaration_only_inventory(
     transition {
         !entry_is_none || summary.counts.machine_count != 0u64 -> false,
         summary.counts.callable_descriptor_count > callable_descriptors.length -> false,
-        semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> false,
+        semantic.length != summary.expanded_length || summary.matched_seal_count != summary.seal_count -> false,
         _ -> {
             let empty_machines: @[|catalog|::MachineEntryRow] = @machines[..0u64];
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
@@ -854,7 +855,8 @@ machine all_sync_populated(
     index: u64
 ) -> bool8
     requires index <= machines.length
-    terminates by machines.length - index {
+    terminates by machines.length - index
+{
     transition index < machines.length {
         false -> true,
         true ->
@@ -872,7 +874,8 @@ machine sum_machines_sync_stats(
     index: u64
 )
     requires index <= machines.length
-    terminates by machines.length - index {
+    terminates by machines.length - index
+{
     transition index < machines.length {
         false -> {},
         true -> {
@@ -930,7 +933,7 @@ machine classify_calls_with_exits(
     transition {
         count == 0u64 || count > machine_rows.length -> refused,
         descriptors > callable_descriptors.length -> refused,
-        semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> refused,
+        semantic.length != summary.expanded_length || summary.matched_seal_count != summary.seal_count -> refused,
         _ -> {
             let machines: @[|catalog|::MachineEntryRow] = @machine_rows[..count];
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
@@ -1266,10 +1269,10 @@ machine reopen_publication_body(
             transition {
                 summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication ->
                     ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
-                start > bytes.length || byte_length == 0 || byte_length > bytes.length - start ->
+                summary.expanded_length > scratch.tables.expanded.bytes.length || start > bytes.length || byte_length == 0 || byte_length > bytes.length - start ->
                     ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
                 entry == 0 || selected != entry || summary.counts.machine_count != machines -> ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
-                !|closed|::psi_identity_eq(@identity, expected) || !uninstalled_declarations(@bytes[start..start + byte_length], @boundary_machines[..], @boundary_envelopes[..], @summary.counts) ->
+                !|closed|::psi_identity_eq(@identity, expected) || !uninstalled_declarations(@scratch.tables.expanded.bytes[..summary.expanded_length], @boundary_machines[..], @boundary_envelopes[..], @summary.counts) ->
                     ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
                 summary.counts.service_count != services || summary.counts.boundary_machine_count != requirements ->
                     ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
@@ -1286,7 +1289,7 @@ machine reopen_publication_body(
                         }
                     }
                 },
-                !matches_sync_obligation_count(@bytes[start..start + byte_length], @summary, @callable_descriptors[..], @machine_rows[..], 0) ->
+                !matches_sync_obligation_count(@scratch.tables.expanded.bytes[..summary.expanded_length], @summary, @callable_descriptors[..], @machine_rows[..], 0) ->
                     ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
                 _ -> {
                     let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
@@ -1604,7 +1607,8 @@ machine write_control_cycles(
         bytes: @[u8],
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || !cursor.ok {
             true -> {},
             false -> {
