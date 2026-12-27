@@ -47,6 +47,7 @@ mod validator;
 
 use codec::write_operation_evidence_seal_parts;
 pub use codec::{decode_operation_evidence, encode_operation_evidence};
+pub(crate) use codec::{read_seals, write_seal_chunks};
 #[cfg(test)]
 use goals::WantedObligations;
 

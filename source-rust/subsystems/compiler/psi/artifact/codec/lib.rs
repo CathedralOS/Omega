@@ -10,7 +10,7 @@
 // validation inside the decoder rather than trusting deserialized tables? In
 // Omega's separate-compilation architecture, a `SemanticFingerprint` must
 // identify the exact semantic program across hosts, caches, and package
-// boundaries. Re-encoding every decoded module and rejecting any byte stream
+// boundaries. Checking canonical table encodings and rejecting any byte stream
 // that deviates from canonical table order, violates structural-foundation
 // closure, or carries trailing bytes gives a single byte representation of
 // portable semantics. The digest commits to those bytes; it does not establish
@@ -47,7 +47,7 @@ pub(crate) use ::wire::cursor;
 
 pub use codec::{
     CanonicalTerminalArtifact, CanonicalTerminalArtifactEnvelopeError,
-    CanonicalTerminalArtifactError, PendingOptimization, TerminalArtifactView,
+    CanonicalTerminalArtifactError, EncodedPsiSections, PendingOptimization, TerminalArtifactView,
 };
 pub use execution_code::{
     InvocationTerminalCode, RetainedTerminalCode, TerminalExecutionIdentity, TerminalExecutionView,

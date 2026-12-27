@@ -63,23 +63,31 @@ fn encode_operation_evidence_into(
     evidence: &EvidenceSeals,
     writer: &mut Writer,
 ) -> Result<(), CodecError> {
+    write_seal_chunks(writer, evidence.module, evidence.seals.chunks(64).collect())
+}
+
+pub(crate) fn write_seal_chunks(
+    writer: &mut Writer,
+    module: crate::TerminalPsiIdentity,
+    chunks: Vec<&[ObligationEvidenceSeal]>,
+) -> Result<(), CodecError> {
     writer.bytes(OPERATION_EVIDENCE_MAGIC);
     writer.u16(OPERATION_EVIDENCE_FORMAT_MARKER);
-    writer.u16(evidence.module.vocabulary_marker.get());
-    writer.bytes(evidence.module.program_fingerprint.as_bytes());
-    writer.len("operation evidence seals", evidence.seals.len())?;
+    writer.u16(module.vocabulary_marker.get());
+    writer.bytes(module.program_fingerprint.as_bytes());
+    writer.len(
+        "operation evidence seals",
+        chunks.iter().map(|chunk| chunk.len()).sum(),
+    )?;
     // Fingerprints bind individual rows. Packing binds the concatenation,
     // so chunk boundaries must disappear before the dictionary sees them.
-    let chunks = terminal_semantics::ordered_work::map_batches(
-        evidence.seals.as_slice().chunks(64).collect(),
-        |chunk| {
-            let mut rows = Writer::default();
-            for seal in chunk {
-                encode_and_verify_seal(&mut rows, seal)?;
-            }
-            Ok::<_, CodecError>(rows.finish())
-        },
-    );
+    let chunks = terminal_semantics::ordered_work::map_batches(chunks, |chunk| {
+        let mut rows = Writer::default();
+        for seal in chunk {
+            encode_and_verify_seal(&mut rows, seal)?;
+        }
+        Ok::<_, CodecError>(rows.finish())
+    });
     let mut rows = Vec::with_capacity(
         chunks
             .iter()
@@ -99,6 +107,23 @@ fn encode_operation_evidence_into(
 /// The receiving owner must separately authorize that artifact and validate
 /// the seals against its exact module, execution sites and goals.
 pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecError> {
+    let mut seals = Vec::new();
+    let module = read_seals(bytes, |seal| {
+        seals.push(seal);
+        Ok(())
+    })?;
+    Ok(EvidenceSeals {
+        module,
+        seals: EvidenceSealList::new(seals),
+    })
+}
+
+// Ledger rows have a final machine owner. Move each verified row into that
+// owner immediately instead of first assembling a second flat seal vector.
+pub(crate) fn read_seals(
+    bytes: &[u8],
+    mut accept: impl FnMut(ObligationEvidenceSeal) -> Result<(), CodecError>,
+) -> Result<crate::TerminalPsiIdentity, CodecError> {
     let reader = &mut Reader::new(bytes);
     if reader.take(OPERATION_EVIDENCE_MAGIC.len())? != OPERATION_EVIDENCE_MAGIC {
         return Err(CodecError::InvalidMagic);
@@ -127,7 +152,6 @@ pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecErr
     if count > reader.remaining() / (8 + 8 + 32) {
         return Err(CodecError::UnexpectedEnd);
     }
-    let mut seals = Vec::new();
     let mut canonical = Writer::default();
     for _ in 0..count {
         let start = rows.len() - reader.remaining();
@@ -147,16 +171,12 @@ pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecErr
         if canonical.as_bytes() != &rows[start..rows.len() - reader.remaining()] {
             return Err(CodecError::NonCanonicalEncoding);
         }
-        seals.push(seal);
+        accept(seal)?;
     }
     if reader.remaining() != 0 {
         return Err(CodecError::TrailingBytes(reader.remaining()));
     }
-    let evidence = EvidenceSeals {
-        module,
-        seals: EvidenceSealList::new(seals),
-    };
-    Ok(evidence)
+    Ok(module)
 }
 
 fn read_operation_evidence_hypotheses(

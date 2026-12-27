@@ -547,7 +547,6 @@ pub(crate) fn decode_module_body(
     let storage: Tables<_> = [next()?, next()?, next()?, next()?, next()?, next()?];
     let mut tables = storage.each_ref().map(|table| Reader::new(table));
     let mut module = Module::read(&mut tables, vocabulary)?;
-    module.pack_machine_columns();
     let mut integers = psi_declaration_encoding::EncodedIntegerTypes::default();
     for table in tables {
         if table.remaining() != 0 {
@@ -555,6 +554,10 @@ pub(crate) fn decode_module_body(
         }
         integers.merge(table.finish_integer_types());
     }
+    // No table reader survives this point. Release the expanded pages
+    // before the owning representation freezes its machine columns.
+    drop(storage);
+    module.pack_machine_columns();
     Ok((
         module,
         crate::ClosedTypeCatalog::from_encoded_integers(integers),
