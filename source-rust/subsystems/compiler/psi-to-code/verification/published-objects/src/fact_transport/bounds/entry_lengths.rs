@@ -496,7 +496,7 @@ mod tests {
             structural_type: slice_type,
             access: StructuralAccess::SharedBorrow,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            projected_qualifications: vec![],
+            projected_qualifications: vec![].into(),
             shape: ptr_shape,
             placement: ValuePlacement {
                 shape: ptr_shape,

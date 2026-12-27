@@ -164,7 +164,7 @@ pub(super) fn derive_normalized_foreign_child(
             .zip(declaration.parameter_positions(terminal_psi::BoundaryParameterKind::Structural))
         {
             if source.place != placed.place
-                || source.path != placed.path
+                || *source.path != *placed.path
                 || source.access != placed.access
                 || placed.access != parameter.access
                 || placed.structural_type != parameter.structural_type

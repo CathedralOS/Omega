@@ -87,7 +87,7 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access,
                 qualifications: vec![],
-                projected_qualifications: vec![],
+                projected_qualifications: Vec::new(),
                 additional_input_qualifications: vec![],
             },
             target: TargetStructuralParameter {
@@ -95,7 +95,7 @@ fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
                 structural_type: ty_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access,
-                projected_qualifications: vec![],
+                projected_qualifications: std::sync::Arc::from([]),
                 shape,
                 placement: ValuePlacement {
                     shape,
@@ -500,7 +500,7 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
             qualifications: vec![],
-            projected_qualifications: vec![],
+            projected_qualifications: Vec::new(),
             additional_input_qualifications: vec![],
         },
         target: TargetStructuralParameter {
@@ -508,7 +508,7 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
             structural_type: ty_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
-            projected_qualifications: vec![],
+            projected_qualifications: std::sync::Arc::from([]),
             shape,
             placement: ValuePlacement {
                 shape,
@@ -1217,7 +1217,7 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
             qualifications: vec![],
-            projected_qualifications: vec![],
+            projected_qualifications: Vec::new(),
             additional_input_qualifications: vec![],
         },
         target: TargetStructuralParameter {
@@ -1225,7 +1225,7 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
             structural_type: ty_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
-            projected_qualifications: vec![],
+            projected_qualifications: std::sync::Arc::from([]),
             shape,
             placement: ValuePlacement {
                 shape,
@@ -1865,7 +1865,7 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::MutableBorrow,
             qualifications: vec![],
-            projected_qualifications: vec![],
+            projected_qualifications: Vec::new(),
             additional_input_qualifications: vec![],
         },
         target: TargetStructuralParameter {
@@ -1873,7 +1873,7 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
             structural_type: ty_struct,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::MutableBorrow,
-            projected_qualifications: vec![],
+            projected_qualifications: std::sync::Arc::from([]),
             shape,
             placement: ValuePlacement {
                 shape,

@@ -84,9 +84,9 @@ pub(crate) fn observe(
                 target_operations::TargetReferenceOrigin {
                     base: target_operations::TargetReferenceOriginBase::IncomingContents {
                         root: slot.root,
-                        slot: slot_path,
+                        slot: slot_path.into(),
                     },
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
                 }
             } else {
@@ -203,7 +203,7 @@ pub(crate) fn observe(
             origins.dedup();
         }
         candidates.push(ReferenceStorage {
-            root: ReferenceRoot::Alternatives(origins),
+            root: ReferenceRoot::Alternatives(origins.into()),
             carrier_type,
             referent,
             placed: None,

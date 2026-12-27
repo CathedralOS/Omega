@@ -60,7 +60,8 @@ pub fn accepts_graph(
             || parameter.target.structural_type != semantic.structural_type
             || parameter.target.access != semantic.access
             || parameter.target.multiplicity != semantic.multiplicity
-            || parameter.target.projected_qualifications != semantic.projected_qualifications
+            || parameter.target.projected_qualifications.as_ref()
+                != semantic.projected_qualifications.as_slice()
             || parameter.target.shape != shape
             || parameter.target.placement != call_plan.parameters[scalar_count + position]
         {

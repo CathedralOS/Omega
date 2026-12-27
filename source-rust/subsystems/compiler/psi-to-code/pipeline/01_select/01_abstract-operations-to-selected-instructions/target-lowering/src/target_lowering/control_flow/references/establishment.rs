@@ -168,7 +168,7 @@ pub(crate) fn establish_trusted<'a>(
             live.references.insert(
                 (result.place, Vec::new()),
                 ReferenceStorage {
-                    root: ReferenceRoot::Alternatives(origins),
+                    root: ReferenceRoot::Alternatives(origins.into()),
                     carrier_type: result.structural_type,
                     referent,
                     placed: None,

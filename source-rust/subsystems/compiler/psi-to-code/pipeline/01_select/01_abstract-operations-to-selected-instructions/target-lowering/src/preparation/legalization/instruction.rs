@@ -140,7 +140,7 @@ pub(crate) fn project<'a>(
                     if target_arg.access != access
                         || (target_arg.opened_referent.is_none()
                             && (target_arg.place != semantic.place
-                                || target_arg.path != semantic.path))
+                                || target_arg.path.as_ref() != semantic.path.as_slice()))
                     {
                         return Err(Error::instruction_metadata(
                             "installation helper call argument disagrees with scope operand",
@@ -1466,14 +1466,14 @@ mod tests {
             opened_referent: None,
             place: PlaceId::new(place).unwrap(),
             access,
-            path: Vec::new(),
+            path: Vec::new().into(),
             root_structural_type: StructuralTypeId::new(1).unwrap(),
             structural_type: StructuralTypeId::new(1).unwrap(),
             shape: placement.shape,
             source_byte_offset: 0,
             fixed_array_length: None,
             element_stride: None,
-            indices: Vec::new(),
+            indices: Vec::new().into(),
             source: TargetStructuralArgumentSource::Placement(placement.clone()),
             destination: placement.clone(),
         };

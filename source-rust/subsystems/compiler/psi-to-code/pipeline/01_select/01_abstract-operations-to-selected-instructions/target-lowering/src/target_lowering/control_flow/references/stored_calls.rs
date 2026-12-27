@@ -150,16 +150,17 @@ pub(crate) fn stage(
                     let inner = super::referent(types, *carrier)
                         .ok_or_else(|| invalid("stored native borrow has no referent"))?;
                     ReferenceStorage {
-                        root: ReferenceRoot::Alternatives(vec![
-                            target_operations::TargetReferenceOrigin {
+                        root: ReferenceRoot::Alternatives(
+                            vec![target_operations::TargetReferenceOrigin {
                                 base: target_operations::TargetReferenceOriginBase::NativeAddress {
                                     machine: *machine,
                                     operation: *operation,
                                 },
-                                path: Vec::new(),
+                                path: Vec::new().into(),
                                 extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
-                            },
-                        ]),
+                            }]
+                            .into(),
+                        ),
                         carrier_type: *carrier,
                         referent: inner,
                         placed: None,
@@ -196,13 +197,15 @@ pub(crate) fn stage(
                             "provider promise does not cover the destination reference",
                         ));
                     }
-                    invocations.push((
+                    let mut next_invocations = Vec::with_capacity(invocations.len() + 1);
+                    next_invocations.push((
                         function.machine,
                         terminal_psi::InvocationOwner::Operation(operation),
                     ));
-                    invocations.rotate_right(1);
+                    next_invocations.extend_from_slice(invocations);
+                    *invocations = next_invocations.into();
                     ReferenceStorage {
-                        root: ReferenceRoot::Alternatives(vec![origin]),
+                        root: ReferenceRoot::Alternatives(vec![origin].into()),
                         carrier_type,
                         referent,
                         placed: None,

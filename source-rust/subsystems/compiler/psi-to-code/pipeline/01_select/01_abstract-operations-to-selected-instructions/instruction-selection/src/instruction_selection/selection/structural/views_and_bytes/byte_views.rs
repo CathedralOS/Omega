@@ -865,7 +865,7 @@ mod tests {
                             structural_type,
                             multiplicity: StructuralMultiplicity::Unrestricted,
                             access: StructuralAccess::SharedBorrow,
-                            projected_qualifications: Vec::new(),
+                            projected_qualifications: Vec::new().into(),
                             shape: ptr_shape,
                             placement: call_plan.parameters[0].clone(),
                         },

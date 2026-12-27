@@ -74,8 +74,8 @@ pub(crate) fn lower_field_store(
                         parameter.structural_type == destination.structural_type
                             && parameter.multiplicity == destination.multiplicity
                             && parameter.access == destination.access
-                            && parameter.projected_qualifications
-                                == destination.projected_qualifications
+                            && parameter.projected_qualifications.as_ref()
+                                == destination.projected_qualifications.as_slice()
                     })
                     .ok_or(unsupported(
                         "scalar field parameter has no matching native placement",

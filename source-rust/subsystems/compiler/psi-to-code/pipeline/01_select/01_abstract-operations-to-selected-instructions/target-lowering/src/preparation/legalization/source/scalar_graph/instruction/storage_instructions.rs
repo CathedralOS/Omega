@@ -819,7 +819,7 @@ pub(crate) fn project_element_view_read<'facts>(
             operation,
             *obligation,
         )?,
-        path: std::sync::Arc::from(path.as_slice()),
+        path: std::sync::Arc::clone(path),
         indices: crate::preparation::legalization::runtime_indices::retained_operands(
             facts, machine, operation, indices,
         )?

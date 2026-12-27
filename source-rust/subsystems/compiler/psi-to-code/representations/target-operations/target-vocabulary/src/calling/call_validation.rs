@@ -191,7 +191,7 @@ fn validate_call_source(
                         } => {
                             semantic.access != parameter.access
                                 || target.place != semantic.place
-                                || target.path != semantic.path
+                                || target.path.as_ref() != semantic.path.as_slice()
                                 || target.access != parameter.access
                                 || target.structural_type != parameter.structural_type
                         }

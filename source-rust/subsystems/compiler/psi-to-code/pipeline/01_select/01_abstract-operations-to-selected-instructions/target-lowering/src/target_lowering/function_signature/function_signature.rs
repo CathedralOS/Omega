@@ -175,7 +175,7 @@ pub(crate) fn prepare_function_signature(
                 structural_type: parameter.structural_type,
                 multiplicity: parameter.multiplicity,
                 access: parameter.access,
-                projected_qualifications: parameter.projected_qualifications.clone(),
+                projected_qualifications: parameter.projected_qualifications.clone().into(),
                 shape,
                 placement: placement.clone(),
             },

@@ -530,7 +530,7 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
                 structural_type: view_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::SharedBorrow,
-                projected_qualifications: Vec::new(),
+                projected_qualifications: Vec::new().into(),
                 shape: ValueShape::integer(16, 8),
                 placement: param_plan.parameters[0].clone(),
             },

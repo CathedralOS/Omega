@@ -175,7 +175,7 @@ fn semantic_and_target_parameters_bind_ordered_projected_qualifications() {
         structural_type: semantic.structural_type,
         multiplicity: semantic.multiplicity,
         access: semantic.access,
-        projected_qualifications: rows.clone(),
+        projected_qualifications: rows.clone().into(),
         shape,
         placement: ValuePlacement {
             shape,
@@ -209,7 +209,7 @@ fn semantic_and_target_parameters_bind_ordered_projected_qualifications() {
         let mut changed_semantic = semantic.clone();
         changed_semantic.projected_qualifications = changed.clone();
         let mut changed_target = target.clone();
-        changed_target.projected_qualifications = changed;
+        changed_target.projected_qualifications = changed.into();
         assert_ne!(
             encode_semantic(&semantic),
             encode_semantic(&changed_semantic)

@@ -95,7 +95,7 @@ pub(crate) fn lower<'a>(
                         resolve_argument_geometry(value_arg, site, invalid)?;
                     CoreResidentValueSource::Structural {
                         source: value_arg.clone(),
-                        pointer_offsets,
+                        pointer_offsets: pointer_offsets.into(),
                         byte_offset,
                         byte_size,
                     }
@@ -230,7 +230,7 @@ pub(crate) fn lower<'a>(
                     result_home,
                     address_source: CoreResidentAddressSource::PinnedField {
                         source: pinned_arg.clone(),
-                        pointer_offsets,
+                        pointer_offsets: pointer_offsets.into(),
                         addr_offset,
                         field_byte_offset: 0,
                     },
@@ -267,7 +267,7 @@ pub(crate) fn lower<'a>(
                     result_home,
                     address_source: CoreResidentAddressSource::PlaceAddress {
                         source: buffer_arg.clone(),
-                        pointer_offsets,
+                        pointer_offsets: pointer_offsets.into(),
                         byte_offset,
                     },
                     scalar_codec: None,
@@ -526,7 +526,7 @@ pub(crate) fn lower_pinned_field_mut<'a>(
             result_home,
             address_source: CoreResidentAddressSource::PinnedField {
                 source: pinned_arg.clone(),
-                pointer_offsets,
+                pointer_offsets: pointer_offsets.into(),
                 addr_offset,
                 field_byte_offset,
             },
@@ -732,14 +732,17 @@ pub(super) fn register_native_reference_result(
     site.live.references.insert(
         (result.place, Vec::new()),
         ReferenceStorage {
-            root: ReferenceRoot::Alternatives(vec![TargetReferenceOrigin {
-                base: TargetReferenceOriginBase::NativeAddress {
-                    machine: site.function.machine,
-                    operation: psi_operation,
-                },
-                path: Vec::new(),
-                extent: ReferenceOriginExtent::WithinRegion,
-            }]),
+            root: ReferenceRoot::Alternatives(
+                vec![TargetReferenceOrigin {
+                    base: TargetReferenceOriginBase::NativeAddress {
+                        machine: site.function.machine,
+                        operation: psi_operation,
+                    },
+                    path: Vec::new().into(),
+                    extent: ReferenceOriginExtent::WithinRegion,
+                }]
+                .into(),
+            ),
             carrier_type: result.structural_type,
             referent,
             placed: None,

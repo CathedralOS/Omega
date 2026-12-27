@@ -92,7 +92,7 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                 structural_type: extent_type,
                 multiplicity: StructuralMultiplicity::Linear,
                 access: StructuralAccess::Owned,
-                projected_qualifications: Vec::new(),
+                projected_qualifications: std::sync::Arc::from([]),
                 shape,
                 placement: call_plan.parameters[position].clone(),
             },
@@ -114,14 +114,14 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                     opened_referent: None,
                     place: parameter.semantic.place,
                     access: StructuralAccess::Owned,
-                    path: Vec::new(),
+                    path: std::sync::Arc::from([]),
                     root_structural_type: extent_type,
                     structural_type: extent_type,
                     shape,
                     source_byte_offset: 0,
                     fixed_array_length: None,
                     element_stride: None,
-                    indices: Vec::new(),
+                    indices: std::sync::Arc::from([]),
                     source: call_plan.parameters[position].clone().into(),
                     destination: call_plan.parameters[position].clone(),
                 },
@@ -577,7 +577,7 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
         panic!("structural fixture argument");
     };
     semantic.path = path.clone();
-    target.path = path.clone();
+    target.path = path.clone().into();
     let NativeCallOrigin::InstalledProvider {
         completion_claim_sources,
         ..
@@ -607,7 +607,7 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
     let LegalizedScalarArgument::Structural { target, .. } = &mut wrong_args[1] else {
         panic!("structural fixture argument");
     };
-    target.path.clear();
+    target.path = std::sync::Arc::from([]);
     wrong_projection.arguments = wrong_args.into();
     assert_eq!(
         wrong_projection.validate_source(&ownership),

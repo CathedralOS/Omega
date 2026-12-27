@@ -9352,7 +9352,7 @@ fn shared_borrow(selected: &mut SelectedProgram, shared_place: PlaceId) {
                 structural_type: struct_ty,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 access: terminal_psi::StructuralAccess::SharedBorrow,
-                projected_qualifications: Vec::new(),
+                projected_qualifications: std::sync::Arc::from([]),
                 shape: calling_conventions::ValueShape::integer(8, 8),
                 placement: calling_conventions::ValuePlacement {
                     shape: calling_conventions::ValueShape::integer(8, 8),
@@ -10261,7 +10261,7 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
                     structural_type: struct_ty,
                     multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                     access: terminal_psi::StructuralAccess::SharedBorrow,
-                    projected_qualifications: Vec::new(),
+                    projected_qualifications: std::sync::Arc::from([]),
                     shape: calling_conventions::ValueShape::integer(8, 8),
                     placement: calling_conventions::ValuePlacement {
                         shape: calling_conventions::ValueShape::integer(8, 8),
@@ -11010,7 +11010,7 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
                     structural_type: struct_ty,
                     multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                     access: terminal_psi::StructuralAccess::SharedBorrow,
-                    projected_qualifications: Vec::new(),
+                    projected_qualifications: std::sync::Arc::from([]),
                     shape: calling_conventions::ValueShape::integer(8, 8),
                     placement: calling_conventions::ValuePlacement {
                         shape: calling_conventions::ValueShape::integer(8, 8),

@@ -273,7 +273,7 @@ pub(crate) fn lower_byte_observation_with_lengths(
                     psi_operation: *psi_operation,
                     source_value: result.value,
                     source: source.clone(),
-                    indices,
+                    indices: indices.into(),
                     // `BoundedOwned` places its live length at offset 0 before
                     // inline bytes; `BorrowedView` places `(ptr, len)` so length
                     // sits at byte offset 8.
@@ -346,7 +346,7 @@ pub(crate) fn lower_byte_observation_with_lengths(
         psi_operation,
         source_value: result.value,
         source: source.clone(),
-        indices,
+        indices: indices.into(),
         index: index_value.into_operand(*index)?,
         length: *length,
         obligation: *obligation,
@@ -583,7 +583,8 @@ pub(crate) fn resolve_byte_view(
         if parameter.structural_type != semantic.structural_type
             || parameter.access != semantic.access
             || parameter.multiplicity != semantic.multiplicity
-            || parameter.projected_qualifications != semantic.projected_qualifications
+            || parameter.projected_qualifications.as_ref()
+                != semantic.projected_qualifications.as_slice()
             || parameter.shape != expected_shape
         {
             return Err(invalid());
@@ -686,7 +687,7 @@ pub(crate) fn resolve_byte_view(
             psi_operation: *psi_operation,
             place,
             source: source.clone(),
-            indices,
+            indices: indices.into(),
             start,
             end,
             length: *length,

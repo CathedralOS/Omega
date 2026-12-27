@@ -376,7 +376,7 @@ pub(crate) fn validate(
             };
         let semantic = terminal_psi::StructuralArgument {
             place: argument.place,
-            path: argument.path.clone(),
+            path: argument.path.to_vec(),
             access: argument.access,
         };
         let slice = argument.path.is_empty()

@@ -108,7 +108,8 @@ fn native_root(
                 types.catalog,
                 *graph.place_types.get(&slot.root)?,
                 &slot.path,
-            )?,
+            )?
+            .into(),
         })
     };
     let (base, projection) = match source {

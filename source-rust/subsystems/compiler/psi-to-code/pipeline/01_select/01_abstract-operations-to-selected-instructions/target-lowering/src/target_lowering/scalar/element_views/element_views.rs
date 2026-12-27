@@ -348,7 +348,7 @@ pub(crate) fn lower_element_observation_with_lengths(
                     psi_operation: *psi_operation,
                     source_value: result.value,
                     source: source.clone(),
-                    indices,
+                    indices: indices.into(),
                     length_byte_offset:
                         calling_conventions::terminal_layout::element_view_length_at(
                             &declaration.shape,
@@ -412,11 +412,11 @@ pub(crate) fn lower_element_observation_with_lengths(
                 psi_operation,
                 source_value: result.value,
                 source: source.clone(),
-                indices,
+                indices: indices.into(),
                 index: index_value.into_operand(*index)?,
                 length: *length,
                 obligation: *obligation,
-                path: path.clone(),
+                path: path.clone().into(),
                 element_byte_offset,
             }),
         },
@@ -425,11 +425,11 @@ pub(crate) fn lower_element_observation_with_lengths(
                 psi_operation,
                 source_value: result.value,
                 source: source.clone(),
-                indices,
+                indices: indices.into(),
                 index: index_value.into_operand(*index)?,
                 length: *length,
                 obligation: *obligation,
-                path: path.clone(),
+                path: path.clone().into(),
                 element_byte_offset,
             },
         ),
@@ -488,11 +488,11 @@ pub(crate) fn float_element_read(
             psi_operation: *psi_operation,
             source_value: result.value,
             source: source.clone(),
-            indices,
+            indices: indices.into(),
             index: value.into_operand(*index)?,
             length: *length,
             obligation: *obligation,
-            path: path.clone(),
+            path: path.clone().into(),
             element_byte_offset,
         },
     )
@@ -735,7 +735,7 @@ pub(crate) fn resolve_element_view(
                 element: *element,
                 root_structural_type,
                 source_byte_offset,
-                indices,
+                indices: indices.into(),
                 extent,
                 region,
                 element_stride,
@@ -796,7 +796,8 @@ pub(crate) fn resolve_element_view(
             || parameter.structural_type != semantic.structural_type
             || parameter.access != semantic.access
             || parameter.multiplicity != semantic.multiplicity
-            || parameter.projected_qualifications != semantic.projected_qualifications
+            || parameter.projected_qualifications.as_ref()
+                != semantic.projected_qualifications.as_slice()
             || parameter.shape != expected_shape
         {
             return Err(invalid());
@@ -876,7 +877,7 @@ pub(crate) fn resolve_element_view(
             psi_operation: *psi_operation,
             place,
             source: source.clone(),
-            indices,
+            indices: indices.into(),
             start,
             end,
             length: *length,

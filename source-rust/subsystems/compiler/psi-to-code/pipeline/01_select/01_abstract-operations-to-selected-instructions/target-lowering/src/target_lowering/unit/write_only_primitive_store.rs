@@ -87,7 +87,8 @@ pub(crate) fn lower_write_only_primitive_store(
                             && target.structural_type == parameter.structural_type
                             && target.multiplicity == parameter.multiplicity
                             && target.access == parameter.access
-                            && target.projected_qualifications == parameter.projected_qualifications
+                            && target.projected_qualifications.as_ref()
+                                == parameter.projected_qualifications.as_slice()
                     })
                     .ok_or_else(invalid)?;
                 let root_shape = super::super::structural_layout::structural_shape(

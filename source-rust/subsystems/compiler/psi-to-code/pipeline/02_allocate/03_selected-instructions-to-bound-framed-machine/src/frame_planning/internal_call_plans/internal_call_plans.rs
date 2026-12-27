@@ -295,7 +295,7 @@ fn prepare(
             arguments.push(PhysicalStructuralCallArgument {
                 place: target.place,
                 access: target.access,
-                path: target.path.clone(),
+                path: target.path.to_vec(),
                 root_structural_type: target.root_structural_type,
                 structural_type: target.structural_type,
                 shape: target.shape,
