@@ -536,19 +536,29 @@ impl ProviderReach<'_> {
 /// callback registrar, or selection error, it returns `None` and the caller
 /// executes the exact `BoundaryCallReach` loop unchanged (100% fail-closed,
 /// identical least fixpoint).
-#[allow(clippy::too_many_arguments)]
-fn try_direct_close_roots(
-    module: &TerminalModule,
+struct DirectCloseContext<'a> {
+    module: &'a TerminalModule,
     program: terminal_psi::TerminalPsiIdentity,
-    analyses: &ModuleAnalyses<'_>,
-    target: &str,
+    analyses: &'a ModuleAnalyses<'a>,
+    target: &'a str,
+    machine_id_bound: usize,
+}
+
+fn try_direct_close_roots(
+    ctx: DirectCloseContext<'_>,
     entry_roots: &[MachineId],
     selected_requirements: &[BoundaryMachineId],
     sorted_selected_requirements: &[BoundaryMachineId],
     numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
     callbacks: Option<&[terminal_semantics::callable_values::CallableInvocationRoot]>,
-    machine_id_bound: usize,
 ) -> Option<(ClosedLogicalProviderReach, bool)> {
+    let DirectCloseContext {
+        module,
+        program,
+        analyses,
+        target,
+        machine_id_bound,
+    } = ctx;
     if entry_roots.is_empty() {
         return None;
     }
@@ -1078,16 +1088,18 @@ fn close_roots_with_analyses(
         .and_then(|_| terminal_semantics::callable_values::callback_roots(module).ok());
     if let Ok(analyses_ref) = analyses
         && let Some(outcome) = try_direct_close_roots(
-            module,
-            program,
-            analyses_ref,
-            target,
+            DirectCloseContext {
+                module,
+                program,
+                analyses: analyses_ref,
+                target,
+                machine_id_bound,
+            },
             entry_roots,
             selected_requirements,
             &sorted_selected_requirements,
             numeric_support,
             callbacks.as_deref(),
-            machine_id_bound,
         )
     {
         return Ok(outcome);

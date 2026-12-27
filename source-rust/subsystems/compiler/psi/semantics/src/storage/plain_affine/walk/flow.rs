@@ -3,6 +3,12 @@
 
 use super::*;
 
+pub(super) struct BlockWalkInput<'a> {
+    pub(super) live: &'a [IdSet<PlaceId>],
+    pub(super) bound_output: bool,
+    pub(super) pass: FrontierPass<'a>,
+}
+
 /// A nonreturning call into a checked privilege transfer ends the caller's
 /// frame too. Follow terminal calls through ordinary wrappers, but leave
 /// crashes, divergence and external process exit their abandonment semantics.
@@ -509,25 +515,29 @@ impl<'a> Analysis<'a> {
             machine,
             block_id,
             state,
-            live,
-            bound_output,
-            pass,
+            BlockWalkInput {
+                live,
+                bound_output,
+                pass,
+            },
             &mut arrivals,
         )?;
         Ok(arrivals)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn walk_into(
         &mut self,
         machine: &TerminalMachine,
         block_id: semantic_vocabulary::BlockId,
         mut state: State,
-        live: &[IdSet<PlaceId>],
-        bound_output: bool,
-        pass: FrontierPass<'_>,
+        input: BlockWalkInput<'_>,
         arrivals: &mut Vec<Arrival>,
     ) -> Result<(), Error> {
+        let BlockWalkInput {
+            live,
+            bound_output,
+            pass,
+        } = input;
         use terminal_psi::Terminator;
         self.successor = None;
         let block = machine

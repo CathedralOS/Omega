@@ -26,6 +26,7 @@
 // resolution lives in `access.rs`; backward liveness lives in `liveness.rs`;
 // proof-only erased observations live in `erased.rs`.
 
+use super::analysis_flow::BlockWalkInput;
 use super::*;
 
 /// Result of one ownership walk, plus whether a walk without claims stopped early.
@@ -967,9 +968,11 @@ pub(super) fn walk(
             machine,
             block_id,
             state,
-            &live,
-            false,
-            FrontierPass::FindJoins,
+            BlockWalkInput {
+                live: &live,
+                bound_output: false,
+                pass: FrontierPass::FindJoins,
+            },
             &mut arrivals,
         )?;
         for arrival in arrivals.drain(..) {
@@ -1026,12 +1029,14 @@ pub(super) fn walk(
             machine,
             block.id,
             state,
-            &live,
-            bound_output,
-            if straight_line {
-                FrontierPass::CheckStraightLine
-            } else {
-                FrontierPass::CheckJoins(&entering)
+            BlockWalkInput {
+                live: &live,
+                bound_output,
+                pass: if straight_line {
+                    FrontierPass::CheckStraightLine
+                } else {
+                    FrontierPass::CheckJoins(&entering)
+                },
             },
             &mut arrivals,
         )?;

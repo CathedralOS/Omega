@@ -3,6 +3,12 @@
 
 use super::*;
 
+struct DefaultWalkScratch<'a> {
+    path: &'a mut Vec<StructuralPathSegment>,
+    active: &'a mut Vec<StructuralTypeId>,
+    result: &'a mut Vec<DefaultRequirement>,
+}
+
 /// Routed domains that `operation`'s callee contract proves restored on its
 /// `argument_index`-th structural parameter at normal handback.
 pub(super) fn call_restored_domains(
@@ -490,6 +496,8 @@ impl<'a> DefaultRequirements<'a> {
         &self,
         observed_indices: impl Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>>,
     ) -> Judged<Vec<DefaultRequirement>> {
+        let mut path = Vec::new();
+        let mut active = Vec::new();
         let mut result = Vec::new();
         for (place, ty, _) in &self.declared.declared {
             if self
@@ -500,14 +508,19 @@ impl<'a> DefaultRequirements<'a> {
             {
                 continue;
             }
+            path.clear();
+            active.clear();
+            let mut scratch = DefaultWalkScratch {
+                path: &mut path,
+                active: &mut active,
+                result: &mut result,
+            };
             self.walk_with(
                 *place,
-                &mut Vec::new(),
                 *ty,
                 DefaultDemand::Snapshot,
                 &observed_indices,
-                &mut Vec::new(),
-                &mut result,
+                &mut scratch,
             )?;
         }
         Ok(result)
@@ -739,26 +752,30 @@ impl<'a> DefaultRequirements<'a> {
         active: &mut Vec<StructuralTypeId>,
         result: &mut Vec<DefaultRequirement>,
     ) -> Judged<()> {
-        self.walk_with(root, path, carrier, demand, &|_, _, _| None, active, result)
+        let mut scratch = DefaultWalkScratch {
+            path,
+            active,
+            result,
+        };
+        self.walk_with(root, carrier, demand, &|_, _, _| None, &mut scratch)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn walk_with(
         &self,
         root: PlaceId,
-        path: &mut Vec<StructuralPathSegment>,
         carrier: StructuralTypeId,
         demand: DefaultDemand,
         observed: &impl Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>>,
-        active: &mut Vec<StructuralTypeId>,
-        result: &mut Vec<DefaultRequirement>,
+        scratch: &mut DefaultWalkScratch<'_>,
     ) -> Judged<()> {
-        if active.contains(&carrier) {
+        if scratch.active.contains(&carrier) {
             return Err(self.error("recursive inline storage has no finite default inventory"));
         }
-        active.push(carrier);
+        scratch.active.push(carrier);
         let zero = matches!(demand, DefaultDemand::Restoration);
-        result.extend(self.at(root, path, carrier, demand)?);
+        scratch
+            .result
+            .extend(self.at(root, scratch.path, carrier, demand)?);
         match &self.declaration(carrier)?.shape {
             StructuralTypeShape::FixedArray {
                 element,
@@ -769,9 +786,10 @@ impl<'a> DefaultRequirements<'a> {
                 let mut all = element_has_defaults;
                 if let Some(row) = self.declared.row(root) {
                     for qualified in &row.2.projected {
-                        let Some(suffix) =
-                            StructuralPathQualification::selected_suffix(&qualified.path, path)
-                        else {
+                        let Some(suffix) = StructuralPathQualification::selected_suffix(
+                            &qualified.path,
+                            scratch.path,
+                        ) else {
                             continue;
                         };
                         match suffix.first() {
@@ -816,7 +834,7 @@ impl<'a> DefaultRequirements<'a> {
                 // above and the independent restoration obligations remain exact.
                 if all
                     && matches!(demand, DefaultDemand::Snapshot)
-                    && let Some(indices) = observed(root, path, *length)
+                    && let Some(indices) = observed(root, scratch.path, *length)
                 {
                     selected.extend(indices.into_iter().filter(|index| index < length));
                     all = false;
@@ -828,12 +846,11 @@ impl<'a> DefaultRequirements<'a> {
                     selected.dedup();
                 }
                 let mut visit = |index| {
-                    path.push(StructuralPathSegment::FixedIndex(index));
-                    let before = result.len();
-                    let walked =
-                        self.walk_with(root, path, *element, demand, observed, active, result);
-                    path.pop();
-                    walked.map(|()| result.len() != before)
+                    scratch.path.push(StructuralPathSegment::FixedIndex(index));
+                    let before = scratch.result.len();
+                    let walked = self.walk_with(root, *element, demand, observed, scratch);
+                    scratch.path.pop();
+                    walked.map(|()| scratch.result.len() != before)
                 };
                 if all && zero {
                     // An indexed qualification may distinguish its element. Every
@@ -880,13 +897,13 @@ impl<'a> DefaultRequirements<'a> {
                 ..
             } if zero => {}
             StructuralTypeShape::Record { fields, .. } => {
-                self.fields(root, path, fields, demand, observed, active, result)?;
+                self.fields(root, fields, demand, observed, scratch)?;
             }
             shape @ (StructuralTypeShape::Sum { .. }
             | StructuralTypeShape::Mixed { .. }
             | StructuralTypeShape::TargetSum { .. }) => {
                 let (common, cases) = shape.sum_members().expect("matched sum shape");
-                self.fields(root, path, common, demand, observed, active, result)?;
+                self.fields(root, common, demand, observed, scratch)?;
                 let cases = if zero {
                     let (selected, _) = shape
                         .zero_case()
@@ -896,9 +913,9 @@ impl<'a> DefaultRequirements<'a> {
                     cases
                 };
                 for case in cases {
-                    path.push(StructuralPathSegment::Case(case.id));
-                    self.fields(root, path, &case.fields, demand, observed, active, result)?;
-                    path.pop();
+                    scratch.path.push(StructuralPathSegment::Case(case.id));
+                    self.fields(root, &case.fields, demand, observed, scratch)?;
+                    scratch.path.pop();
                 }
             }
             // References are independent storage, not inline descendants.
@@ -911,28 +928,27 @@ impl<'a> DefaultRequirements<'a> {
             _ if !zero => {}
             _ => return Err(self.error("zero storage has no supported default inventory")),
         }
-        active.pop();
+        scratch.active.pop();
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn fields(
+    fn fields(
         &self,
         root: PlaceId,
-        path: &mut Vec<StructuralPathSegment>,
         fields: &[terminal_psi::StructuralFieldDeclaration],
         demand: DefaultDemand,
         observed: &impl Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>>,
-        active: &mut Vec<StructuralTypeId>,
-        result: &mut Vec<DefaultRequirement>,
+        scratch: &mut DefaultWalkScratch<'_>,
     ) -> Judged<()> {
         for field in fields {
             if let terminal_psi::StructuralFieldType::Structural(nested) = field.field_type {
-                path.push(StructuralPathSegment::Field(field.identity));
-                if self.type_has_defaults(nested)? || self.projected_beneath(root, path) {
-                    self.walk_with(root, path, nested, demand, observed, active, result)?;
+                scratch
+                    .path
+                    .push(StructuralPathSegment::Field(field.identity));
+                if self.type_has_defaults(nested)? || self.projected_beneath(root, scratch.path) {
+                    self.walk_with(root, nested, demand, observed, scratch)?;
                 }
-                path.pop();
+                scratch.path.pop();
             }
         }
         Ok(())
