@@ -1,0 +1,15 @@
+public data Reading [copy] {
+    value: u8;
+}
+
+public boundary trait Output {
+    machine sample(
+        enabled: bool8,
+        reading: @Reading,
+        fallback: u8
+    ) -> u8
+        reaches none;
+
+    machine clear()
+        reaches none;
+}
