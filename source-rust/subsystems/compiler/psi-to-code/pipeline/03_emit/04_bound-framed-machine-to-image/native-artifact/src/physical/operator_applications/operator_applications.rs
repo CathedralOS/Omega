@@ -55,7 +55,7 @@ pub(super) fn derive_operator_physical_span(
         .admission
         .calls()
         .ok_or("missing operator admission")?;
-    let operators = facts.operations.operators.as_slice();
+    let operators = facts.operations.operators.as_ref();
     let key = (occurrence.machine(), occurrence.operation());
     let operation = if operators_sorted {
         let position = operators_order_partition_empty(operators, key);

@@ -101,11 +101,8 @@ impl super::VerifiedPsiOptimizationInput {
         }
         let mut sites = Vec::new();
         use target_vocabulary::foreign_calls::{OperatorFact, PhysicalOperations};
-        let mut operations = PhysicalOperations {
-            candidates: module.interfaces.provider_candidates.clone(),
-            coverage: coverage.cloned(),
-            ..Default::default()
-        };
+        let mut operators = Vec::new();
+        let mut writes = Vec::new();
         let mut demands = coverage
             .into_iter()
             .flat_map(|coverage| coverage.references())
@@ -137,9 +134,7 @@ impl super::VerifiedPsiOptimizationInput {
                         } else {
                             OperatorFact::Unsupported
                         };
-                        operations
-                            .operators
-                            .push((machine.id, operation.id, ordinal, fact));
+                        operators.push((machine.id, operation.id, ordinal, fact));
                     }
                     if let OperationKind::PortWrite {
                         service,
@@ -147,9 +142,7 @@ impl super::VerifiedPsiOptimizationInput {
                         value,
                     } = operation.kind
                     {
-                        operations
-                            .writes
-                            .push((machine.id, operation.id, service, port, value));
+                        writes.push((machine.id, operation.id, service, port, value));
                     }
                     if let OperationKind::BoundaryCall {
                         boundary,
@@ -164,10 +157,12 @@ impl super::VerifiedPsiOptimizationInput {
                             site: InvocationSite::Operation(operation.id),
                             boundary: *boundary,
                             completion: BoundaryCompletion::NormalReturn,
-                            arguments: arguments.clone(),
-                            structural_arguments: structural_arguments.clone(),
+                            arguments: std::sync::Arc::from(arguments.as_slice()),
+                            structural_arguments: std::sync::Arc::from(
+                                structural_arguments.as_slice(),
+                            ),
                             result: Some(operation.result.clone()),
-                            receipts: completion_receipts.clone(),
+                            receipts: std::sync::Arc::from(completion_receipts.as_slice()),
                             ordinal,
                         });
                     }
@@ -187,10 +182,10 @@ impl super::VerifiedPsiOptimizationInput {
                         site: InvocationSite::ExternalCompletion(*edge),
                         boundary: *boundary,
                         completion: BoundaryCompletion::External(*kind),
-                        arguments: arguments.clone(),
-                        structural_arguments: structural_arguments.clone(),
+                        arguments: std::sync::Arc::from(arguments.as_slice()),
+                        structural_arguments: std::sync::Arc::from(structural_arguments.as_slice()),
                         result: None,
-                        receipts: Vec::new(),
+                        receipts: std::sync::Arc::from([]),
                         ordinal,
                     });
                 }
@@ -204,10 +199,16 @@ impl super::VerifiedPsiOptimizationInput {
                 "native artifact boundary application does not rejoin one Terminal operation",
             );
         }
+        let operations = PhysicalOperations {
+            operators: operators.into(),
+            writes: writes.into(),
+            candidates: std::sync::Arc::from(module.interfaces.provider_candidates.as_slice()),
+            coverage: coverage.cloned(),
+        };
         self.boundary_calls = std::sync::Arc::new(BoundaryCalls::new(
             self.plan.structural_types.clone(),
             providers.native_bindings().identity_digest(),
-            providers.native_calling().to_vec(),
+            providers.native_calling(),
             operations,
             plans,
             sites,

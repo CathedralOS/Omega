@@ -10,10 +10,10 @@ pub struct BoundaryCall {
     pub site: InvocationSite,
     pub boundary: BoundaryMachineId,
     pub completion: BoundaryCompletion,
-    pub arguments: Vec<ValueId>,
-    pub structural_arguments: Vec<StructuralArgument>,
+    pub arguments: std::sync::Arc<[ValueId]>,
+    pub structural_arguments: std::sync::Arc<[StructuralArgument]>,
     pub result: Option<OperationResult>,
-    pub receipts: Vec<terminal_psi::CompletionReceipt>,
+    pub receipts: std::sync::Arc<[terminal_psi::CompletionReceipt]>,
     pub ordinal: usize,
 }
 
@@ -39,41 +39,45 @@ pub enum OperatorFact {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PhysicalOperations {
-    pub operators: Vec<(
-        MachineId,
-        semantic_vocabulary::OperationId,
-        usize,
-        OperatorFact,
-    )>,
-    pub writes: Vec<(
-        MachineId,
-        semantic_vocabulary::OperationId,
-        semantic_vocabulary::ServiceId,
-        u16,
-        u8,
-    )>,
-    pub candidates: Vec<terminal_psi::ProviderCandidateConformance>,
+    pub operators: std::sync::Arc<
+        [(
+            MachineId,
+            semantic_vocabulary::OperationId,
+            usize,
+            OperatorFact,
+        )],
+    >,
+    pub writes: std::sync::Arc<
+        [(
+            MachineId,
+            semantic_vocabulary::OperationId,
+            semantic_vocabulary::ServiceId,
+            u16,
+            u8,
+        )],
+    >,
+    pub candidates: std::sync::Arc<[terminal_psi::ProviderCandidateConformance]>,
     pub coverage: Option<boundary_applications::TerminalBoundaryApplicationCoverage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BoundaryCalls {
     pub operations: PhysicalOperations,
-    pub plans: Vec<crate::provider_plans::NativeSelectedProviderPlan>,
+    pub plans: std::sync::Arc<[crate::provider_plans::NativeSelectedProviderPlan]>,
     pub layouts: structural_storage::structural_type_catalog::StructuralTypeCatalog,
     pub native_digest: [u8; 32],
-    pub calling: Vec<calling_conventions::BoundaryCallingApplication>,
-    sites: Vec<BoundaryCall>,
-    supplies: Vec<BoundarySupply>,
+    pub calling: std::sync::Arc<[calling_conventions::BoundaryCallingApplication]>,
+    sites: std::sync::Arc<[BoundaryCall]>,
+    supplies: std::sync::Arc<[BoundarySupply]>,
 }
 
 impl BoundaryCalls {
     pub fn new(
         layouts: structural_storage::structural_type_catalog::StructuralTypeCatalog,
         native_digest: [u8; 32],
-        calling: Vec<calling_conventions::BoundaryCallingApplication>,
+        calling: impl Into<std::sync::Arc<[calling_conventions::BoundaryCallingApplication]>>,
         operations: PhysicalOperations,
-        plans: Vec<crate::provider_plans::NativeSelectedProviderPlan>,
+        plans: impl Into<std::sync::Arc<[crate::provider_plans::NativeSelectedProviderPlan]>>,
         mut sites: Vec<BoundaryCall>,
         mut supplies: Vec<BoundarySupply>,
     ) -> Result<Self, &'static str> {
@@ -89,13 +93,13 @@ impl BoundaryCalls {
             return Err("duplicate boundary or invocation site in admitted call facts");
         }
         Ok(Self {
-            plans,
+            plans: plans.into(),
             operations,
             layouts,
             native_digest,
-            calling,
-            sites,
-            supplies,
+            calling: calling.into(),
+            sites: sites.into(),
+            supplies: supplies.into(),
         })
     }
 

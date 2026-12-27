@@ -457,7 +457,7 @@ fn derive_object_physical_evidence(
             .admission
             .calls()
             .map_or((false, Vec::new()), |calls| {
-                let operators = calls.operations.operators.as_slice();
+                let operators = calls.operations.operators.as_ref();
                 if operators.is_sorted_by_key(|row| (row.0, row.1)) {
                     (true, Vec::new())
                 } else {
@@ -736,7 +736,7 @@ fn derive_identity_projection(
     }
     let mut operator_occurrences = Vec::with_capacity(operator_operations.len());
     let mut boundary_occurrences = Vec::new();
-    for &(machine, operation, ordinal, _) in &calls.operations.operators {
+    for &(machine, operation, ordinal, _) in calls.operations.operators.iter() {
         if operator_operations.binary_search(&operation).is_err() {
             return Err("admitted operator does not belong to this projection");
         }
