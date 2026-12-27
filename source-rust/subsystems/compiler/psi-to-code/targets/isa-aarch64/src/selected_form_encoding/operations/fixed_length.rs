@@ -26,121 +26,32 @@ use selected_instructions::{MachineAlternativeFamily as Family, MachineAlternati
 const STRAIGHT_LINE_LIMIT: u64 = 256;
 
 #[inline]
-const fn ldr_q_uoff(vt: u8, rn: u8, byte_offset: u32) -> u32 {
-    0x3dc0_0000 | ((byte_offset / 16) << 10) | ((rn as u32) << 5) | (vt as u32)
+const fn uoff(base: u32, rt: u8, rn: u8, byte_offset: u32, scale: u32) -> u32 {
+    base | ((byte_offset / scale) << 10) | ((rn as u32) << 5) | (rt as u32)
 }
 
 #[inline]
-const fn str_q_uoff(vt: u8, rn: u8, byte_offset: u32) -> u32 {
-    0x3d80_0000 | ((byte_offset / 16) << 10) | ((rn as u32) << 5) | (vt as u32)
+const fn ur_off(base: u32, rt: u8, rn: u8, offset: u32) -> u32 {
+    base | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (rt as u32)
 }
 
 #[inline]
-const fn ldr_x_uoff(rt: u8, rn: u8, byte_offset: u32) -> u32 {
-    0xf940_0000 | ((byte_offset / 8) << 10) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn str_x_uoff(rt: u8, rn: u8, byte_offset: u32) -> u32 {
-    0xf900_0000 | ((byte_offset / 8) << 10) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn ldr_w_uoff(rt: u8, rn: u8, byte_offset: u32) -> u32 {
-    0xb940_0000 | ((byte_offset / 4) << 10) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn str_w_uoff(rt: u8, rn: u8, byte_offset: u32) -> u32 {
-    0xb900_0000 | ((byte_offset / 4) << 10) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn ldur_w_off(rt: u8, rn: u8, offset: u32) -> u32 {
-    0xb840_0000 | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn stur_w_off(rt: u8, rn: u8, offset: u32) -> u32 {
-    0xb800_0000 | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn ldrh_uoff(rt: u8, rn: u8, byte_offset: u32) -> u32 {
-    0x7940_0000 | ((byte_offset / 2) << 10) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn strh_uoff(rt: u8, rn: u8, byte_offset: u32) -> u32 {
-    0x7900_0000 | ((byte_offset / 2) << 10) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn ldrb_uoff(rt: u8, rn: u8, byte_offset: u32) -> u32 {
-    0x3940_0000 | (byte_offset << 10) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn strb_uoff(rt: u8, rn: u8, byte_offset: u32) -> u32 {
-    0x3900_0000 | (byte_offset << 10) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn ldurb_off(rt: u8, rn: u8, offset: u32) -> u32 {
-    0x3840_0000 | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn sturb_off(rt: u8, rn: u8, offset: u32) -> u32 {
-    0x3800_0000 | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn ldurh_off(rt: u8, rn: u8, offset: u32) -> u32 {
-    0x7840_0000 | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn sturh_off(rt: u8, rn: u8, offset: u32) -> u32 {
-    0x7800_0000 | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn ldur_x_off(rt: u8, rn: u8, offset: u32) -> u32 {
-    0xf840_0000 | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn stur_x_off(rt: u8, rn: u8, offset: u32) -> u32 {
-    0xf800_0000 | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (rt as u32)
-}
-
-#[inline]
-const fn ldur_q_off(vt: u8, rn: u8, offset: u32) -> u32 {
-    0x3cc0_0000 | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (vt as u32)
-}
-
-#[inline]
-const fn stur_q_off(vt: u8, rn: u8, offset: u32) -> u32 {
-    0x3c80_0000 | ((offset & 0x1ff) << 12) | ((rn as u32) << 5) | (vt as u32)
-}
-
-#[inline]
-const fn ldst_q_load(vt: u8, rn: u8, byte_offset: u32) -> u32 {
-    if byte_offset.is_multiple_of(16) {
-        ldr_q_uoff(vt, rn, byte_offset)
+const fn ldst_off(uoff_base: u32, ur_base: u32, scale: u32, rt: u8, rn: u8, offset: u32) -> u32 {
+    if offset.is_multiple_of(scale) {
+        uoff(uoff_base, rt, rn, offset, scale)
     } else {
-        ldur_q_off(vt, rn, byte_offset)
+        ur_off(ur_base, rt, rn, offset)
     }
 }
 
 #[inline]
-const fn ldst_q_store(vt: u8, rn: u8, byte_offset: u32) -> u32 {
-    if byte_offset.is_multiple_of(16) {
-        str_q_uoff(vt, rn, byte_offset)
-    } else {
-        stur_q_off(vt, rn, byte_offset)
-    }
+const fn read_le_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
 }
 
 /// Emit an overlap-safe tail copy of `remaining` (`1..=63`) bytes starting at
@@ -155,7 +66,7 @@ fn emit_straight_line_tail(
     base_offset: u32,
     remaining: u32,
 ) {
-    debug_assert!((1..=63).contains(&remaining));
+    assert!((1..=63).contains(&remaining));
     // First load all 16-byte / 32-byte chunks into q0..q2.
     let mut offset = base_offset;
     let mut left = remaining;
@@ -170,145 +81,103 @@ fn emit_straight_line_tail(
     let off_16 = offset;
     let q_16 = if has_32 { 2 } else { 0 };
     if has_16 {
-        words.push(ldst_q_load(q_16, source, offset));
+        words.push(ldst_off(0x3dc0_0000, 0x3cc0_0000, 16, q_16, source, offset));
         offset += 16;
         left -= 16;
     }
-    // Now load remaining `0..=15` bytes using `scratch` (and `cursor` if needed).
+    // Load remaining `0..=15` bytes using `scratch` (and `cursor` if needed).
     // Two overlapping loads cover every length `9..=15` and `5..=7` cleanly.
-    let (gpr_load1, gpr_store1, gpr_load2, gpr_store2) = match left {
-        0 => (None, None, None, None),
-        1 => (
-            Some(ldrb_uoff(scratch, source, offset)),
-            Some(strb_uoff(scratch, destination, offset)),
-            None,
-            None,
-        ),
-        2 => (
-            Some(if offset.is_multiple_of(2) {
-                ldrh_uoff(scratch, source, offset)
-            } else {
-                ldurh_off(scratch, source, offset)
-            }),
-            Some(if offset.is_multiple_of(2) {
-                strh_uoff(scratch, destination, offset)
-            } else {
-                sturh_off(scratch, destination, offset)
-            }),
-            None,
-            None,
-        ),
-        3 => (
-            Some(if offset.is_multiple_of(2) {
-                ldrh_uoff(scratch, source, offset)
-            } else {
-                ldurh_off(scratch, source, offset)
-            }),
-            Some(if offset.is_multiple_of(2) {
-                strh_uoff(scratch, destination, offset)
-            } else {
-                sturh_off(scratch, destination, offset)
-            }),
-            Some(ldurb_off(cursor, source, offset + 2)),
-            Some(sturb_off(cursor, destination, offset + 2)),
-        ),
-        4 => (
-            Some(if offset.is_multiple_of(4) {
-                ldr_w_uoff(scratch, source, offset)
-            } else {
-                ldur_w_off(scratch, source, offset)
-            }),
-            Some(if offset.is_multiple_of(4) {
-                str_w_uoff(scratch, destination, offset)
-            } else {
-                stur_w_off(scratch, destination, offset)
-            }),
-            None,
-            None,
-        ),
-        5..=7 => {
-            let tail = offset + left - 4;
-            (
-                Some(if offset.is_multiple_of(4) {
-                    ldr_w_uoff(scratch, source, offset)
-                } else {
-                    ldur_w_off(scratch, source, offset)
-                }),
-                Some(if offset.is_multiple_of(4) {
-                    str_w_uoff(scratch, destination, offset)
-                } else {
-                    stur_w_off(scratch, destination, offset)
-                }),
-                Some(if tail.is_multiple_of(4) {
-                    ldr_w_uoff(cursor, source, tail)
-                } else {
-                    ldur_w_off(cursor, source, tail)
-                }),
-                Some(if tail.is_multiple_of(4) {
-                    str_w_uoff(cursor, destination, tail)
-                } else {
-                    stur_w_off(cursor, destination, tail)
-                }),
-            )
+    let mut gpr_stores = [None, None];
+    let mut store_count = 0usize;
+    let mut push_gpr =
+        |load_u: u32, load_ur: u32, store_u: u32, store_ur: u32, scale: u32, reg: u8, off: u32| {
+            words.push(ldst_off(load_u, load_ur, scale, reg, source, off));
+            gpr_stores[store_count] =
+                Some(ldst_off(store_u, store_ur, scale, reg, destination, off));
+            store_count += 1;
+        };
+    if left == 1 {
+        push_gpr(
+            0x3940_0000,
+            0x3840_0000,
+            0x3900_0000,
+            0x3800_0000,
+            1,
+            scratch,
+            offset,
+        );
+    } else if left == 2 || left == 3 {
+        push_gpr(
+            0x7940_0000,
+            0x7840_0000,
+            0x7900_0000,
+            0x7800_0000,
+            2,
+            scratch,
+            offset,
+        );
+        if left == 3 {
+            words.push(ur_off(0x3840_0000, cursor, source, offset + 2));
+            gpr_stores[store_count] = Some(ur_off(0x3800_0000, cursor, destination, offset + 2));
         }
-        8 => (
-            Some(if offset.is_multiple_of(8) {
-                ldr_x_uoff(scratch, source, offset)
-            } else {
-                ldur_x_off(scratch, source, offset)
-            }),
-            Some(if offset.is_multiple_of(8) {
-                str_x_uoff(scratch, destination, offset)
-            } else {
-                stur_x_off(scratch, destination, offset)
-            }),
-            None,
-            None,
-        ),
-        9..=15 => {
-            let tail = offset + left - 8;
-            (
-                Some(if offset.is_multiple_of(8) {
-                    ldr_x_uoff(scratch, source, offset)
-                } else {
-                    ldur_x_off(scratch, source, offset)
-                }),
-                Some(if offset.is_multiple_of(8) {
-                    str_x_uoff(scratch, destination, offset)
-                } else {
-                    stur_x_off(scratch, destination, offset)
-                }),
-                Some(if tail.is_multiple_of(8) {
-                    ldr_x_uoff(cursor, source, tail)
-                } else {
-                    ldur_x_off(cursor, source, tail)
-                }),
-                Some(if tail.is_multiple_of(8) {
-                    str_x_uoff(cursor, destination, tail)
-                } else {
-                    stur_x_off(cursor, destination, tail)
-                }),
-            )
+    } else if (4..=7).contains(&left) {
+        push_gpr(
+            0xb940_0000,
+            0xb840_0000,
+            0xb900_0000,
+            0xb800_0000,
+            4,
+            scratch,
+            offset,
+        );
+        if left > 4 {
+            push_gpr(
+                0xb940_0000,
+                0xb840_0000,
+                0xb900_0000,
+                0xb800_0000,
+                4,
+                cursor,
+                offset + left - 4,
+            );
         }
-        _ => unreachable!(),
-    };
-    if let Some(load) = gpr_load1 {
-        words.push(load);
-    }
-    if let Some(load) = gpr_load2 {
-        words.push(load);
+    } else if (8..=15).contains(&left) {
+        push_gpr(
+            0xf940_0000,
+            0xf840_0000,
+            0xf900_0000,
+            0xf800_0000,
+            8,
+            scratch,
+            offset,
+        );
+        if left > 8 {
+            push_gpr(
+                0xf940_0000,
+                0xf840_0000,
+                0xf900_0000,
+                0xf800_0000,
+                8,
+                cursor,
+                offset + left - 8,
+            );
+        }
     }
     // Store every loaded register back in exact order.
     if has_32 {
         words.push(stp_q_imm(0, 1, destination, off_32 / 16));
     }
     if has_16 {
-        words.push(ldst_q_store(q_16, destination, off_16));
+        words.push(ldst_off(
+            0x3d80_0000,
+            0x3c80_0000,
+            16,
+            q_16,
+            destination,
+            off_16,
+        ));
     }
-    if let Some(store) = gpr_store1 {
-        words.push(store);
-    }
-    if let Some(store) = gpr_store2 {
+    for store in gpr_stores.into_iter().flatten() {
         words.push(store);
     }
 }
@@ -376,48 +245,29 @@ fn emit_loop_with_exact_tail(
     if left >= 16 {
         words.extend([
             enc::rrr(0x8b00_0000, scratch, source, cursor),
-            ldr_q_uoff(0, scratch, 0),
+            uoff(0x3dc0_0000, 0, scratch, 0, 16),
             enc::rrr(0x8b00_0000, scratch, destination, cursor),
-            str_q_uoff(0, scratch, 0),
+            uoff(0x3d80_0000, 0, scratch, 0, 16),
             enc::rri12(0x9100_0000, cursor, cursor, 16),
         ]);
         left -= 16;
     }
-    if left >= 8 {
-        words.extend([
-            enc::rrr(0xf860_6800, scratch, source, cursor),
-            enc::rrr(0xf820_6800, scratch, destination, cursor),
-        ]);
-        left -= 8;
-        if left != 0 {
-            words.push(enc::rri12(0x9100_0000, cursor, cursor, 8));
+    for (width, load_op, store_op) in [
+        (8_u32, 0xf860_6800_u32, 0xf820_6800_u32),
+        (4, 0xb860_6800, 0xb820_6800),
+        (2, 0x7860_6800, 0x7820_6800),
+        (1, 0x3860_6800, 0x3820_6800),
+    ] {
+        if left >= width {
+            words.extend([
+                enc::rrr(load_op, scratch, source, cursor),
+                enc::rrr(store_op, scratch, destination, cursor),
+            ]);
+            left -= width;
+            if left != 0 {
+                words.push(enc::rri12(0x9100_0000, cursor, cursor, width as u16));
+            }
         }
-    }
-    if left >= 4 {
-        words.extend([
-            enc::rrr(0xb860_6800, scratch, source, cursor),
-            enc::rrr(0xb820_6800, scratch, destination, cursor),
-        ]);
-        left -= 4;
-        if left != 0 {
-            words.push(enc::rri12(0x9100_0000, cursor, cursor, 4));
-        }
-    }
-    if left >= 2 {
-        words.extend([
-            enc::rrr(0x7860_6800, scratch, source, cursor),
-            enc::rrr(0x7820_6800, scratch, destination, cursor),
-        ]);
-        left -= 2;
-        if left != 0 {
-            words.push(enc::rri12(0x9100_0000, cursor, cursor, 2));
-        }
-    }
-    if left == 1 {
-        words.extend([
-            enc::rrr(0x3860_6800, scratch, source, cursor),
-            enc::rrr(0x3820_6800, scratch, destination, cursor),
-        ]);
     }
 }
 
@@ -433,12 +283,7 @@ pub struct Aarch64ByteLoopResult {
 }
 
 #[inline]
-const fn stp_xzr_imm(rn: u8, byte_offset: u32) -> u32 {
-    0xa900_0000 | (((byte_offset / 8) & 0x7f) << 15) | (31 << 10) | ((rn as u32) << 5) | 31
-}
-
-#[inline]
-const fn stp_xzr_neg(rn: u8, imm7: u32) -> u32 {
+const fn stp_xzr_imm(rn: u8, imm7: u32) -> u32 {
     0xa900_0000 | ((imm7 & 0x7f) << 15) | (31 << 10) | ((rn as u32) << 5) | 31
 }
 
@@ -446,27 +291,21 @@ fn emit_zero_tail_at(words: &mut Vec<u32>, base: u8, start_offset: u32, remainin
     let mut offset = start_offset;
     let mut left = remaining;
     while left >= 16 {
-        words.push(stp_xzr_imm(base, offset));
+        words.push(stp_xzr_imm(base, offset / 8));
         offset += 16;
         left -= 16;
     }
-    if left >= 8 {
-        words.push(str_x_uoff(enc::ZR, base, offset));
-        offset += 8;
-        left -= 8;
-    }
-    if left >= 4 {
-        words.push(str_w_uoff(enc::ZR, base, offset));
-        offset += 4;
-        left -= 4;
-    }
-    if left >= 2 {
-        words.push(strh_uoff(enc::ZR, base, offset));
-        offset += 2;
-        left -= 2;
-    }
-    if left >= 1 {
-        words.push(strb_uoff(enc::ZR, base, offset));
+    for (width, store_op) in [
+        (8_u32, 0xf900_0000_u32),
+        (4, 0xb900_0000),
+        (2, 0x7900_0000),
+        (1, 0x3900_0000),
+    ] {
+        if left >= width {
+            words.push(uoff(store_op, enc::ZR, base, offset, width));
+            offset += width;
+            left -= width;
+        }
     }
 }
 
@@ -477,12 +316,9 @@ fn specialize_zero_bytes(
     if bytes.len() != 124 {
         return None;
     }
-    let read_word = |offset: usize| -> u32 {
-        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-    };
-    let w0 = read_word(0);
-    let w1 = read_word(4);
-    let w3 = read_word(12);
+    let w0 = read_le_u32(bytes, 0);
+    let w1 = read_le_u32(bytes, 4);
+    let w3 = read_le_u32(bytes, 12);
     let cursor = (w0 & 0x1f) as u8;
     let count = ((w1 >> 16) & 0x1f) as u8;
     let destination = ((w3 >> 16) & 0x1f) as u8;
@@ -524,8 +360,8 @@ fn specialize_zero_bytes(
             words.extend([
                 enc::movz(cursor, 0, 0),                            // 0: cur = 0
                 enc::rrr(0x8b00_0000, cursor, cursor, destination), // 1: cur = dst + off
-                stp_xzr_neg(cursor, 0),                             // 2: stp xzr, xzr, [cur]
-                stp_xzr_neg(cursor, 2),                             // 3: stp xzr, xzr, [cur, #16]
+                stp_xzr_imm(cursor, 0),                             // 2: stp xzr, xzr, [cur]
+                stp_xzr_imm(cursor, 2),                             // 3: stp xzr, xzr, [cur, #16]
                 enc::rrr(0xcb00_0000, cursor, cursor, destination), // 4: cur = off
                 enc::rri12(0x9100_0000, cursor, cursor, 32),        // 5: cur = off + 32
                 enc::cmp_imm(true, cursor, full_bytes as u16),      // 6: cur vs full_bytes
@@ -536,8 +372,8 @@ fn specialize_zero_bytes(
             words.extend([
                 enc::movz(cursor, 32, 0),                           // 0: cur = 32
                 enc::rrr(0x8b00_0000, cursor, cursor, destination), // 1: cur = dst + off + 32
-                stp_xzr_neg(cursor, 0x7c),                          // 2: stp xzr, xzr, [cur, #-32]
-                stp_xzr_neg(cursor, 0x7e),                          // 3: stp xzr, xzr, [cur, #-16]
+                stp_xzr_imm(cursor, 0x7c),                          // 2: stp xzr, xzr, [cur, #-32]
+                stp_xzr_imm(cursor, 0x7e),                          // 3: stp xzr, xzr, [cur, #-16]
                 enc::rrr(0xcb00_0000, cursor, cursor, destination), // 4: cur = off + 32
                 enc::rri12(0xb100_0000, cursor, cursor, 32),        // 5: adds cur, cur, #32
                 enc::b_cond(enc::HS, 3),                            // 6 -> 9
@@ -584,13 +420,10 @@ pub fn specialize_aarch64_vector_byte_loop(
     if alternative.family != Family::VectorCopyBytes || bytes.len() != 176 {
         return None;
     }
-    let read_word = |offset: usize| -> u32 {
-        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-    };
-    let w0 = read_word(0);
-    let w1 = read_word(4);
-    let w3 = read_word(12);
-    let w6 = read_word(24);
+    let w0 = read_le_u32(bytes, 0);
+    let w1 = read_le_u32(bytes, 4);
+    let w3 = read_le_u32(bytes, 12);
+    let w6 = read_le_u32(bytes, 24);
     let cursor = (w0 & 0x1f) as u8;
     let count = ((w1 >> 16) & 0x1f) as u8;
     let scratch = (w3 & 0x1f) as u8;
