@@ -1057,12 +1057,11 @@ impl DirectoryHandle<'_> {
     }
 }
 
-#[derive(Debug)]
-
 pub(super) fn recommended_retained_directory_handles() -> usize {
     4096
 }
 
+#[derive(Debug)]
 pub(super) struct DirInner {
     handle: OwnedHandle,
 }
