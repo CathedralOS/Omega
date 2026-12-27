@@ -997,7 +997,8 @@ machine emit_pow2_scale_step(
     shift: u64,
     max_shift: u64
 )
-    requires shift >= 1u64 && shift <= 32u64 {
+    requires shift >= 1u64 && shift <= 32u64
+{
     match shift <= max_shift {
         true -> {
             |tape|::immediate(table, out, tmp_reg, shift);
@@ -1044,7 +1045,8 @@ machine emit_normalize_up_step(
     shift: u64,
     target_bits: u64
 )
-    requires shift >= 1u64 && shift <= 32u64 {
+    requires shift >= 1u64 && shift <= 32u64
+{
     match shift <= target_bits {
         true -> {
             let threshold: u64 = (target >>% (shift - 1u64)) -% 1u64;
@@ -1105,7 +1107,8 @@ machine emit_normalize_down_with_div_step(
     tmp_reg: u8,
     shift: u64
 )
-    requires shift >= 1u64 && shift <= 32u64 && prec_bits <= 52u64 {
+    requires shift >= 1u64 && shift <= 32u64 && prec_bits <= 52u64
+{
     match prec_bits + shift <= 62u64 {
         true -> {
             let threshold: u64 = 1u64 <<% (prec_bits + shift);
@@ -1133,7 +1136,8 @@ machine emit_normalize_down_with_div(
     prec_bits: u64,
     tmp_reg: u8
 )
-    requires prec_bits <= 52u64 {
+    requires prec_bits <= 52u64
+{
     emit_normalize_down_with_div_step(table, out, val_reg, exp_reg, div_reg, prec_bits, tmp_reg, 32u64);
     emit_normalize_down_with_div_step(table, out, val_reg, exp_reg, div_reg, prec_bits, tmp_reg, 16u64);
     emit_normalize_down_with_div_step(table, out, val_reg, exp_reg, div_reg, prec_bits, tmp_reg, 8u64);

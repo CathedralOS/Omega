@@ -285,7 +285,8 @@ machine expect_tape_result(
     result_reg: u8,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition byte_length <= code_buf.length {
         false -> require_true(false),
         true -> {
@@ -366,7 +367,8 @@ machine test_alpha_encode(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
     mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
     |encoding|::encode(
@@ -404,7 +406,8 @@ machine test_encode_package(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
     mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
     |encoding|::encode_package(
@@ -446,7 +449,8 @@ machine test_encode_package_relocatable(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
     mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
     |encoding|::encode_package_relocatable(
@@ -490,7 +494,8 @@ machine test_link_append(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
     mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
     |link|::append(
@@ -544,14 +549,16 @@ public trait AlphaFrameTests {
 public data AlphaFrameTestFn = machine() crashes? Trap;
 
 public machine run_alpha_frame_test<const Test: AlphaFrameTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match ok {
         true -> {},
         false -> {
@@ -561,7 +568,8 @@ machine require_true(
 }
 
 machine test_frame_memory_bounds()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |bound|::BoundFramedMachineProgram;
     mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
     mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
@@ -625,7 +633,8 @@ machine test_frame_memory_bounds()
 }
 
 public machine test_spills_do_not_overlap_saved_homes()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |bound|::BoundFramedMachineProgram;
     mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
     mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
@@ -676,7 +685,8 @@ public machine test_spills_do_not_overlap_saved_homes()
 }
 
 public machine test_ninth_function_and_late_block_have_distinct_targets()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |bound|::BoundFramedMachineProgram;
     mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
     mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
@@ -772,7 +782,8 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
         requires bf_terms.length == |bound|::MAX_BOUND_BLOCKS
         requires bf_traps.length == |bound|::MAX_BOUND_TRAPPING
         requires bf_args.length == |bound|::MAX_BOUND_INSTRUCTIONS
-        terminates by 513 - index {
+        terminates by 513 - index
+    {
         transition index < 513 {
             false -> {},
             true -> {
@@ -791,7 +802,8 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
 }
 
 public machine test_call_captures_all_arguments_before_permuting()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable func: |bound|::BoundFunctionEntry;
     mutable arguments: [|bound|::CallArgument; 9];
     arguments[0].preg = 23;
@@ -816,7 +828,8 @@ public machine test_call_captures_all_arguments_before_permuting()
 }
 
 public machine test_saturating_branches_target_the_final_store()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable func: |bound|::BoundFunctionEntry;
     mutable op_entry: |bound|::BoundInstructionEntry;
     op_entry.opcode = |machine_forms|::OP_SATURATING_INTEGER;
@@ -867,7 +880,8 @@ machine eval_alpha_tape(
     r17_init: u64,
     target_reg: u8
 ) -> AlphaRunOutcome
-    requires byte_length <= code.length {
+    requires byte_length <= code.length
+{
     mutable registers: [u64; 256];
     mutable mem: [u8; 512];
     registers[16] = r16_init;
@@ -878,7 +892,8 @@ machine eval_alpha_tape(
         buffer: @[u8],
         position: u64
     ) -> u64
-        requires buffer.length >= 8u64 && position <= buffer.length - 8u64 {
+        requires buffer.length >= 8u64 && position <= buffer.length - 8u64
+    {
         (buffer[position] as u64) | ((buffer[position + 1u64] as u64) << 8u64) | ((buffer[position + 2u64] as u64) << 16u64) | ((buffer[position + 3u64] as u64) << 24u64) | ((buffer[position + 4u64] as u64) << 32u64) | ((buffer[position + 5u64] as u64) << 40u64) | ((buffer[position + 6u64] as u64) << 48u64) | ((buffer[position + 7u64] as u64) << 56u64)
     }
 
@@ -887,7 +902,8 @@ machine eval_alpha_tape(
         position: u64,
         value: u64
     )
-        requires buffer.length >= 8u64 && position <= buffer.length - 8u64 {
+        requires buffer.length >= 8u64 && position <= buffer.length - 8u64
+    {
         buffer[position] = (value & 255u64) as u8;
         buffer[position + 1u64] = ((value >> 8u64) & 255u64) as u8;
         buffer[position + 2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -963,7 +979,8 @@ machine eval_alpha_tape(
         budget: u64
     ) -> AlphaRunOutcome
         requires limit <= buffer.length && range_value.length == 256u64 && mask.length == 512u64
-        terminates by budget {
+        terminates by budget
+    {
         transition budget == 0u64 || pc >= limit {
             true -> AlphaRunOutcome { ok: false, value: 0u64 },
             false -> {
@@ -1159,7 +1176,8 @@ machine eval_alpha_tape(
 }
 
 public machine test_saturating_mul_64_executes_all_boundaries()
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_max: u64 = 18446744073709551615u64;
     let i64_max: u64 = 9223372036854775807u64;
     let i64_min: u64 = 9223372036854775808u64;
@@ -1251,7 +1269,8 @@ public machine test_saturating_mul_64_executes_all_boundaries()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= code.length {
             false -> {
                 crash Trap;
@@ -1265,7 +1284,8 @@ public machine test_saturating_mul_64_executes_all_boundaries()
 }
 
 public machine test_neg_and_div_rem_executes_all_modes_and_traps()
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_max: u64 = 18446744073709551615u64;
     let i64_max: u64 = 9223372036854775807u64;
     let i64_min: u64 = 9223372036854775808u64;
@@ -1360,7 +1380,8 @@ public machine test_neg_and_div_rem_executes_all_modes_and_traps()
         inst: @|bound|::BoundInstructionEntry,
         out_buf: @mutable [u8]
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         require_true(emit_no_trap(@mutable target, out_buf, fn_entry, inst));
         |tape|::byte(@mutable target, out_buf, |tape|::HALT);
@@ -1383,7 +1404,8 @@ public machine test_neg_and_div_rem_executes_all_modes_and_traps()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -1401,7 +1423,8 @@ public machine test_neg_and_div_rem_executes_all_modes_and_traps()
         left: u64,
         right: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -1415,7 +1438,8 @@ public machine test_neg_and_div_rem_executes_all_modes_and_traps()
 }
 
 public machine test_shifts_execute_all_directions_and_counts()
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_max: u64 = 18446744073709551615u64;
     let i64_max: u64 = 9223372036854775807u64;
     let i64_min: u64 = 9223372036854775808u64;
@@ -1491,7 +1515,8 @@ public machine test_shifts_execute_all_directions_and_counts()
         inst: @|bound|::BoundInstructionEntry,
         out_buf: @mutable [u8]
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         require_true(emit_no_trap(@mutable target, out_buf, fn_entry, inst));
         |tape|::byte(@mutable target, out_buf, |tape|::HALT);
@@ -1514,7 +1539,8 @@ public machine test_shifts_execute_all_directions_and_counts()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -1528,7 +1554,8 @@ public machine test_shifts_execute_all_directions_and_counts()
 }
 
 public machine test_trapping_integer_executes_all_operations_and_traps()
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_max: u64 = 18446744073709551615u64;
     let i64_max: u64 = 9223372036854775807u64;
     let i64_min: u64 = 9223372036854775808u64;
@@ -1929,7 +1956,8 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
         dst_form: u8
     ) -> u64
         requires bf_traps.length == |bound|::MAX_BOUND_TRAPPING
-        crashes? Trap {
+        crashes? Trap
+    {
         traps.count = 0u64;
         op_entry.trapping_index = |bound|::record_trapping(traps, bf_traps, make_trap(op_kind, src_form, dst_form));
         emit_with_halt(func, traps, bf_traps, op_entry, code)
@@ -1954,7 +1982,8 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
         inst: @|bound|::BoundInstructionEntry,
         out_buf: @mutable [u8]
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         require_true(emit_no_args(@mutable target, out_buf, fn_entry, trapping, bf_traps, inst));
         |tape|::byte(@mutable target, out_buf, |tape|::HALT);
@@ -1977,7 +2006,8 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -1995,7 +2025,8 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
         left: u64,
         right: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -2009,7 +2040,8 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
 }
 
 public machine test_saturating_div_rem_and_memory_load_store()
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_max: u64 = 18446744073709551615u64;
     let i64_max: u64 = 9223372036854775807u64;
     let i64_min: u64 = 9223372036854775808u64;
@@ -2109,7 +2141,8 @@ public machine test_saturating_div_rem_and_memory_load_store()
         inst: @|bound|::BoundInstructionEntry,
         out_buf: @mutable [u8]
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         require_true(emit_no_trap(@mutable target, out_buf, fn_entry, inst));
         |tape|::byte(@mutable target, out_buf, |tape|::HALT);
@@ -2136,7 +2169,8 @@ public machine test_saturating_div_rem_and_memory_load_store()
         expected: u64,
         out_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable st: |bound|::BoundInstructionEntry;
         st.opcode = |machine_forms|::OP_STORE_MEM;
         st.source_left_preg = 16;
@@ -2187,7 +2221,8 @@ public machine test_saturating_div_rem_and_memory_load_store()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -2205,7 +2240,8 @@ public machine test_saturating_div_rem_and_memory_load_store()
         left: u64,
         right: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -2219,7 +2255,8 @@ public machine test_saturating_div_rem_and_memory_load_store()
 }
 
 public machine test_bitwise_or_xor_ror_and_mneg()
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_max: u64 = 18446744073709551615u64;
     let i64_min: u64 = 9223372036854775808u64;
     let alt_a: u64 = 12297829382473034410u64; // 0xaaaa_aaaa_aaaa_aaaa
@@ -2315,7 +2352,8 @@ public machine test_bitwise_or_xor_ror_and_mneg()
         inst: @|bound|::BoundInstructionEntry,
         out_buf: @mutable [u8]
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         require_true(emit_no_trap(@mutable target, out_buf, fn_entry, inst));
         |tape|::byte(@mutable target, out_buf, |tape|::HALT);
@@ -2338,7 +2376,8 @@ public machine test_bitwise_or_xor_ror_and_mneg()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -2352,7 +2391,8 @@ public machine test_bitwise_or_xor_ror_and_mneg()
 }
 
 public machine test_bitfield_extract_mul_add_and_shifted_alu()
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_max: u64 = 18446744073709551615u64;
     let i64_min: u64 = 9223372036854775808u64;
     let pat: u64 = 81985529216486895u64; // 0x0123_4567_89ab_cdef
@@ -2453,7 +2493,8 @@ public machine test_bitfield_extract_mul_add_and_shifted_alu()
         inst: @|bound|::BoundInstructionEntry,
         out_buf: @mutable [u8]
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         require_true(emit_no_trap(@mutable target, out_buf, fn_entry, inst));
         |tape|::byte(@mutable target, out_buf, |tape|::HALT);
@@ -2476,7 +2517,8 @@ public machine test_bitfield_extract_mul_add_and_shifted_alu()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -2490,7 +2532,8 @@ public machine test_bitfield_extract_mul_add_and_shifted_alu()
 }
 
 public machine test_test_bit_branch_encodes_and_executes_all_bits()
-    crashes? Trap {
+    crashes? Trap
+{
     let i64_min: u64 = 9223372036854775808u64;
     mutable program: |bound|::BoundFramedMachineProgram;
     mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
@@ -2714,7 +2757,8 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
         requires bf_insts.length == |bound|::MAX_BOUND_INSTRUCTIONS
         requires bf_terms.length == |bound|::MAX_BOUND_BLOCKS
         requires bf_traps.length == |bound|::MAX_BOUND_TRAPPING
-        requires bf_args.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+        requires bf_args.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    {
         prog.admitted = true;
         prog.target_arch = |bound|::BOUND_ARCH_ALPHA;
         prog.entry_machine_id = 1u64;
@@ -2754,7 +2798,8 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
         requires bf_insts.length == |bound|::MAX_BOUND_INSTRUCTIONS
         requires bf_terms.length == |bound|::MAX_BOUND_BLOCKS
         requires bf_traps.length == |bound|::MAX_BOUND_TRAPPING
-        requires bf_args.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+        requires bf_args.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    {
         seed_bit_program(prog, bf_fns, bf_pms, bf_blks, bf_insts, bf_terms, bf_traps, bf_args, item_value, cond);
         match test_alpha_encode(prog, bf_fns, bf_pms, bf_blks, bf_insts, bf_terms, bf_traps, bf_args, out_buf) {
             |encoding|::Outcome::Ready { length } -> {
@@ -2776,7 +2821,8 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
 }
 
 public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |bound|::BoundFramedMachineProgram;
     mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
     mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
@@ -2891,7 +2937,8 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
 }
 
 public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |bound|::BoundFramedMachineProgram;
     mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
     mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
@@ -3079,7 +3126,8 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
 }
 
 public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
-    crashes? Trap {
+    crashes? Trap
+{
     let sign_bit: u64 = 9223372036854775808u64;
     let all_ones: u64 = 18446744073709551615u64;
     mutable func: |bound|::BoundFunctionEntry;
@@ -3217,7 +3265,8 @@ public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
         inst: @|bound|::BoundInstructionEntry,
         out_buf: @mutable [u8]
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         require_true(emit_no_trap(@mutable target, out_buf, fn_entry, inst));
         |tape|::byte(@mutable target, out_buf, |tape|::HALT);
@@ -3239,7 +3288,8 @@ public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
         input: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -3253,7 +3303,8 @@ public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
 }
 
 public machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Five-target closed-world binary-search stub executing on `eval_alpha_tape`.
     // Harness stages target ID (passed in R16 by eval_alpha_tape) into R5,
     // puts arg words into R16=100, R17=23, callee-saved canary R24=777,
@@ -3340,7 +3391,8 @@ public machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
         writing: bool8
     ) -> u64
         requires callee_addrs.length == 5u64
-        crashes? Trap {
+        crashes? Trap
+    {
         // Stage target ID from R16 into R5, then load arg registers + canary R24.
         |tape|::pair(table, out, |tape|::MOV, |encoding|::INDIRECT_DISPATCH_TARGET_REG, 16u8);
         |tape|::immediate(table, out, 16u8, 100u64);
@@ -3390,7 +3442,8 @@ public machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
         expect_ok: bool8,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -3411,7 +3464,8 @@ public machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
 }
 
 public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. ObserveStorageLocation::Alignment capping via `(addr | limit) & (0 -% (addr | limit))`.
     mutable code: [u8; 2048];
     let align_len: u64 = emit_alignment_tape(@mutable code[..], 16u64);
@@ -3465,7 +3519,8 @@ public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
         out: @mutable [u8],
         limit: u64
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         require_true(|memory|::emit_observe_storage_alignment(@mutable target, out, 16u8, limit, 17u8));
         |tape|::byte(@mutable target, out, |tape|::HALT);
@@ -3485,7 +3540,8 @@ public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
         table: @mutable |tape|::Tape,
         out: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         // Store -10 (i8) at R1.
         |tape|::immediate(table, out, 18u8, 18446744073709551606u64);
         require_true(|memory|::emit_atomic_access(table, out, |memory|::ALPHA_ATOMIC_STORE, 1u8, true, 1u8, 18u8, 0u8, 0u8, false));
@@ -3527,7 +3583,8 @@ public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
     machine emit_i8_atomic_sequence(
         out: @mutable [u8]
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         emit_i8_body(@mutable target, out);
         let byte_length: u64 = target.length;
@@ -3546,7 +3603,8 @@ public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
         initial: u64,
         operand: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |tape|::immediate(table, out, 18u8, initial);
         require_true(|memory|::emit_atomic_access(table, out, |memory|::ALPHA_ATOMIC_STORE, 8u8, false, 1u8, 18u8, 0u8, 0u8, false));
         |tape|::immediate(table, out, 19u8, operand);
@@ -3567,7 +3625,8 @@ public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
         initial: u64,
         operand: u64
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         emit_u64_rmw_body(@mutable target, out, kind, initial, operand);
         let byte_length: u64 = target.length;
@@ -3585,7 +3644,8 @@ public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
         initial: u64,
         delta: u64
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         |tape|::immediate(@mutable target, out, 18u8, initial);
         require_true(|memory|::emit_atomic_access(@mutable target, out, |memory|::ALPHA_ATOMIC_STORE, width_bytes, false, 1u8, 18u8, 0u8, 0u8, false));
@@ -3617,7 +3677,8 @@ public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
         out_reg: u8,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -3631,7 +3692,8 @@ public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
 }
 
 public machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code: [u8; 2048];
 
     // 1. Alpha `WRITE` (0x12) encodes cleanly, executes on `eval_alpha_tape`, and rejects reg >= 32.
@@ -3735,7 +3797,8 @@ public machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
         index: u64
     )
         requires index <= bytes.length
-        terminates by bytes.length - index {
+        terminates by bytes.length - index
+    {
         transition index < bytes.length {
             true -> {
                 |tape|::immediate(table, out, 3u8, base_addr +% index);
@@ -3754,7 +3817,8 @@ public machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
         expected: @[u8],
         want_eq: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         emit_store_bytes(@mutable target, code_buf, 0u64, left, 0u64);
         emit_store_bytes(@mutable target, code_buf, 32u64, right, 0u64);
@@ -3808,7 +3872,8 @@ public machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
         bytes: @[u8],
         want: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         emit_store_bytes(@mutable target, code_buf, 0u64, bytes, 0u64);
         |tape|::immediate(@mutable target, code_buf, 16u8, 0u64);
@@ -3840,7 +3905,8 @@ public machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
 }
 
 public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code: [u8; 2048];
 
     // 1. `emit_zero_words` unrolled (16 bytes = 2 words) and looped (80 bytes = 10 words),
@@ -3891,7 +3957,8 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
         index: u64
     )
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             true -> {
                 |tape|::immediate(table, out, 3u8, base +% index);
@@ -3908,7 +3975,8 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
         byte_size: u64,
         expected_zero_bytes: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         // Fill first word, last word, and sentinel at expected_zero_bytes with non-zero bytes.
         |tape|::immediate(@mutable target, code_buf, 16u8, 0u64);
@@ -3965,7 +4033,8 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
         destination: u8,
         source: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         emit_fill_nonzero(@mutable target, code_buf, 0u64, byte_size, 0u64);
         |tape|::immediate(@mutable target, code_buf, 16u8, 64u64);
@@ -4011,7 +4080,8 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
         in_val: u64,
         want_val: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let codec: u64 = |memory|::encode_scalar_storage_codec(width_bytes, signed);
         mutable target: |tape|::Tape;
         // Descriptor at addr 0: { address = 32, codec = codec }
@@ -4054,7 +4124,8 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
 }
 
 public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code: [u8; 8192];
 
     // 1. Byte-sequence literal (11 bytes = 1 LE u64 word + 3 tail bytes),
@@ -4086,7 +4157,8 @@ public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
     machine check_literal_read_write_and_store(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         emit_lit_program(@mutable target, code_buf);
         let byte_length: u64 = target.length;
@@ -4110,7 +4182,8 @@ public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
             tp: @mutable |tape|::Tape,
             out: @mutable [u8]
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             |tape|::immediate(tp, out, 16u8, 0u64);
             require_true(|byte_sequences|::emit_store_byte_literal(tp, out, 16u8, "0123omeg89!"));
             |tape|::immediate(tp, out, 17u8, 10u64);
@@ -4151,7 +4224,8 @@ public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
     machine check_mixed_scalar_fields(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         emit_fields_prog(@mutable target, code_buf);
         let byte_length: u64 = target.length;
@@ -4175,7 +4249,8 @@ public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
             tp: @mutable |tape|::Tape,
             out: @mutable [u8]
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             |tape|::immediate(tp, out, 16u8, 0u64);
             require_true(|memory|::emit_zero_words(tp, out, 16u8, 16u64));
             |tape|::immediate(tp, out, 17u8, 251u64);
@@ -4202,7 +4277,8 @@ public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
     machine check_tagged_and_zero_sentinel_sums(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         emit_sum_prog(@mutable target, code_buf);
         let byte_length: u64 = target.length;
@@ -4226,7 +4302,8 @@ public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
             tp: @mutable |tape|::Tape,
             out: @mutable [u8]
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             |tape|::immediate(tp, out, 0u8, 0u64);
             |tape|::immediate(tp, out, 16u8, 0u64);
             require_true(|structural|::emit_sum_establish_tag(tp, out, 16u8, 16u64, |structural|::ALPHA_SUM_TAGGED, 0u64, 2u8, 2u64, 300u64));
@@ -4267,7 +4344,8 @@ public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
 }
 
 public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     mutable dummy_tape: |tape|::Tape;
 
@@ -4358,7 +4436,8 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
         byte_size: u8,
         expected_packed: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         emit_packed_prog(@mutable tape_state, code_buf, byte_size);
@@ -4379,7 +4458,8 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
             out: @mutable [u8],
             width: u8
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             // Write 0xEE sentinel at memory[32 + width] so store must not overwrite it
             // and load must not read it.
             |tape|::immediate(tape_state, out, 18u8, 32u64 + (width as u64));
@@ -4404,7 +4484,8 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
         expect_trap: bool8,
         expected_value: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable arm_offsets: [u64; 3];
         mutable pass1: |tape|::Tape;
         pass1.writing = false;
@@ -4432,7 +4513,8 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
             offsets: @mutable [u64]
         )
             requires offsets.length >= 3u64
-            crashes? Trap {
+            crashes? Trap
+        {
             |tape|::immediate(tape_state, out, 16u8, 64u64);
             require_true(|structural|::emit_sum_establish_tag(tape_state, out, 16u8, 16u64, |structural|::ALPHA_SUM_TAGGED, 4u64, 2u8, 0u64, tag_val));
             let arms: [|structural|::AlphaCaseArm; 3] = [
@@ -4466,7 +4548,8 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
         expect_trap: bool8,
         expected_value: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable arm_offsets: [u64; 2];
         mutable pass1: |tape|::Tape;
         pass1.writing = false;
@@ -4495,7 +4578,8 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
             offsets: @mutable [u64]
         )
             requires offsets.length >= 2u64
-            crashes? Trap {
+            crashes? Trap
+        {
             |tape|::immediate(tape_state, out, 16u8, 96u64);
             |tape|::immediate(tape_state, out, 17u8, word_val);
             require_true(|structural|::emit_structural_scalar_field_store(tape_state, out, 16u8, 0u64, 17u8, 4u8));
@@ -4536,7 +4620,8 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
         expect_trap: bool8,
         expected_result: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         emit_view_prog(@mutable tape_state, code_buf, sub_start, sub_end);
@@ -4558,7 +4643,8 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
             slice_start: u64,
             slice_end: u64
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             // Array of 4 records at addr 128, stride 12: { tag: u32 @ +0, score: u64 @ +4 }.
             // Populate record[2].score = 7000 at addr 128 + 24 + 4 = 156.
             |tape|::immediate(tape_state, out, 16u8, 128u64);
@@ -4618,7 +4704,8 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
 }
 
 public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     mutable dummy_tape: |tape|::Tape;
 
@@ -4674,7 +4761,8 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
     machine check_simultaneous_bindings_swap(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         emit_swap_prog(@mutable tape_state, code_buf);
@@ -4701,7 +4789,8 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
             tape_state: @mutable |tape|::Tape,
             out: @mutable [u8]
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             // Layout in 512B VM memory:
             //   owned_a @ 32 (20 bytes): { w0: u64 = 1000, w1: u64 = 100, tail: u32 = 10 }
             //   owned_b @ 64 (20 bytes): { w0: u64 = 2000, w1: u64 = 200, tail: u32 = 20 }
@@ -4835,7 +4924,8 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
     machine check_structural_call_and_return_staging(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         emit_call_stage_prog(@mutable tape_state, code_buf);
@@ -4865,7 +4955,8 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
             tape_state: @mutable |tape|::Tape,
             out: @mutable [u8]
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             // Direct 5B struct at addr 32: [0x01, 0x02, 0x03, 0x04, 0x05].
             let five_bytes: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
             |tape|::immediate(tape_state, out, 16u8, 32u64);
@@ -4905,7 +4996,8 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
 }
 
 public machine test_raw_borrows_execute_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     check_fail_closed(@mutable code_buf[..]);
     check_raw_borrows_and_upgrades(@mutable code_buf[..]);
@@ -4913,7 +5005,8 @@ public machine test_raw_borrows_execute_on_alpha_vm()
     machine check_fail_closed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         // Out-of-range registers and invalid borrow kinds must fail closed.
@@ -4927,7 +5020,8 @@ public machine test_raw_borrows_execute_on_alpha_vm()
     machine check_raw_borrows_and_upgrades(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         emit_raw_borrows_prog(@mutable tape_state, code_buf);
@@ -4956,7 +5050,8 @@ public machine test_raw_borrows_execute_on_alpha_vm()
             tape_state: @mutable |tape|::Tape,
             out: @mutable [u8]
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             // Backing storage @ 32 (R16).
             |tape|::immediate(tape_state, out, 16u8, 32u64);
 
@@ -4997,7 +5092,8 @@ public machine test_raw_borrows_execute_on_alpha_vm()
 }
 
 public machine test_activation_claims_execute_and_fail_closed()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     check_fail_closed(@mutable code_buf[..]);
     check_establish_activation_claim(@mutable code_buf[..], 16u64, 0u64);
@@ -5009,7 +5105,8 @@ public machine test_activation_claims_execute_and_fail_closed()
     machine check_fail_closed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         let single_off: [u64; 1] = [8u64];
@@ -5035,7 +5132,8 @@ public machine test_activation_claims_execute_and_fail_closed()
         committed_val: u64,
         expected_tag: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         emit_establish_prog(@mutable tape_state, code_buf, committed_val);
@@ -5064,7 +5162,8 @@ public machine test_activation_claims_execute_and_fail_closed()
             out: @mutable [u8],
             committed_val: u64
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             // Destination @ 64 (64B total: 24B sum + 8B backing len + 32B payload).
             |tape|::immediate(tape_state, out, 16u8, 64u64);
             |tape|::immediate(tape_state, out, 17u8, committed_val);
@@ -5090,7 +5189,8 @@ public machine test_activation_claims_execute_and_fail_closed()
     machine check_divide_and_release_activation_claim(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         emit_divide_prog(@mutable tape_state, code_buf);
@@ -5123,7 +5223,8 @@ public machine test_activation_claims_execute_and_fail_closed()
             tape_state: @mutable |tape|::Tape,
             out: @mutable [u8]
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             let split_offs: [u64; 2] = [8u64, 24u64];
             let merge_offs: [u64; 1] = [8u64];
             // Source descriptor @ 64 = { ptr = 0x10002000 (268443648), len = 64 }.
@@ -5161,7 +5262,8 @@ public machine test_activation_claims_execute_and_fail_closed()
 }
 
 public machine test_storage_and_access_references_execute_and_fail_closed()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     check_fail_closed(@mutable code_buf[..]);
     check_storage_and_access_execution(@mutable code_buf[..]);
@@ -5169,7 +5271,8 @@ public machine test_storage_and_access_references_execute_and_fail_closed()
     machine check_fail_closed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         // Storage reference fail-closed: reg >= 32, readonly->mutable escalation, invalid scalar width.
@@ -5250,7 +5353,8 @@ public machine test_storage_and_access_references_execute_and_fail_closed()
     machine check_storage_and_access_execution(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         emit_refs_prog(@mutable tape_state, code_buf);
@@ -5283,7 +5387,8 @@ public machine test_storage_and_access_references_execute_and_fail_closed()
             tape_state: @mutable |tape|::Tape,
             out: @mutable [u8]
         )
-            crashes? Trap {
+            crashes? Trap
+        {
             // Backing 8 bytes @ 32 = 0x12345678_000000FE (1311768464867721470).
             |tape|::immediate(tape_state, out, 16u8, 32u64);
             |tape|::immediate(tape_state, out, 23u8, 1311768464867721470u64);
@@ -5373,7 +5478,8 @@ public machine test_storage_and_access_references_execute_and_fail_closed()
 }
 
 public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     check_fail_closed(@mutable code_buf[..]);
     check_compare(@mutable code_buf[..]);
@@ -5383,7 +5489,8 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
     machine check_fail_closed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(!|float|::emit_ieee_float_compare(@mutable tape_state, code_buf, 32u8, 16u8, 17u8, |float|::ALPHA_FLOAT_F64, |float|::ALPHA_FLOAT_CMP_EQ));
@@ -5415,7 +5522,8 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
     machine check_compare(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let f32_neg0_dirty: u64 = 18446744071562067968u64; // 0xFFFF_FFFF_8000_0000
         let f32_pos0: u64 = 0u64;
         let f32_neg2: u64 = 3221225472u64; // 0xC000_0000
@@ -5457,7 +5565,8 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_compare(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format, cmp));
@@ -5469,7 +5578,8 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
     machine check_classify(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let sign_bit_out: u64 = 4294967296u64;
         check_cls_one(code_buf, |float|::ALPHA_FLOAT_F32, 18446744073705357313u64, 0u64);
         check_cls_one(code_buf, |float|::ALPHA_FLOAT_F32, 2139095040u64, 1u64);
@@ -5491,7 +5601,8 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
         bits: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         |tape|::immediate(@mutable tape_state, code_buf, 18u8, 64u64);
@@ -5505,7 +5616,8 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
     machine check_result_policy(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let f32_nmax_dirty: u64 = 18446744073701163007u64;
         let f32_nmax: u64 = 4286578687u64;
         let f32_pinf: u64 = 2139095040u64;
@@ -5533,7 +5645,8 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
         eligible: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_float_result_policy(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format, policy));
@@ -5547,7 +5660,8 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
         format: u8,
         raw: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_float_result_policy(@mutable tape_state, code_buf, 16u8, 16u8, 0u8, format, |float|::ALPHA_FLOAT_POLICY_TRAPPING));
@@ -5565,7 +5679,8 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
 }
 
 public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     check_fail_closed(@mutable code_buf[..]);
     check_predicates(@mutable code_buf[..]);
@@ -5576,7 +5691,8 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
     machine check_fail_closed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(!|float|::emit_ieee_float_predicate(@mutable tape_state, code_buf, 32u8, 16u8, |float|::ALPHA_FLOAT_F32, |float|::ALPHA_FLOAT_PRED_IS_NAN));
@@ -5593,7 +5709,8 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
     machine check_predicates(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         // f32 samples (some with dirty upper 32 bits).
         let f32_neg0_dirty: u64 = 18446744071562067968u64; // 0xFFFF_FFFF_8000_0000
         let f32_sub: u64 = 2147483649u64; // 0x8000_0001 (-min subnormal)
@@ -5638,7 +5755,8 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
         bits: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_predicate(@mutable tape_state, code_buf, 16u8, 16u8, format, pred_kind));
@@ -5650,7 +5768,8 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
     machine check_negate(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         // f32: flips sign bit and strips dirty upper 32 bits, preserving NaN payload.
         check_neg_one(code_buf, |float|::ALPHA_FLOAT_F32, 0u64, 2147483648u64);
         check_neg_one(code_buf, |float|::ALPHA_FLOAT_F32, 18446744071562067968u64, 0u64);
@@ -5671,7 +5790,8 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
         bits: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_negate(@mutable tape_state, code_buf, 16u8, 16u8, format));
@@ -5683,7 +5803,8 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
     machine check_min_max(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let f32_neg0_dirty: u64 = 18446744071562067968u64;
         let f32_neg0: u64 = 2147483648u64;
         let f32_pos0: u64 = 0u64;
@@ -5728,7 +5849,8 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_min_max(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format, is_max));
@@ -5740,7 +5862,8 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
     machine check_scalar_classify(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let sign_out: u64 = 4294967296u64;
         check_cls_scalar_one(code_buf, |float|::ALPHA_FLOAT_F32, 18446744073705357313u64, 0u64);
         check_cls_scalar_one(code_buf, |float|::ALPHA_FLOAT_F32, 2147483648u64, 4u64 + sign_out);
@@ -5755,7 +5878,8 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
         bits: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_classify_scalar(@mutable tape_state, code_buf, 16u8, 16u8, format));
@@ -5835,7 +5959,8 @@ public machine test_float_results_in_scratch_registers()
 }
 
 public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     check_fail_closed(@mutable code_buf[..]);
     check_convert_format(@mutable code_buf[..]);
@@ -5845,7 +5970,8 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
     machine check_fail_closed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(!|float|::emit_ieee_float_convert_format(@mutable tape_state, code_buf, 32u8, 16u8, |float|::ALPHA_FLOAT_F64));
@@ -5879,7 +6005,8 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
     machine check_convert_format(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         // f32 -> f64 widening (zero, dirty -0.0, min/max subnormal, normal, -Inf, sNaN -> qNaN).
         check_conv_one(code_buf, |float|::ALPHA_FLOAT_F64, 0u64, 0u64);
         check_conv_one(code_buf, |float|::ALPHA_FLOAT_F64, 18446744071562067968u64, 9223372036854775808u64);
@@ -5907,7 +6034,8 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
         bits: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_convert_format(@mutable tape_state, code_buf, 16u8, 16u8, target_format));
@@ -5919,7 +6047,8 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
     machine check_from_integer(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         // Signed & unsigned integers -> f32 (exact, ties-to-even, i64::MIN, u64::MAX).
         check_from_int_one(code_buf, |float|::ALPHA_FLOAT_F32, true, 8u8, 0u64, 0u64);
         check_from_int_one(code_buf, |float|::ALPHA_FLOAT_F32, true, 8u8, 18446744073709551488u64, 3271557120u64); // -128 -> -128.0f32
@@ -5945,7 +6074,8 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
         item_value: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_from_integer(@mutable tape_state, code_buf, 16u8, 16u8, format, is_signed, int_bits));
@@ -5957,7 +6087,8 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
     machine check_truncate_to_integer(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let f64_neg_half: u64 = 13826050856027422720u64; // -0.5
         let f64_neg_one: u64 = 13830554455654793216u64; // -1.0
         let f64_neg_128_5: u64 = 13862097245232431104u64; // -128.5
@@ -6003,7 +6134,8 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
         bits: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_truncate_to_integer(@mutable tape_state, code_buf, 16u8, 16u8, format, is_signed, int_bits, domain));
@@ -6020,7 +6152,8 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
         domain: u8,
         bits: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_truncate_to_integer(@mutable tape_state, code_buf, 16u8, 16u8, format, is_signed, int_bits, domain));
@@ -6038,7 +6171,8 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
 }
 
 public machine test_ieee_float_add_and_subtract_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     check_fail_closed(@mutable code_buf[..]);
     check_f32_add_sub(@mutable code_buf[..]);
@@ -6047,7 +6181,8 @@ public machine test_ieee_float_add_and_subtract_on_alpha_vm()
     machine check_fail_closed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(!|float|::emit_ieee_float_add_sub(@mutable tape_state, code_buf, 32u8, 16u8, 17u8, |float|::ALPHA_FLOAT_F32, false));
@@ -6058,7 +6193,8 @@ public machine test_ieee_float_add_and_subtract_on_alpha_vm()
     machine check_f32_add_sub(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let neg0_dirty: u64 = 18446744071562067968u64; // 0xFFFF_FFFF_8000_0000
         let neg0: u64 = 2147483648u64;
         let min_sub: u64 = 1u64;
@@ -6106,7 +6242,8 @@ public machine test_ieee_float_add_and_subtract_on_alpha_vm()
     machine check_f64_add_sub(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let neg0: u64 = 9223372036854775808u64;
         let min_sub: u64 = 1u64;
         let max_sub: u64 = 4503599627370495u64;
@@ -6149,7 +6286,8 @@ public machine test_ieee_float_add_and_subtract_on_alpha_vm()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_add_sub(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format, subtract));
@@ -6160,7 +6298,8 @@ public machine test_ieee_float_add_and_subtract_on_alpha_vm()
 }
 
 public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 8192];
     check_fail_closed(@mutable code_buf[..]);
     check_f32_ops(@mutable code_buf[..]);
@@ -6169,7 +6308,8 @@ public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
     machine check_fail_closed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(!|float|::emit_ieee_float_multiply(@mutable tape_state, code_buf, 32u8, 16u8, 17u8, |float|::ALPHA_FLOAT_F32));
@@ -6185,7 +6325,8 @@ public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
     machine check_f32_ops(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let neg0_dirty: u64 = 18446744071562067968u64; // 0xFFFF_FFFF_8000_0000
         let neg0: u64 = 2147483648u64;
         let min_sub: u64 = 1u64;
@@ -6250,7 +6391,8 @@ public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
     machine check_f64_ops(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let neg0: u64 = 9223372036854775808u64;
         let min_sub: u64 = 1u64;
         let max_sub: u64 = 4503599627370495u64;
@@ -6314,7 +6456,8 @@ public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_multiply(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format));
@@ -6330,7 +6473,8 @@ public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_divide(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format));
@@ -6345,7 +6489,8 @@ public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
         left: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_square_root(@mutable tape_state, code_buf, 16u8, 16u8, format));
@@ -6362,7 +6507,8 @@ public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
         count: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         |tape|::immediate(@mutable tape_state, code_buf, 18u8, count);
@@ -6374,7 +6520,8 @@ public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
 }
 
 public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     check_fail_closed(@mutable code_buf[..]);
     check_f32_directed(@mutable code_buf[..]);
@@ -6383,7 +6530,8 @@ public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
     machine check_fail_closed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(!|float|::emit_ieee_float_add_sub_directed(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, |float|::ALPHA_FLOAT_F32, false, 4u8));
@@ -6395,7 +6543,8 @@ public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
     machine check_f32_directed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let r_zero: u8 = |float|::ALPHA_FLOAT_ROUND_TOWARD_ZERO;
         let r_pos: u8 = |float|::ALPHA_FLOAT_ROUND_TOWARD_POSITIVE;
         let r_neg: u8 = |float|::ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
@@ -6472,7 +6621,8 @@ public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
     machine check_f64_directed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let r_zero: u8 = |float|::ALPHA_FLOAT_ROUND_TOWARD_ZERO;
         let r_pos: u8 = |float|::ALPHA_FLOAT_ROUND_TOWARD_POSITIVE;
         let r_neg: u8 = |float|::ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
@@ -6524,7 +6674,8 @@ public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_add_sub_directed(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format, subtract, rounding));
@@ -6541,7 +6692,8 @@ public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_multiply_directed(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format, rounding));
@@ -6558,7 +6710,8 @@ public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
         right: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_divide_directed(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format, rounding));
@@ -6574,7 +6727,8 @@ public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
         left: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(|float|::emit_ieee_float_square_root_directed(@mutable tape_state, code_buf, 16u8, 16u8, format, rounding));
@@ -6585,7 +6739,8 @@ public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
 }
 
 public machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 8192];
     check_fail_closed(@mutable code_buf[..]);
     check_f32_fma(@mutable code_buf[..]);
@@ -6594,7 +6749,8 @@ public machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
     machine check_fail_closed(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         require_true(!|float|::emit_ieee_float_fma(@mutable tape_state, code_buf, 32u8, 16u8, 17u8, 18u8, |float|::ALPHA_FLOAT_F32));
@@ -6605,7 +6761,8 @@ public machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
     machine check_f32_fma(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let r_near: u8 = |float|::ALPHA_FLOAT_ROUND_NEAREST_EVEN;
         let r_zero: u8 = |float|::ALPHA_FLOAT_ROUND_TOWARD_ZERO;
         let r_pos: u8 = |float|::ALPHA_FLOAT_ROUND_TOWARD_POSITIVE;
@@ -6650,7 +6807,8 @@ public machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
     machine check_f64_fma(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let r_near: u8 = |float|::ALPHA_FLOAT_ROUND_NEAREST_EVEN;
         let r_zero: u8 = |float|::ALPHA_FLOAT_ROUND_TOWARD_ZERO;
         let r_pos: u8 = |float|::ALPHA_FLOAT_ROUND_TOWARD_POSITIVE;
@@ -6702,7 +6860,8 @@ public machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
         count: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         |tape|::immediate(@mutable tape_state, code_buf, 18u8, count);
@@ -6715,7 +6874,8 @@ public machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
 }
 
 public machine test_scalar_representation_view()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 256];
     let neg1_f32: u64 = 3212836864u64; // 0xBF80_0000 (-1.0f32)
     let neg1_dirty: u64 = 16045690984310243328u64; // 0xDEAD_BEEF_BF80_0000
@@ -6759,7 +6919,8 @@ public machine test_scalar_representation_view()
         input: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         // Exercise in-place aliasing (`dst_reg == src_reg == 16`).
@@ -6771,7 +6932,8 @@ public machine test_scalar_representation_view()
 }
 
 public machine test_projected_cases_initializers_and_byte_operands()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 2048];
 
     // 1. Projected sum case membership chasing a slice descriptor pointer + stride-16 runtime index.
@@ -6881,7 +7043,8 @@ public machine test_projected_cases_initializers_and_byte_operands()
         index: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         emit_setup_sum_slice(@mutable tape_state, code_buf);
@@ -6910,7 +7073,8 @@ public machine test_projected_cases_initializers_and_byte_operands()
         expect_trap: bool8,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable arm_offsets: [u64; 2];
         mutable pass1: |tape|::Tape;
         pass1.writing = false;
@@ -6937,7 +7101,8 @@ public machine test_projected_cases_initializers_and_byte_operands()
             offsets: @mutable [u64]
         )
             requires offsets.length >= 2u64
-            crashes? Trap {
+            crashes? Trap
+        {
             emit_setup_sum_slice(table, out);
             let slots: [|structural|::AlphaCasePointerSlot; 1] = [|structural|::AlphaCasePointerSlot { byte_offset: 0u64, index_start: 0u64, index_end: 0u64, scalar_descriptor: false }];
             let indices: [|structural|::AlphaRuntimeIndex; 1] = [|structural|::AlphaRuntimeIndex { index_reg: 17u8, stride: 16u64 }];
@@ -6976,7 +7141,8 @@ public machine test_projected_cases_initializers_and_byte_operands()
         code_buf: @mutable [u8],
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         // Pointer at 64 points to record at 128; nested 16-byte pair sits at 128 + 16 = 144.
@@ -7020,7 +7186,8 @@ public machine test_projected_cases_initializers_and_byte_operands()
         mismatch_first_byte: bool8,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         // Holder at 64:
@@ -7059,7 +7226,8 @@ public machine test_projected_cases_initializers_and_byte_operands()
 }
 
 public machine test_accessor_scalar_and_structural_access()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 2048];
 
     // 1. Scalar i16 Read (-12 sign-extended), in-place aliasing Swap (-12 -> +25 in R17), and Read (+25).
@@ -7153,7 +7321,8 @@ public machine test_accessor_scalar_and_structural_access()
         which: u8,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         // View pointer at 64 -> backing at 128; i16 field sits at 128 + 16 = 144 (initial -12i16 = 0xfff4 = 65524).
@@ -7221,7 +7390,8 @@ public machine test_accessor_scalar_and_structural_access()
         read_taken: bool8,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tape_state: |tape|::Tape;
         tape_state.writing = true;
         // View ptr at 64 -> backing at 128: Token(17, 101). Replacement at 192: Token(43, 303).
@@ -7312,7 +7482,8 @@ machine eval_alpha_full_tape(
     byte_length: u64,
     stdin_bytes: @[u8]
 ) -> AlphaFullRunOutcome
-    requires byte_length <= code.length {
+    requires byte_length <= code.length
+{
     eval_alpha_with_heap(code, byte_length, stdin_bytes, 0u64)
 }
 
@@ -7322,7 +7493,8 @@ machine eval_alpha_with_heap(
     stdin_bytes: @[u8],
     cursor: u64
 ) -> AlphaFullRunOutcome
-    requires byte_length <= code.length {
+    requires byte_length <= code.length
+{
     mutable registers: [u64; 256];
     mutable frame_mem: [u8; 768];
     mutable heap_mem: [u8; 256];
@@ -7347,7 +7519,8 @@ machine eval_alpha_with_heap(
         buffer: @[u8],
         position: u64
     ) -> u64
-        requires buffer.length >= 8u64 && position <= buffer.length - 8u64 {
+        requires buffer.length >= 8u64 && position <= buffer.length - 8u64
+    {
         (buffer[position] as u64) | ((buffer[position + 1u64] as u64) << 8u64) | ((buffer[position + 2u64] as u64) << 16u64) | ((buffer[position + 3u64] as u64) << 24u64) | ((buffer[position + 4u64] as u64) << 32u64) | ((buffer[position + 5u64] as u64) << 40u64) | ((buffer[position + 6u64] as u64) << 48u64) | ((buffer[position + 7u64] as u64) << 56u64)
     }
 
@@ -7356,7 +7529,8 @@ machine eval_alpha_with_heap(
         position: u64,
         value: u64
     )
-        requires buffer.length >= 8u64 && position <= buffer.length - 8u64 {
+        requires buffer.length >= 8u64 && position <= buffer.length - 8u64
+    {
         buffer[position] = (value & 255u64) as u8;
         buffer[position + 1u64] = ((value >> 8u64) & 255u64) as u8;
         buffer[position + 2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -7375,7 +7549,8 @@ machine eval_alpha_with_heap(
         addr: u64,
         out_val: @mutable u64
     ) -> bool8
-        requires code_len <= code_buf.length {
+        requires code_len <= code_buf.length
+    {
         let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
         transition {
             addr < code_len -> {
@@ -7458,7 +7633,8 @@ machine eval_alpha_with_heap(
         out_buf: @[u8],
         out_len: u64
     ) -> AlphaFullRunOutcome
-        requires out_buf.length == 32 {
+        requires out_buf.length == 32
+    {
         AlphaFullRunOutcome {
             trapped: true,
             stdout_len: out_len,
@@ -7471,7 +7647,8 @@ machine eval_alpha_with_heap(
         source: @[u8],
         count: u64
     ) -> [u8; 32]
-        requires source.length == 32u64 {
+        requires source.length == 32u64
+    {
         mutable destination: [u8; 32];
         copy_loop(source, @mutable destination[..], 0u64, count);
         destination
@@ -7483,7 +7660,8 @@ machine eval_alpha_with_heap(
             limit: u64
         )
             requires slice.length == 32u64 && depth.length == 32u64 && index <= 32u64
-            terminates by 32u64 - index {
+            terminates by 32u64 - index
+        {
             transition index >= 32u64 || index >= limit {
                 true -> {},
                 false -> {
@@ -7509,7 +7687,8 @@ machine eval_alpha_with_heap(
         budget: u64
     ) -> AlphaFullRunOutcome
         requires limit <= buffer.length && out_buf.length == 32u64 && range_value.length == 256u64
-        terminates by budget {
+        terminates by budget
+    {
         transition budget == 0u64 || pc >= limit {
             true -> full_trap(@out_buf[..], out_len),
             false -> {
@@ -7766,7 +7945,8 @@ machine eval_alpha_with_heap(
 }
 
 public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
-    crashes? Trap {
+    crashes? Trap
+{
     // Program with 3 functions:
     // fn 1 (main): spills 100 into spill slot 1, allocates a 16-byte local at offset 8,
     //   calls fn 2 (two-word direct aggregate return -> R24=11, R25=22),
@@ -7976,7 +8156,8 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
 }
 
 public machine test_alpha_runtime_services_and_rejections()
-    crashes? Trap {
+    crashes? Trap
+{
     // Exercises CONSOLE_READ (including EOF), HEAP_ALLOC (2 aligned bumps),
     // CONSOLE_WRITE_BYTE, CONSOLE_WRITE_SLICE, PROCESS_EXIT, and ABORT.
     mutable prog: |bound|::BoundFramedMachineProgram;
@@ -8140,7 +8321,8 @@ public machine test_alpha_runtime_services_and_rejections()
 }
 
 machine test_returned_literal_addresses()
-    crashes? Trap {
+    crashes? Trap
+{
     // Both helpers spill their result in the same frame slot. The caller
     // waits until both calls have returned before reading either byte.
     mutable program: |bound|::BoundFramedMachineProgram;
@@ -8406,7 +8588,8 @@ machine test_returned_literal_addresses()
     machine check_result(
         code: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let empty: [u8; 0] = [];
         let run: AlphaFullRunOutcome = eval_alpha_full_tape(code, code.length, @empty[..]);
         require_true(run.halted && !run.trapped && run.exit_code == 42 && run.stdout_len == 0);
@@ -8414,7 +8597,8 @@ machine test_returned_literal_addresses()
 }
 
 public machine test_alpha_package_builds_and_linking()
-    crashes? Trap {
+    crashes? Trap
+{
     // Package A (library, no main): exports
     //   fn 10 (a, b) -> (a + b, a * b)  (direct 2-word aggregate)
     //   fn 11 (x) -> sret { x + 1, x + 2 } (16-byte indirect aggregate)
@@ -8700,7 +8884,8 @@ public machine test_alpha_package_builds_and_linking()
 
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_alpha_relocatable_forward_call_patching()
-    crashes? Trap {
+    crashes? Trap
+{
     // Package A (placed at offset 31, emitted BEFORE Package B):
     //   fn 1 (main): calls forward fn 20(5) in Package B, exits with result (expected 24)
     //   fn 10 (even_step, param x): if x == 0 -> return 0; else return x + forward fn 20(x - 1)
@@ -8929,7 +9114,8 @@ public machine test_alpha_relocatable_forward_call_patching()
 }
 
 public machine test_alpha_console_read_slice_service()
-    crashes? Trap {
+    crashes? Trap
+{
     // Allocate 8 bytes on heap, read up to 6 bytes from 4-byte stdin "OMEG",
     // echo the `n` bytes read back via CONSOLE_WRITE_SLICE, and exit with `n` (4).
     mutable prog: |bound|::BoundFramedMachineProgram;
@@ -9026,7 +9212,8 @@ public machine test_alpha_console_read_slice_service()
 }
 
 public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Saved-register stepping: callee saves/restores R24..R27 (4 regs) using
     //    IMM R3, 8 + first slot_address + 3 * SUB R4, R3 (both enter and leave).
     mutable prog: |bound|::BoundFramedMachineProgram;
@@ -9134,7 +9321,8 @@ public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
 }
 
 public machine test_alpha_direct_register_ops_and_aliasing()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable func: |bound|::BoundFunctionEntry;
     func.frame_size_bytes = 32u64;
     func.spill_slot_count = 4u64;
@@ -9258,7 +9446,8 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         out_reg: u8,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         transition byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -9276,7 +9465,8 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         out_buf: @mutable [u8],
         halt_reg: u8
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         require_true(emit_no_trap(@mutable target, out_buf, fn_entry, inst));
         |tape|::byte(@mutable target, out_buf, |tape|::HALT);
@@ -9299,7 +9489,8 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         insts: @[|bound|::BoundInstructionEntry],
         halt_reg: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         emit_loop(table, out_buf, fn_entry, insts, 0u64);
         |tape|::byte(table, out_buf, |tape|::HALT);
         |tape|::byte(table, out_buf, halt_reg);
@@ -9313,7 +9504,8 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         )
             requires inst_index <= rows.length
             terminates by rows.length - inst_index
-            crashes? Trap {
+            crashes? Trap
+        {
             transition inst_index < rows.length {
                 false -> {},
                 true -> {
@@ -9336,7 +9528,8 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         r17_val: u64,
         expected_val: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let inst: |bound|::BoundInstructionEntry = inst_aux(opcode, |machine_forms|::ARITH_WRAPPING, dst_reg, left_reg, right_reg);
         let length: u64 = emit_single(fn_entry, @inst, out_buf, dst_reg);
         require_true(length == expected_len);
@@ -9354,7 +9547,8 @@ public machine test_alpha_direct_register_ops_and_aliasing()
         r16_val: u64,
         expected_val: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let inst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
             opcode: opcode,
             auxiliary_kind: |machine_forms|::ARITH_WRAPPING,
@@ -9370,7 +9564,8 @@ public machine test_alpha_direct_register_ops_and_aliasing()
 }
 
 public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable func: |bound|::BoundFunctionEntry;
     mutable code: [u8; 256];
     let i64_min: u64 = 9223372036854775808u64;
@@ -9470,7 +9665,8 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
         out_reg: u8,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         transition byte_length <= buffer.length {
             false -> {
                 crash Trap;
@@ -9488,7 +9684,8 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
         out_buf: @mutable [u8],
         halt_reg: u8
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable target: |tape|::Tape;
         require_true(emit_no_trap(@mutable target, out_buf, fn_entry, inst));
         |tape|::byte(@mutable target, out_buf, |tape|::HALT);
@@ -9511,7 +9708,8 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
         insts: @[|bound|::BoundInstructionEntry],
         halt_reg: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         step_emit(table, out_buf, fn_entry, insts, 0u64);
         |tape|::byte(table, out_buf, |tape|::HALT);
         |tape|::byte(table, out_buf, halt_reg);
@@ -9525,7 +9723,8 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
         )
             requires inst_index <= rows.length
             terminates by rows.length - inst_index
-            crashes? Trap {
+            crashes? Trap
+        {
             transition inst_index < rows.length {
                 false -> {},
                 true -> {
@@ -9546,7 +9745,8 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
         r17_val: u64,
         expected_val: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let inst: |bound|::BoundInstructionEntry = inst_aux(|machine_forms|::OP_ALPHA_COMPARE_RR, predicate, dst_reg, 16u8, 17u8);
         let length: u64 = emit_one(fn_entry, @inst, out_buf, dst_reg);
         require_true(length == expected_len);
@@ -9563,7 +9763,8 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
         imm: u64,
         expected_val: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let inst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
             opcode: |machine_forms|::OP_ALPHA_COMPARE_RI,
             auxiliary_kind: predicate,
@@ -9580,7 +9781,8 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
 }
 
 public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |bound|::BoundFramedMachineProgram;
     mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
     mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
@@ -9685,7 +9887,8 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
 
 public machine test_alpha_frame_cases()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_spills_do_not_overlap_saved_homes();
     test_frame_memory_bounds();
     test_ninth_function_and_late_block_have_distinct_targets();
@@ -9736,7 +9939,8 @@ public machine test_alpha_frame_cases()
 }
 
 public machine test_alpha_subword_store_preserves_const_tracking()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |bound|::BoundFramedMachineProgram;
     mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
     mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
@@ -9832,7 +10036,8 @@ public machine test_alpha_subword_store_preserves_const_tracking()
 
 public machine test_bulk_copy_zero_and_scan_byte_sequence()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. OP_COPY_BYTES (non-overlapping 11-byte copy, word loop + 3-byte tail)
     //    and overlap-safe backward copy (dst = src + 3, len = 7).
     // 2. OP_ZERO_BYTES (11 bytes zeroed across word + tail, sentinel byte untouched).
@@ -10078,7 +10283,8 @@ machine emit_assert_reg_eq(
 
 public machine test_o1_constant_shifts_and_bitwise_imm_fast_paths()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify O(1) constant shifts (SHL_RI, SHR_U_RI, SHR_S_RI) and bitwise-imm
     // fast paths (AND_RI/AND_MASK low masks & 0/!0, OR_RI 0/!0, XOR_RI 0/!0)
     // across signed/unsigned edge values and compact tape sizes.
@@ -10214,7 +10420,8 @@ public machine test_o1_constant_shifts_and_bitwise_imm_fast_paths()
 
 public machine test_wide_128_bit_integers_on_alpha_vm()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Execute 128-bit wide integer emitters (extend, negate, compare, add, sub,
     // mul, bitwise NOT/AND/OR/XOR, shifts, saturating add/sub) on the in-process
     // Alpha VM and verify fail-closed checks.
@@ -10499,7 +10706,8 @@ public machine test_wide_128_bit_integers_on_alpha_vm()
 
 public machine test_packed_128_bit_ops_on_alpha_vm()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify 128-bit packed unary (copy16, movemask_u8x16, shr_logical_i16x8)
     // and binary (or/and/and_not, unpack lo/hi qwords, add_u8x16, cmp_eq_u8x16,
     // shuffle_bytes_u8x16) emitters on the in-process Alpha VM.
@@ -10883,7 +11091,8 @@ public machine test_packed_128_bit_ops_on_alpha_vm()
 
 public machine test_element_view_ops_on_alpha_vm()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify bounded-bytes establishment, representation regions, element-view
     // scalar & projected read/write, bounds-check traps, and fail-closed checks
     // on the in-process Alpha VM.
@@ -11034,7 +11243,8 @@ public machine test_element_view_ops_on_alpha_vm()
 
 public machine test_core_resident_ops_on_alpha_vm()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify CoreResidentStore (Scalar 1/2/4/8, Structural with pointer chain,
     // ZeroBytes, CopyBytes), CoreResidentLoad, CoreResidentProject
     // (ScalarAddress, Slice, PinnedField, PlaceAddress), and fail-closed checks
@@ -11361,7 +11571,8 @@ public machine test_core_resident_ops_on_alpha_vm()
 
 public machine test_alpha_large_spill_slot_frame_above_32kib()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |bound|::BoundFramedMachineProgram;
     mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
     mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
@@ -11407,7 +11618,8 @@ public machine test_alpha_large_spill_slot_frame_above_32kib()
 
 public machine test_alpha_scalar_float_dispatch_and_rejections()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 8192];
     check_bin_and_cmp(@mutable code_buf[..]);
     check_conversions(@mutable code_buf[..]);
@@ -11422,7 +11634,8 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
         right_val: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable func: |bound|::BoundFunctionEntry;
         mutable target: |tape|::Tape;
         target.writing = true;
@@ -11454,7 +11667,8 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
     machine check_bin_and_cmp(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let f32_1_5: u64 = 1069547520u64;
         let f32_2_0: u64 = 1073741824u64;
         let f32_3_0: u64 = 1077936128u64;
@@ -11494,7 +11708,8 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
     machine check_conversions(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let neg_42: u64 = 18446744073709551574u64;
         let neg_2: u64 = 18446744073709551614u64;
         let f32_neg_2_5: u64 = 3223322624u64;
@@ -11528,7 +11743,8 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
     machine check_full_encode_spill_roundtrip(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable program: |bound|::BoundFramedMachineProgram;
         mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
         mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
@@ -11597,7 +11813,8 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
     machine check_rejections(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable func: |bound|::BoundFunctionEntry;
         func.spill_slot_count = 1u64;
         mutable target: |tape|::Tape;
@@ -11644,7 +11861,8 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
 
 public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     check_extensions(@mutable code_buf[..]);
     check_low_bit_masks(@mutable code_buf[..]);
@@ -11662,7 +11880,8 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
         expected: u64
     )
         requires code_buf.length >= 3u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable func: |bound|::BoundFunctionEntry;
         mutable target: |tape|::Tape;
         target.writing = true;
@@ -11698,7 +11917,8 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
         code_buf: @mutable [u8]
     )
         requires code_buf.length >= 3u64
-        crashes? Trap {
+        crashes? Trap
+    {
         let val_ff81: u64 = 18446744073709551489u64; // 0xFFFF_FFFF_FFFF_FF81 (-127)
         let neg_128: u64 = 18446744073709551488u64;
         let neg_32768: u64 = 18446744073709518848u64;
@@ -11723,7 +11943,8 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
         code_buf: @mutable [u8]
     )
         requires code_buf.length >= 3u64
-        crashes? Trap {
+        crashes? Trap
+    {
         let val_ff81: u64 = 18446744073709551489u64;
         let max_i63: u64 = 9223372036854775807u64;
         run_direct_unary_case(code_buf, |machine_forms|::OP_AND_MASK, false, 0u8, 255u64, 16u8, val_ff81, 129u64);
@@ -11741,7 +11962,8 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
         index: u64
     ) -> bool8
         requires length <= bytes.length && index <= length
-        terminates by length - index {
+        terminates by length - index
+    {
         transition length < 3u64 || index > length - 3u64 {
             true -> false,
             false -> {
@@ -11793,7 +12015,8 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
         expected: u64,
         expect_direct: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let stdin: [u8; 1] = [0u8];
         match encode_bit_branch_case(code_buf, val, cond_kind, 16u8) {
             |encoding|::Outcome::Ready { length } -> {
@@ -11818,7 +12041,8 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
     machine check_sign_bit_branch(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let neg_val: u64 = 9223372036854775808u64;
         let pos_val: u64 = 9223372036854775807u64;
         run_bit_branch_ok(code_buf, neg_val, 127u64, 11u64, true); // TBNZ #63 taken
@@ -11831,7 +12055,8 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
     machine check_direct_rejections(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable func: |bound|::BoundFunctionEntry;
         mutable target: |tape|::Tape;
         let ext_bits_0: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
@@ -11861,7 +12086,8 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
 
 public machine test_alpha_direct_subword_load_and_store_mem()
     satisfies AlphaFrameTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable code_buf: [u8; 4096];
     let neg_one: u64 = 18446744073709551615u64;
     let neg_257: u64 = 18446744073709551359u64;
@@ -11903,7 +12129,8 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         input_val: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable func: |bound|::BoundFunctionEntry;
         mutable target: |tape|::Tape;
         target.writing = true;
@@ -11955,7 +12182,8 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         input_val: u64,
         expected: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable func: |bound|::BoundFunctionEntry;
         mutable target: |tape|::Tape;
         target.writing = true;
@@ -11983,7 +12211,8 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         input_val: u64,
         expected_qword: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable func: |bound|::BoundFunctionEntry;
         mutable target: |tape|::Tape;
         target.writing = true;
@@ -12005,7 +12234,8 @@ public machine test_alpha_direct_subword_load_and_store_mem()
     machine check_subword_rejections(
         code_buf: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable func: |bound|::BoundFunctionEntry;
         mutable target: |tape|::Tape;
         let load_bad_width: |bound|::BoundInstructionEntry = inst_mem0(|machine_forms|::OP_LOAD_MEM, 18u8, 16u8, |bound|::PHYS_REG_NONE, 9u8);
@@ -12027,7 +12257,8 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         cursor: u64
     ) -> bool8
         requires cursor <= bytes.length
-        terminates by bytes.length - cursor {
+        terminates by bytes.length - cursor
+    {
         transition cursor >= bytes.length {
             true -> false,
             false -> {
@@ -12049,7 +12280,8 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         cursor: u64
     ) -> bool8
         requires limit <= bytes.length && cursor <= limit
-        terminates by limit - cursor {
+        terminates by limit - cursor
+    {
         transition limit < 2u64 || cursor > limit - 2u64 {
             true -> false,
             false -> {
@@ -12073,7 +12305,8 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         index: u64
     ) -> bool8
         requires length <= bytes.length && index <= length
-        terminates by length - index {
+        terminates by length - index
+    {
         transition length < 3u64 || index > length - 3u64 {
             true -> false,
             false -> {
@@ -12088,7 +12321,8 @@ public machine test_alpha_direct_subword_load_and_store_mem()
     machine instruction_length(
         op: u8
     ) -> u64
-        ensures result >= 1u64 {
+        ensures result >= 1u64
+    {
         match {
             op == |tape|::IMM -> 10u64,
             op == |tape|::MOV || op == |tape|::ADD || op == |tape|::SUB || op == |tape|::MUL || op == |tape|::DIV || op == |tape|::MOD || op == |tape|::LOADB || op == |tape|::STOREB || op == |tape|::LOAD || op == |tape|::STORE ->
