@@ -365,12 +365,10 @@ machine child(
     }
 }
 
-public machine projected_move_settles_residuals()
-    satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
-    mutable input: |codec|::CanonicalPublishInput;
-    record_type(@mutable input);
+machine projected_input(
+    input: @mutable |codec|::CanonicalPublishInput
+) {
+    record_type(input);
     input.structural_type_count = 2;
     input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
         id: 2,
@@ -407,6 +405,14 @@ public machine projected_move_settles_residuals()
     input.struct_op_count = 1;
     input.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0, .. };
     input.op_count = 1;
+}
+
+public machine projected_move_settles_residuals()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    projected_input(@mutable input);
     let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
     mutable flow: |cleanup|::ParameterFlow = make_flow();
     let ok: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, false);
@@ -414,6 +420,40 @@ public machine projected_move_settles_residuals()
     check(ok && input.cleanup_action_count == 2 && input.path_seg_count == 3);
     check(input.cleanup_actions[0].first_seg == 1 && input.cleanup_actions[1].first_seg == 2);
     check(input.path_segs[1].u64_a == 3 && input.path_segs[2].u64_a == 1);
+}
+
+// The argument slots are different on each predecessor. Only the
+// projection and its root determine whether the two frontiers agree.
+public machine projected_move_through_join()
+    satisfies CleanupTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    projected_input(@mutable input);
+    mutable flow: |cleanup|::ParameterFlow = make_flow();
+    let left: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
+    let right: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_arg: 1, .. };
+    check(|cleanup|::carry(@input, @left, @mutable flow, 1));
+    input.path_segs[1] = input.path_segs[0];
+    input.path_seg_count = 2;
+    input.struct_args[1] = input.struct_args[0];
+    input.struct_args[1].first_seg = 1;
+    input.struct_arg_count = 2;
+    input.struct_ops[1] = input.struct_ops[0];
+    input.struct_ops[1].first_a = 1;
+    input.struct_op_count = 2;
+    input.path_segs[1].u64_a = 3;
+    check(!|cleanup|::carry(@input, @right, @mutable flow, 1));
+    input.path_segs[1].u64_a = 2;
+    check(|cleanup|::carry(@input, @right, @mutable flow, 1));
+    let successor: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 0, 0, 2);
+    check(|cleanup|::return_discards(@mutable input, @successor, @mutable flow, 1, 2, 1, false));
+    check(input.cleanup_action_count == 2 && input.path_seg_count == 4);
+    check(input.path_segs[2].u64_a == 3 && input.path_segs[3].u64_a == 1);
+    input.struct_args[2] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
+    input.struct_arg_count = 3;
+    check(!|cleanup|::carry(@input, @successor, @mutable flow, 1));
+    |cleanup|::release(move flow);
 }
 
 machine wide_fields(
