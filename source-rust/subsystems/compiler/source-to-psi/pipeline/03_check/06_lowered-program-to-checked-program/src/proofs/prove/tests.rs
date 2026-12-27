@@ -5476,3 +5476,121 @@ fn wide_disjunction_skips_explicitly_negated_arms_and_still_proves_live_arm() {
     let mut neg_prover = Prover::new(&context, &assumptions, &[], &values, &mut neg_activity);
     assert!(neg_prover.prove(&tighter_goal).is_err());
 }
+
+/// Regression test for #29259: a guarded middle bound (`!enabled || middle <= upper`,
+/// lowered as `Disjunction([Implication(enabled == true, Falsehood), middle <= upper])`)
+/// between two unconditional entry bounds (`position < middle` and `upper <= length`)
+/// shares no direct subject with the goal `position < length`, so it must unit-propagate
+/// by refuting its negated-implication arm across all clause orders and strict positions.
+#[test]
+fn guarded_middle_bound_unit_propagates_across_all_permutations_and_strict_positions() {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_scalar = ScalarType::Integer(u64_ty);
+    let mut values = IdTable::default();
+    let enabled_id = values.push(parameter_row(ScalarType::Boolean, 0));
+    let pos_id = values.push(parameter_row(u64_scalar, 1));
+    let mid_id = values.push(parameter_row(u64_scalar, 2));
+    let upper_id = values.push(parameter_row(u64_scalar, 3));
+    let len_id = values.push(parameter_row(u64_scalar, 4));
+    let context = proof_context(&values);
+
+    let enabled = ScalarTerm::value(enabled_id, ScalarType::Boolean);
+    let pos = ScalarTerm::value(pos_id, u64_scalar);
+    let mid = ScalarTerm::value(mid_id, u64_scalar);
+    let upper = ScalarTerm::value(upper_id, u64_scalar);
+    let len = ScalarTerm::value(len_id, u64_scalar);
+
+    let not_enabled = Proposition::Implication {
+        premise: Box::new(Proposition::Equal(
+            enabled.clone(),
+            ScalarTerm::Boolean(true),
+        )),
+        conclusion: Box::new(Proposition::Falsehood),
+    };
+    let goal = Proposition::LessThan(pos.clone(), len.clone());
+
+    let permutations: [[usize; 3]; 6] = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+
+    for strict_pos in 0..3 {
+        let first = if strict_pos == 0 {
+            Proposition::LessThan(pos.clone(), mid.clone())
+        } else {
+            Proposition::LessOrEqual(pos.clone(), mid.clone())
+        };
+        let middle = Proposition::Disjunction(vec![
+            not_enabled.clone(),
+            if strict_pos == 1 {
+                Proposition::LessThan(mid.clone(), upper.clone())
+            } else {
+                Proposition::LessOrEqual(mid.clone(), upper.clone())
+            },
+        ]);
+        let last = if strict_pos == 2 {
+            Proposition::LessThan(upper.clone(), len.clone())
+        } else {
+            Proposition::LessOrEqual(upper.clone(), len.clone())
+        };
+        let clauses = [first, middle, last];
+
+        for perm in permutations {
+            let assumptions = vec![
+                clauses[perm[0]].clone(),
+                clauses[perm[1]].clone(),
+                clauses[perm[2]].clone(),
+                Proposition::Equal(enabled.clone(), ScalarTerm::Boolean(true)),
+            ];
+            let mut activity = ProofSearchActivity::default();
+            let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+            let proof = prover
+                .prove(&goal)
+                .unwrap_or_else(|err| panic!("strict={strict_pos} perm={perm:?} failed: {err}"));
+            proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
+                .unwrap();
+        }
+    }
+
+    // Negative twin 1: all-inclusive chain (`position <= middle <= upper <= len`) cannot prove `<`.
+    let inclusive = vec![
+        Proposition::LessOrEqual(pos.clone(), mid.clone()),
+        Proposition::Disjunction(vec![
+            not_enabled.clone(),
+            Proposition::LessOrEqual(mid.clone(), upper.clone()),
+        ]),
+        Proposition::LessOrEqual(upper.clone(), len.clone()),
+        Proposition::Equal(enabled.clone(), ScalarTerm::Boolean(true)),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &inclusive, &[], &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
+
+    // Negative twin 2: opposite branch (`enabled == false`) must not discharge the guarded edge.
+    let opposite = vec![
+        Proposition::LessThan(pos.clone(), mid.clone()),
+        Proposition::Disjunction(vec![
+            not_enabled.clone(),
+            Proposition::LessOrEqual(mid.clone(), upper.clone()),
+        ]),
+        Proposition::LessOrEqual(upper.clone(), len.clone()),
+        Proposition::Equal(enabled.clone(), ScalarTerm::Boolean(false)),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &opposite, &[], &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
+
+    // Negative twin 3: missing edge (`upper <= len` omitted) must stay refused.
+    let missing_edge = vec![
+        Proposition::LessThan(pos, mid.clone()),
+        Proposition::Disjunction(vec![not_enabled, Proposition::LessOrEqual(mid, upper)]),
+        Proposition::Equal(enabled, ScalarTerm::Boolean(true)),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &missing_edge, &[], &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
+}

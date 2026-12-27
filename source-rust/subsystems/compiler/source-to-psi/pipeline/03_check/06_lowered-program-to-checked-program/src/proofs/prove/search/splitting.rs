@@ -1853,6 +1853,34 @@ impl<'a> Prover<'a> {
         if is_branch_fact(premise) {
             return self.refute_guard(premise, |_, _| Some(build_assumption()), goal);
         }
+        if let Proposition::Implication {
+            premise: negated,
+            conclusion,
+        } = premise
+            && matches!(conclusion.as_ref(), Proposition::Falsehood)
+        {
+            if matches!(negated.as_ref(), Proposition::Falsehood) {
+                return None;
+            }
+            let held = if matches!(negated.as_ref(), Proposition::Truth) {
+                Some(primitive(Proposition::Truth, PrimitiveJudgment::Truth))
+            } else if let Some(index) = self.exact_fact(negated) {
+                Some(self.facts[index].proof(&self.facts))
+            } else {
+                self.prove_direct_subgoal(negated).ok()
+            };
+            if let Some(held) = held {
+                let absurd = node(
+                    Proposition::Falsehood,
+                    ProofRule::ImplicationElimination {
+                        implication: Arc::new(build_assumption()),
+                        premise: Arc::new(held),
+                    },
+                );
+                return Some(ex_falso(absurd, goal));
+            }
+            return None;
+        }
         if let Proposition::Equal(left, right) = premise {
             if left.integer_value().is_some() && right.integer_value().is_some() {
                 let negation = self.closed(Proposition::Implication {
@@ -2120,6 +2148,14 @@ fn can_refute_assumption(premise: &Proposition) -> bool {
         | Proposition::IntegerMathLessThan(..)
         | Proposition::IntegerMathLessOrEqual(..) => true,
         Proposition::Conjunction(parts) => parts.iter().any(can_refute_assumption),
+        Proposition::Implication {
+            premise: negated,
+            conclusion,
+        } if matches!(conclusion.as_ref(), Proposition::Falsehood)
+            && !matches!(negated.as_ref(), Proposition::Falsehood) =>
+        {
+            true
+        }
         Proposition::Truth
         | Proposition::Falsehood
         | Proposition::Atom(_)
