@@ -336,7 +336,7 @@ machine poll_child(
     blocks?
     terminates?
     reaches |time_host|::TimeHost
-    requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
+    requires out_len <= stdout_buf.length && err_len <= stderr_buf.length && out_progress.length <= stdout_buf.length && err_progress.length <= stderr_buf.length {
             let now: u64 = |time_host|::TimeHost::monotonic_ticks();
             transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
                 true -> blocks? poll_child_step_2(stdout_buf, stderr_buf, out_len, err_len, move live),
@@ -356,7 +356,7 @@ machine poll_child(
     blocks?
     terminates?
     reaches |time_host|::TimeHost
-    requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
+    requires out_len <= stdout_buf.length && err_len <= stderr_buf.length && out_progress.length <= stdout_buf.length && err_progress.length <= stderr_buf.length {
                     match out_progress.length == out_len && err_progress.length == err_len {
                         true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
                         false -> {}

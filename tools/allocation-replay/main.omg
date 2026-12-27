@@ -75,18 +75,17 @@ machine number(
             }
 
         machine digits_advance(line: @[u8], cursor: @mutable Cursor, index: u64, value: u64, depth: u64) -> u64
-        requires depth <= 10u64
+        requires index < line.length && depth < 10u64
         terminates by 10u64 - depth {
                 let byte: u8 = line[index];
                 transition byte >= 48u8 && byte <= 57u8 {
                     true -> digits(line, cursor, index + 1u64, value *% 10u64 +% ((byte - 48u8) as u64), depth + 1u64),
-                    false -> digits_step_2(cursor, index, value, depth, byte)
+                    false -> digits_step_2(line, cursor, index, value, depth, byte)
                 }
 
-                machine digits_step_2(cursor: @mutable Cursor, index: u64, value: u64, depth: u64, byte: u8) -> u64
-        requires depth <= 10u64
-        terminates by 10u64 - depth
-                    requires !(byte >= 48u8 && byte <= 57u8) {
+                machine digits_step_2(line: @[u8], cursor: @mutable Cursor, index: u64, value: u64, depth: u64, byte: u8) -> u64
+        requires index < line.length && depth <= 10u64
+        terminates by 10u64 - depth {
                         cursor.position = index + 1u64;
                         cursor.separator = byte;
                         cursor.failed = cursor.failed || depth == 0u64;
@@ -226,14 +225,13 @@ machine parse_views(
             transition valid_id && valid_read && valid_write && !cursor.failed {
                 false -> 0u64,
                 true ->
-                    parse_views_step_2(line, cursor, ids, views, index, valid_write, valid_read, valid_id)
+                    parse_views_step_2(line, cursor, ids, views, index)
             }
 
-            machine parse_views_step_2(line: @[u8], cursor: @mutable Cursor, ids: @mutable [u64], views: @mutable [|exact|::ViewSpec], index: u64, valid_write: bool8, valid_read: bool8, valid_id: bool8) -> u64
+            machine parse_views_step_2(line: @[u8], cursor: @mutable Cursor, ids: @mutable [u64], views: @mutable [|exact|::ViewSpec], index: u64) -> u64
     requires index <= 64u64
     terminates by 64u64 - index
-        requires index < ids.length && index < views.length && index < 64u64
-                requires valid_id && valid_read && valid_write && !cursor.failed { transition cursor.separator {
+        requires index < ids.length && index < views.length && index < 64u64 { transition cursor.separator {
                         32u8 -> parse_views(line, cursor, ids, views, index + 1u64),
                         44u8 -> index + 1u64,
                         _ -> 0u64
@@ -279,7 +277,7 @@ machine parse_edges(
     let position: u64 = cursor.position;
     transition index == 0u64 && position < line.length && line[position] == 44u8 {
         true -> parse_edges_finish(line, cursor, edges, index, position),
-        false -> parse_edges_advance(line, cursor, edges, index, position)
+        false -> parse_edges_advance(line, cursor, edges, index)
     }
 
     machine parse_edges_finish(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64, position: u64) -> u64
@@ -290,28 +288,25 @@ machine parse_edges(
             0u64
         }
 
-    machine parse_edges_advance(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64, position: u64) -> u64
+    machine parse_edges_advance(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64) -> u64
     requires index <= edges.length
-    terminates by edges.length - index
-        requires !(index == 0u64 && position < line.length && line[position] == 44u8) {
+    terminates by edges.length - index {
             transition index < edges.length {
-                false -> parse_edges_step_2(line, cursor, edges, index, position),
-                true -> parse_edges_step_3(line, cursor, edges, index, position)
+                false -> parse_edges_step_2(cursor, edges, index),
+                true -> parse_edges_step_3(line, cursor, edges, index)
             }
 
-            machine parse_edges_step_2(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64, position: u64) -> u64
+            machine parse_edges_step_2(cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64) -> u64
     requires index <= edges.length
     terminates by edges.length - index
-        requires !(index == 0u64 && position < line.length && line[position] == 44u8)
                 requires index >= edges.length {
                     cursor.failed = true;
                     0u64
                 }
 
-            machine parse_edges_step_3(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64, position: u64) -> u64
+            machine parse_edges_step_3(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64) -> u64
     requires index <= edges.length
     terminates by edges.length - index
-        requires !(index == 0u64 && position < line.length && line[position] == 44u8)
                 requires index < edges.length {
                     let left: u64 = number(line, cursor);
                     cursor.failed = cursor.failed || cursor.separator != 46u8;
@@ -320,13 +315,12 @@ machine parse_edges(
                     transition cursor.separator {
                         32u8 -> parse_edges(line, cursor, edges, index + 1u64),
                         44u8 -> index + 1u64,
-                        _ -> parse_edges_step_4(line, cursor, edges, index, position)
+                        _ -> parse_edges_step_4(cursor, edges, index)
                     }
 
-                    machine parse_edges_step_4(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64, position: u64) -> u64
+                    machine parse_edges_step_4(cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64) -> u64
     requires index <= edges.length
     terminates by edges.length - index
-        requires !(index == 0u64 && position < line.length && line[position] == 44u8)
                 requires index < edges.length {
                             cursor.failed = true;
                             0u64
