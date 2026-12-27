@@ -58,6 +58,7 @@ pub use fragment_object_publication::{
     PublishedFragmentObject, emit_fragment_object, publish_cohort_fragment_object,
     publish_fragment_object,
 };
+pub use image::in_image_directory;
 pub use image_emission::NativeForeignAdapterImage;
 pub use native_artifact::{
     AlphaTape, AlphaTapeIdentity, CohortImageInput, DynamicElfNativeArtifact,

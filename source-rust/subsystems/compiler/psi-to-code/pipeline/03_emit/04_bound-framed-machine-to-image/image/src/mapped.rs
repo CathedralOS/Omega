@@ -120,9 +120,14 @@ impl MappedImage {
         }
         #[cfg(windows)]
         let _ = executable;
-        self.view.flush()?;
+        #[cfg(target_os = "macos")]
+        {
+            self.view.flush()?;
+            drop(self.view);
+            self.file.sync_all()?;
+        }
+        #[cfg(not(target_os = "macos"))]
         drop(self.view);
-        self.file.sync_all()?;
         drop(self.file);
         std::fs::rename(&self.temporary.0, destination)?;
         let mut temporary = self.temporary;
@@ -194,7 +199,6 @@ mod platform {
             ) -> *mut c_void;
             fn CloseHandle(handle: *mut c_void) -> i32;
             fn UnmapViewOfFile(address: *const c_void) -> i32;
-            fn FlushViewOfFile(address: *const c_void, length: usize) -> i32;
         }
         pub(super) fn map(file: &File, length: usize) -> io::Result<NonNull<u8>> {
             const PAGE_READWRITE: u32 = 4;
@@ -218,15 +222,6 @@ mod platform {
                         .ok_or_else(io::Error::last_os_error);
                 CloseHandle(section);
                 result
-            }
-        }
-        impl View {
-            pub(in super::super) fn flush(&self) -> io::Result<()> {
-                // SAFETY: the view stays mapped throughout the call.
-                if unsafe { FlushViewOfFile(self.start.as_ptr().cast(), self.length) } == 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
             }
         }
         impl Drop for View {
@@ -291,15 +286,13 @@ mod platform {
                 })
             }
         }
+        #[cfg(target_os = "macos")]
         impl View {
             pub(in super::super) fn flush(&self) -> io::Result<()> {
                 // Darwin can kill a freshly signed executable if its writable
                 // pages remain resident. Invalidate them at the final flush so
                 // execution faults in the finished file for signature checks.
-                #[cfg(target_os = "macos")]
                 let flags = libc::MS_SYNC | libc::MS_INVALIDATE;
-                #[cfg(not(target_os = "macos"))]
-                let flags = libc::MS_SYNC;
                 // SAFETY: the entire shared mapping remains alive.
                 if unsafe { libc::msync(self.start.as_ptr().cast(), self.length, flags) } != 0 {
                     return Err(io::Error::last_os_error());

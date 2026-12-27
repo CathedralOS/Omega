@@ -31,7 +31,7 @@ use alpha::publish_alpha_tape;
 mod components_wasm;
 mod output;
 pub mod output_directory;
-pub use image::in_image_directory;
+pub use native_artifact::in_image_directory;
 
 pub use native_artifact::{
     AdmittedRuntimeProgram, ExecutableContainerDigest, ExecutableInstallationEvidenceDigest,

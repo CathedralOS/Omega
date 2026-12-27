@@ -78,7 +78,7 @@ impl FixupSection {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fixup {
-    pub patch_offset: u32, // Exact byte offset inside `OutputBuffer::bytes` (limits containers to 4 GiB).
+    pub patch_offset: u32, // Exact byte offset inside `OutputBuffer`'s mapping (limits containers to 4 GiB).
     pub target_id: u32, // Index into `OutputBuffer::targets`, or inline `u32` value for `PatchU32Le`.
     pub kind: FixupKind,
     pub section: FixupSection,
@@ -298,7 +298,7 @@ impl OutputBuffer {
     }
 
     /// Apply every recorded 12-byte [`Fixup`] in one linear in-place pass over
-    /// `self.bytes`, using exact `[container, text, data]` file-offset and
+    /// the mapped output, using exact `[container, text, data]` file-offset and
     /// virtual-address bases.
     pub fn apply_fixups(
         &mut self,

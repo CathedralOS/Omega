@@ -8,7 +8,6 @@ version.workspace = true
 path = "publication.rs"
 
 [dependencies]
-image = { path = "../../psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image" }
 native-artifact = { path = "../../psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
 platform-custody = { path = "../../../../foundation/filesystem" }
 published-runtime-input = { path = "../../psi-to-code/verification/runtime-publication" }
@@ -18,5 +17,6 @@ psi-authorization = { path = "../../psi/artifact/authorization" }
 target-bound-proposal = { path = "../../psi-to-code/representations/target-bound-program/proposal" }
 
 [dev-dependencies]
+image = { path = "../../psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image" }
 image-macho = { path = "../../psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }
 native-object = { path = "../../psi-to-code/representations/object-file" }

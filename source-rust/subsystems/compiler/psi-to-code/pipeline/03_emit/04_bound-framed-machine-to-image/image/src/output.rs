@@ -17,7 +17,6 @@ pub struct ImageBytes {
 #[derive(Clone)]
 enum ImageBytesBacking {
     Mapped(Arc<crate::mapped::MappedImage>),
-    Shared(Arc<[u8]>),
     // Keep the writer's allocation. Converting a Vec to Arc<[u8]> copies every byte.
     Owned(Arc<Vec<u8>>),
     Static(&'static [u8]),
@@ -40,7 +39,7 @@ impl ImageCommitment {
             }
             let mut file = std::fs::File::open(path)?;
             let mut digest = wire::crypto::blake3::Hasher::new();
-            let mut buffer = [0; 16384];
+            let mut buffer = [0; 65536];
             let mut remaining = self.length;
             while remaining > 0 {
                 let count = remaining.min(buffer.len());
@@ -111,24 +110,10 @@ impl ImageBytes {
         }
     }
 
-    pub fn copy_from_slice(bytes: &[u8]) -> Self {
-        if bytes.is_empty() {
-            return Self::new();
-        }
-        let shared: Arc<[u8]> = Arc::from(bytes);
-        let len = shared.len();
-        Self {
-            backing: ImageBytesBacking::Shared(shared),
-            start: 0,
-            end: len,
-        }
-    }
-
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
         let full: &[u8] = match &self.backing {
             ImageBytesBacking::Mapped(image) => image.bytes(),
-            ImageBytesBacking::Shared(arc) => arc,
             ImageBytesBacking::Owned(bytes) => bytes,
             ImageBytesBacking::Static(slice) => slice,
         };
