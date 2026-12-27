@@ -455,6 +455,25 @@ public machine test_line_cursor_matches_source_position_across_utf8_and_rewinds(
     bufs.out[0u64] = 0u8;
 }
 
+public machine test_float_literal_normalization_across_words(
+    bufs: @mutable SourceTextTestBufs
+)
+    satisfies SourceTextTests::run
+    crashes? Trap
+{
+    // Positive and negative scaling move bits between the two significand words.
+    let large: |flt|::ParsedFloat = |flt|::parse_float_span("1e27", 0, 4, true);
+    let small: |flt|::ParsedFloat = |flt|::parse_float_span("1e-10", 0, 5, true);
+    require_true(large.ok && large.is_f64 == 1 && large.bits == 0x4589d971e4fe8402u64);
+    require_true(small.ok && small.is_f64 == 1 && small.bits == 0x3ddb7cdfd9d7bdbbu64);
+    // Halfway values round to the even mantissa on opposite sides.
+    let lower: |flt|::ParsedFloat = |flt|::parse_float_span("16777217.0f32", 0, 13, true);
+    let upper: |flt|::ParsedFloat = |flt|::parse_float_span("16777219.0f32", 0, 13, true);
+    require_true(lower.ok && lower.is_f64 == 0 && lower.bits == 0x4b800000u64);
+    require_true(upper.ok && upper.is_f64 == 0 && upper.bits == 0x4b800002u64);
+    bufs.out[0u64] = 0u8;
+}
+
 public machine test_float_literal_extreme_exponents_preserve_sign(
     bufs: @mutable SourceTextTestBufs
 )
