@@ -472,8 +472,8 @@ machine transfer_value(
         }
     }
 
-    // Emit the move where its field is evaluated. The same block must
-    // consume it and settle the remaining fields at its normal return.
+    // Only parameters have an incoming cleanup frontier across edges.
+    // For other residents, continuing requires no owned siblings.
     machine other_fields_non_affine(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -544,7 +544,11 @@ machine transfer_value(
                     program,
                     local
                 ).type_id && (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE);
-                let term_ok: bool8 = |lpir|::blocks_at(program, block).terminator_kind == |lpir|::TERM_RETURN || (field.imm_u64 == 0u64 && other_fields_non_affine(
+                // Publication carries the selected path through normal edges.
+                // The parent remains unavailable in every successor.
+                let term: u8 = |lpir|::blocks_at(program, block).terminator_kind;
+                let carried: bool8 = |lpir|::locals_at(program, local).is_param && (term == |lpir|::TERM_BRANCH || term == |lpir|::TERM_JUMP);
+                let term_ok: bool8 = term == |lpir|::TERM_RETURN || carried || (field.imm_u64 == 0u64 && other_fields_non_affine(
                     program,
                     facts,
                     |lowered_types|::type_data_a(@facts.pool, load.type_id as u32),

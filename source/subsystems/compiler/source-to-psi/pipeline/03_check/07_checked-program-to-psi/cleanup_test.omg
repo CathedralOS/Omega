@@ -20,7 +20,8 @@ public trait CleanupTests {
 machine check(
     valid: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition valid {
         true -> {},
         false -> {
@@ -59,7 +60,8 @@ machine append_homes(
     first: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = input.struct_arg_count;
     transition {
         remaining == 0 -> true,
@@ -102,7 +104,8 @@ machine publish_returns(
     input: @mutable |codec|::CanonicalPublishInput,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let first: u64 = input.struct_arg_count;
     let block: u64 = input.block_ext_count;
     let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_arg: first, .. };
@@ -130,7 +133,8 @@ machine publish_returns(
 public machine large_module()
     satisfies CleanupTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |codec|::CanonicalPublishInput;
     record_type(@mutable input);
     mutable flow: |cleanup|::ParameterFlow = make_flow();
@@ -143,7 +147,8 @@ public machine large_module()
 machine make_flow(
 ) -> |cleanup|::ParameterFlow
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |cleanup|::create(1) {
         |cleanup|::ParameterFlowCreateOutcome::Failed -> {
             crash Trap;
@@ -157,7 +162,8 @@ machine make_flow(
 public machine return_transfer_twins()
     satisfies CleanupTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |codec|::CanonicalPublishInput;
     record_type(@mutable input);
     input.structural_place_count = 1;
@@ -186,7 +192,8 @@ public machine return_transfer_twins()
 public machine test_discard_result_skips_affine_record_consumed_by_structural_array()
     satisfies CleanupTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |codec|::CanonicalPublishInput;
     input.structural_type_count = 2u64;
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
@@ -274,7 +281,8 @@ machine seed_roots(
 public machine jump_transfer_twins()
     satisfies CleanupTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |codec|::CanonicalPublishInput;
     input.structural_place_count = 3;
     input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
@@ -297,7 +305,8 @@ public machine jump_transfer_twins()
 public machine join_settles_opposite_roots_in_reverse_order()
     satisfies CleanupTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |codec|::CanonicalPublishInput;
     record_type(@mutable input);
     input.structural_place_count = 4;
@@ -410,7 +419,8 @@ machine projected_input(
 public machine projected_move_settles_residuals()
     satisfies CleanupTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |codec|::CanonicalPublishInput;
     projected_input(@mutable input);
     let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
@@ -427,7 +437,8 @@ public machine projected_move_settles_residuals()
 public machine projected_move_through_join()
     satisfies CleanupTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |codec|::CanonicalPublishInput;
     projected_input(@mutable input);
     mutable flow: |cleanup|::ParameterFlow = make_flow();
@@ -446,7 +457,12 @@ public machine projected_move_through_join()
     check(!|cleanup|::carry(@input, @right, @mutable flow, 1));
     input.path_segs[1].u64_a = 2;
     check(|cleanup|::carry(@input, @right, @mutable flow, 1));
-    let successor: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 0, 0, 2);
+    let successor: |cleanup|::BlockRoots = match flow.blocks.length > 0 {
+        true -> |cleanup|::enter(@mutable flow, 0, 0, 2),
+        false -> {
+            crash Trap;
+        }
+    };
     check(|cleanup|::return_discards(@mutable input, @successor, @mutable flow, 1, 2, 1, false));
     check(input.cleanup_action_count == 2 && input.path_seg_count == 4);
     check(input.path_segs[2].u64_a == 3 && input.path_segs[3].u64_a == 1);
@@ -460,7 +476,8 @@ machine wide_fields(
     input: @mutable |codec|::CanonicalPublishInput,
     left: u64
 ) -> bool8
-    terminates by left {
+    terminates by left
+{
     transition {
         left == 0 -> true,
         left > input.structural_fields.length -> false,
@@ -475,7 +492,8 @@ machine retire(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
     mutable flow: |cleanup|::ParameterFlow = make_flow();
     let retired: bool8 = |cleanup|::return_discards(input, @roots, @mutable flow, 0, 0, 0, false);
@@ -486,7 +504,8 @@ machine retire(
 public machine shared_and_cyclic_linear_fields()
     satisfies CleanupTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |codec|::CanonicalPublishInput;
     input.structural_type_count = 2;
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec { id: 1, shape_tag: |types|::TAG_SUM, case_count: 1, .. };
