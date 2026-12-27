@@ -363,25 +363,18 @@ impl RuntimeProgramGrant {
     }
 
     fn verify_pinned_before_launch(&self) -> Result<(), String> {
-        let parent = self.canonical_path.parent().ok_or_else(|| {
-            format!(
-                "pinned executable for `{}` has no parent directory",
-                self.logical_path
-            )
-        })?;
-        let leaf = self.canonical_path.file_name().ok_or_else(|| {
-            format!(
-                "pinned executable for `{}` has no file name",
-                self.logical_path
-            )
-        })?;
-        let directory =
-            CapabilityDir::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
-                format!(
-                    "pinned executable for `{}` parent is no longer accessible: {error}",
-                    self.logical_path
-                )
-            })?;
+        let fail =
+            |detail: String| format!("pinned executable for `{}` {detail}", self.logical_path);
+        let parent = self
+            .canonical_path
+            .parent()
+            .ok_or_else(|| fail("has no parent directory".to_owned()))?;
+        let leaf = self
+            .canonical_path
+            .file_name()
+            .ok_or_else(|| fail("has no file name".to_owned()))?;
+        let directory = CapabilityDir::open_ambient_dir(parent, ambient_authority())
+            .map_err(|error| fail(format!("parent is no longer accessible: {error}")))?;
         let mut open_options = CapabilityOpenOptions::new();
         open_options
             .read(true)
@@ -389,48 +382,23 @@ impl RuntimeProgramGrant {
             .nonblock(true);
         let mut file = directory
             .open_with(leaf, &open_options)
-            .map_err(|error| {
-                format!(
-                    "pinned executable for `{}` is no longer accessible: {error}",
-                    self.logical_path
-                )
-            })?
+            .map_err(|error| fail(format!("is no longer accessible: {error}")))?
             .into_std();
-        let metadata = file.metadata().map_err(|error| {
-            format!(
-                "pinned executable for `{}` metadata failed: {error}",
-                self.logical_path
-            )
-        })?;
+        let metadata = file
+            .metadata()
+            .map_err(|error| fail(format!("metadata failed: {error}")))?;
         if !metadata.is_file() {
-            return Err(format!(
-                "pinned executable for `{}` is no longer a regular file",
-                self.logical_path
-            ));
+            return Err(fail("is no longer a regular file".to_owned()));
         }
-        let identity = platform_custody::filesystem_handle_identity(&file).map_err(|error| {
-            format!(
-                "pinned executable for `{}` identity check failed: {error}",
-                self.logical_path
-            )
-        })?;
+        let identity = platform_custody::filesystem_handle_identity(&file)
+            .map_err(|error| fail(format!("identity check failed: {error}")))?;
         if identity != self.pinned_identity {
-            return Err(format!(
-                "pinned executable for `{}` changed identity after grant creation",
-                self.logical_path
-            ));
+            return Err(fail("changed identity after grant creation".to_owned()));
         }
-        let digest = hash_file(&mut file).map_err(|error| {
-            format!(
-                "pinned executable for `{}` digest check failed: {error}",
-                self.logical_path
-            )
-        })?;
+        let digest =
+            hash_file(&mut file).map_err(|error| fail(format!("digest check failed: {error}")))?;
         if digest != self.pinned_digest {
-            return Err(format!(
-                "pinned executable for `{}` changed content after grant creation",
-                self.logical_path
-            ));
+            return Err(fail("changed content after grant creation".to_owned()));
         }
         Ok(())
     }
@@ -1392,42 +1360,38 @@ fn execute_grant(
                 peak_rss_bytes,
             })
         }
-        Err(BoundedProcessRunError::TimedOut { .. }) => Ok(LaunchObservation {
-            outcome: LaunchOutcome::TimedOut,
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-            stdout_truncated: false,
-            stderr_truncated: false,
-            elapsed_ns: effective_ms.saturating_mul(1_000_000),
-            cpu_ns: 0,
-            peak_rss_bytes: 0,
-        }),
+        Err(BoundedProcessRunError::TimedOut { .. }) => Ok(empty_observation(
+            LaunchOutcome::TimedOut,
+            false,
+            effective_ms.saturating_mul(1_000_000),
+        )),
         Err(BoundedProcessRunError::Spawn(_)) => Ok(start_failed()),
-        Err(BoundedProcessRunError::AggregateOutputOverflow { .. }) => Ok(LaunchObservation {
-            outcome: LaunchOutcome::AbnormalExit,
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-            stdout_truncated: true,
-            stderr_truncated: true,
-            elapsed_ns: 0,
-            cpu_ns: 0,
-            peak_rss_bytes: 0,
-        }),
+        Err(BoundedProcessRunError::AggregateOutputOverflow { .. }) => {
+            Ok(empty_observation(LaunchOutcome::AbnormalExit, true, 0))
+        }
         Err(error) => Err(error.to_string()),
     }
 }
 
-fn start_failed() -> LaunchObservation {
+fn empty_observation(
+    outcome: LaunchOutcome,
+    truncated: bool,
+    elapsed_ns: u64,
+) -> LaunchObservation {
     LaunchObservation {
-        outcome: LaunchOutcome::StartFailed,
+        outcome,
         stdout: Vec::new(),
         stderr: Vec::new(),
-        stdout_truncated: false,
-        stderr_truncated: false,
-        elapsed_ns: 0,
+        stdout_truncated: truncated,
+        stderr_truncated: truncated,
+        elapsed_ns,
         cpu_ns: 0,
         peak_rss_bytes: 0,
     }
+}
+
+fn start_failed() -> LaunchObservation {
+    empty_observation(LaunchOutcome::StartFailed, false, 0)
 }
 
 fn read_borrowed_byte_views(
@@ -1494,22 +1458,26 @@ fn read_borrowed_byte_views(
     Ok(Some(items))
 }
 
-fn u32_scalar(value: u32) -> Result<TerminalScalarValue, TerminalEffectRejection> {
-    let scalar_type = IntegerType::new(IntegerSign::Unsigned, 32)
-        .map_err(|_| TerminalEffectRejection::new("failed to construct u32 scalar type"))?;
+fn unsigned_scalar(
+    bits: u16,
+    value: u64,
+    label: &str,
+) -> Result<TerminalScalarValue, TerminalEffectRejection> {
+    let scalar_type = IntegerType::new(IntegerSign::Unsigned, bits).map_err(|_| {
+        TerminalEffectRejection::new(format!("failed to construct {label} scalar type"))
+    })?;
     Ok(TerminalScalarValue::Integer {
         scalar_type,
         value: IntegerValue::Unsigned(u128::from(value)),
     })
 }
 
+fn u32_scalar(value: u32) -> Result<TerminalScalarValue, TerminalEffectRejection> {
+    unsigned_scalar(32, u64::from(value), "u32")
+}
+
 fn u64_scalar(value: u64) -> Result<TerminalScalarValue, TerminalEffectRejection> {
-    let scalar_type = IntegerType::new(IntegerSign::Unsigned, 64)
-        .map_err(|_| TerminalEffectRejection::new("failed to construct u64 scalar type"))?;
-    Ok(TerminalScalarValue::Integer {
-        scalar_type,
-        value: IntegerValue::Unsigned(u128::from(value)),
-    })
+    unsigned_scalar(64, value, "u64")
 }
 
 fn scalar_storage(
@@ -1572,34 +1540,32 @@ fn encode_captured_result(
             u32_scalar(code)?,
         ));
     }
-    fields.push(scalar_storage(
-        vec![PathSegment::Field(shape.stdout_len)],
-        u64_scalar(observation.stdout.len() as u64)?,
-    ));
-    fields.push(scalar_storage(
-        vec![PathSegment::Field(shape.stderr_len)],
-        u64_scalar(observation.stderr.len() as u64)?,
-    ));
-    fields.push(scalar_storage(
-        vec![PathSegment::Field(shape.stdout_truncated)],
-        TerminalScalarValue::Boolean(observation.stdout_truncated),
-    ));
-    fields.push(scalar_storage(
-        vec![PathSegment::Field(shape.stderr_truncated)],
-        TerminalScalarValue::Boolean(observation.stderr_truncated),
-    ));
-    fields.push(scalar_storage(
-        vec![PathSegment::Field(shape.elapsed_ns)],
-        u64_scalar(observation.elapsed_ns)?,
-    ));
-    fields.push(scalar_storage(
-        vec![PathSegment::Field(shape.cpu_ns)],
-        u64_scalar(observation.cpu_ns)?,
-    ));
-    fields.push(scalar_storage(
-        vec![PathSegment::Field(shape.peak_rss_bytes)],
-        u64_scalar(observation.peak_rss_bytes)?,
-    ));
+    for (field, value) in [
+        (
+            shape.stdout_len,
+            u64_scalar(observation.stdout.len() as u64)?,
+        ),
+        (
+            shape.stderr_len,
+            u64_scalar(observation.stderr.len() as u64)?,
+        ),
+        (
+            shape.stdout_truncated,
+            TerminalScalarValue::Boolean(observation.stdout_truncated),
+        ),
+        (
+            shape.stderr_truncated,
+            TerminalScalarValue::Boolean(observation.stderr_truncated),
+        ),
+        (shape.elapsed_ns, u64_scalar(observation.elapsed_ns)?),
+        (shape.cpu_ns, u64_scalar(observation.cpu_ns)?),
+        (
+            shape.peak_rss_bytes,
+            u64_scalar(observation.peak_rss_bytes)?,
+        ),
+    ] {
+        fields.push(scalar_storage(vec![PathSegment::Field(field)], value));
+    }
     Ok(TerminalEffectResult::Aggregate(TerminalAggregateValue {
         structural_type: shape.structural_type,
         result_case: None,

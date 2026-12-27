@@ -412,103 +412,101 @@ impl<'host> WasmHostState<'host> {
     }
 }
 
+fn scalar_int<T: TryFrom<i128> + TryFrom<u128>>(
+    args: &[TerminalScalarValue],
+    argument_index: usize,
+    name: &str,
+) -> Result<T, TerminalEffectRejection> {
+    match args.get(argument_index) {
+        Some(TerminalScalarValue::Integer { scalar_type, value }) => {
+            if !scalar_type.admits(*value) {
+                return Err(TerminalEffectRejection::new(format!(
+                    "wasm scalar {name} not admitted"
+                )));
+            }
+            let converted = match value {
+                semantic_vocabulary::IntegerValue::Signed(raw_value) => {
+                    T::try_from(*raw_value).ok()
+                }
+                semantic_vocabulary::IntegerValue::Unsigned(raw_value) => {
+                    T::try_from(*raw_value).ok()
+                }
+            };
+            converted.ok_or_else(|| {
+                TerminalEffectRejection::new(format!("wasm scalar {name} out of range"))
+            })
+        }
+        _ => Err(TerminalEffectRejection::new(format!(
+            "expected {name} argument"
+        ))),
+    }
+}
+
+fn int_result(
+    sign: semantic_vocabulary::IntegerSign,
+    bits: u16,
+    value: semantic_vocabulary::IntegerValue,
+    name: &str,
+) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
+    let scalar_type = semantic_vocabulary::IntegerType::new(sign, bits)
+        .map_err(|_| TerminalEffectRejection::new(format!("invalid {name} type")))?;
+    Ok(terminal_interpreter::TerminalEffectResult::Scalar(
+        TerminalScalarValue::Integer { scalar_type, value },
+    ))
+}
+
 pub(in crate::execution::host_imports) fn scalar_i32(
     args: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<i32, TerminalEffectRejection> {
-    match args.get(argument_index) {
-        Some(TerminalScalarValue::Integer { scalar_type, value }) => {
-            if !scalar_type.admits(*value) {
-                return Err(TerminalEffectRejection::new("wasm scalar i32 not admitted"));
-            }
-            match value {
-                semantic_vocabulary::IntegerValue::Signed(raw_value) => i32::try_from(*raw_value),
-                semantic_vocabulary::IntegerValue::Unsigned(raw_value) => i32::try_from(*raw_value),
-            }
-            .map_err(|_| TerminalEffectRejection::new("wasm scalar i32 out of range"))
-        }
-        _ => Err(TerminalEffectRejection::new("expected i32 argument")),
-    }
+    scalar_int(args, argument_index, "i32")
 }
 
 pub(in crate::execution::host_imports) fn scalar_u32(
     args: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<u32, TerminalEffectRejection> {
-    match args.get(argument_index) {
-        Some(TerminalScalarValue::Integer { scalar_type, value }) => {
-            if !scalar_type.admits(*value) {
-                return Err(TerminalEffectRejection::new("wasm scalar u32 not admitted"));
-            }
-            match value {
-                semantic_vocabulary::IntegerValue::Unsigned(raw_value) => u32::try_from(*raw_value),
-                semantic_vocabulary::IntegerValue::Signed(raw_value) => u32::try_from(*raw_value),
-            }
-            .map_err(|_| TerminalEffectRejection::new("wasm scalar u32 out of range"))
-        }
-        _ => Err(TerminalEffectRejection::new("expected u32 argument")),
-    }
+    scalar_int(args, argument_index, "u32")
 }
 
 pub(in crate::execution::host_imports) fn scalar_u64(
     args: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<u64, TerminalEffectRejection> {
-    match args.get(argument_index) {
-        Some(TerminalScalarValue::Integer { scalar_type, value }) => {
-            if !scalar_type.admits(*value) {
-                return Err(TerminalEffectRejection::new("wasm scalar u64 not admitted"));
-            }
-            match value {
-                semantic_vocabulary::IntegerValue::Unsigned(raw_value) => u64::try_from(*raw_value),
-                semantic_vocabulary::IntegerValue::Signed(raw_value) => u64::try_from(*raw_value),
-            }
-            .map_err(|_| TerminalEffectRejection::new("wasm scalar u64 out of range"))
-        }
-        _ => Err(TerminalEffectRejection::new("expected u64 argument")),
-    }
+    scalar_int(args, argument_index, "u64")
 }
 
 pub(in crate::execution::host_imports) fn i32_result(
     value: i32,
 ) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
-    let scalar_type =
-        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)
-            .map_err(|_| TerminalEffectRejection::new("invalid i32 type"))?;
-    Ok(terminal_interpreter::TerminalEffectResult::Scalar(
-        TerminalScalarValue::Integer {
-            scalar_type,
-            value: semantic_vocabulary::IntegerValue::Signed(i128::from(value)),
-        },
-    ))
+    int_result(
+        semantic_vocabulary::IntegerSign::Signed,
+        32,
+        semantic_vocabulary::IntegerValue::Signed(i128::from(value)),
+        "i32",
+    )
 }
 
 pub(in crate::execution::host_imports) fn u32_result(
     value: u32,
 ) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
-    let scalar_type =
-        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
-            .map_err(|_| TerminalEffectRejection::new("invalid u32 type"))?;
-    Ok(terminal_interpreter::TerminalEffectResult::Scalar(
-        TerminalScalarValue::Integer {
-            scalar_type,
-            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),
-        },
-    ))
+    int_result(
+        semantic_vocabulary::IntegerSign::Unsigned,
+        32,
+        semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),
+        "u32",
+    )
 }
 
 pub(in crate::execution::host_imports) fn u64_result(
     value: u64,
 ) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
-    let scalar_type =
-        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-            .map_err(|_| TerminalEffectRejection::new("invalid u64 type"))?;
-    Ok(terminal_interpreter::TerminalEffectResult::Scalar(
-        TerminalScalarValue::Integer {
-            scalar_type,
-            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),
-        },
-    ))
+    int_result(
+        semantic_vocabulary::IntegerSign::Unsigned,
+        64,
+        semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),
+        "u64",
+    )
 }
 
 enum WasmImportKind {
