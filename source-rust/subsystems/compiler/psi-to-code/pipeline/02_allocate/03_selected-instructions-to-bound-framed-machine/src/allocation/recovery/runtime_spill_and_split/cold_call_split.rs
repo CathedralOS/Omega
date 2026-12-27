@@ -431,7 +431,8 @@ fn direct_frame_operands(
     Some((vregs, len))
 }
 
-fn emit_cold_store(
+fn emit_cold_transfer(
+    is_store: bool,
     constraints: &SpillAccessConstraints<'_>,
     slot: LocalStorageSlotId,
     victim: VirtualRegisterId,
@@ -442,106 +443,115 @@ fn emit_cold_store(
 ) -> Option<()> {
     let frame_slot = FrameStorageSlotId::Local(slot);
     let addr_ty = address_scalar_type();
-    match constraints.transfer_kind {
-        SpillTransferKind::GprWordDirectFrame | SpillTransferKind::GprWordIndirectLoad => {
-            let store_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let (vregs, vreg_len) = direct_frame_operands(
-                store_id,
-                victim,
-                constraints.store,
-                addr_ty,
-                next_reg,
-                new_vregs,
-            )?;
-            out_insts.push(crate::allocation::rewrites::instruction(
-                store_id,
-                SelectedInstructionKind::Store64 {
-                    slot: frame_slot,
-                    byte_offset: 0,
-                },
-                constraints.store,
-                &vregs[..vreg_len],
-            ));
+    let row = if is_store {
+        constraints.store
+    } else {
+        constraints.load
+    };
+    let direct_kind = match (is_store, constraints.transfer_kind) {
+        (true, SpillTransferKind::GprWordDirectFrame | SpillTransferKind::GprWordIndirectLoad) => {
+            Some(SelectedInstructionKind::Store64 {
+                slot: frame_slot,
+                byte_offset: 0,
+            })
         }
-        SpillTransferKind::FloatWordDirectFrame => {
-            let store_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let (vregs, vreg_len) = direct_frame_operands(
-                store_id,
-                victim,
-                constraints.store,
-                addr_ty,
-                next_reg,
-                new_vregs,
-            )?;
-            out_insts.push(crate::allocation::rewrites::instruction(
-                store_id,
-                SelectedInstructionKind::StoreFloat64Frame {
-                    slot: frame_slot,
-                    byte_offset: 0,
-                },
-                constraints.store,
-                &vregs[..vreg_len],
-            ));
+        (false, SpillTransferKind::GprWordDirectFrame) => {
+            Some(SelectedInstructionKind::Load64Frame {
+                slot: frame_slot,
+                byte_offset: 0,
+            })
         }
-        SpillTransferKind::PackedDirectFrame(width) => {
-            let store_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let (vregs, vreg_len) = direct_frame_operands(
-                store_id,
-                victim,
-                constraints.store,
-                addr_ty,
-                next_reg,
-                new_vregs,
-            )?;
-            out_insts.push(crate::allocation::rewrites::instruction(
-                store_id,
-                width.frame_store(frame_slot),
-                constraints.store,
-                &vregs[..vreg_len],
-            ));
+        (true, SpillTransferKind::FloatWordDirectFrame) => {
+            Some(SelectedInstructionKind::StoreFloat64Frame {
+                slot: frame_slot,
+                byte_offset: 0,
+            })
         }
-        SpillTransferKind::PackedIndirect(width) => {
-            let addr_inst_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let store_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let addr_reg_id = VirtualRegisterId(*next_reg);
-            *next_reg = next_reg.checked_add(1)?;
-            new_vregs.push(VirtualRegister {
-                id: addr_reg_id,
-                scalar_type: addr_ty,
-                class: constraints.carrier_class,
-                origin: VirtualRegisterOrigin::SpillAddress {
-                    instruction: addr_inst_id,
-                    register: victim,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            });
-            out_insts.push(crate::allocation::rewrites::instruction(
-                addr_inst_id,
-                SelectedInstructionKind::FrameAddress {
-                    slot: frame_slot,
-                    byte_offset: 0,
-                },
-                constraints.address,
-                &[addr_reg_id],
-            ));
-            let kind = width.indirect_store();
-            out_insts.push(crate::allocation::rewrites::instruction(
-                store_id,
-                kind,
-                constraints.store,
-                &[addr_reg_id, victim],
-            ));
+        (false, SpillTransferKind::FloatWordDirectFrame) => {
+            Some(SelectedInstructionKind::LoadFloat64Frame {
+                slot: frame_slot,
+                byte_offset: 0,
+            })
         }
-        SpillTransferKind::FloatWordCarrierDirectFrame
-        | SpillTransferKind::FloatWordCarrierIndirectLoad => return None,
+        (true, SpillTransferKind::PackedDirectFrame(width)) => Some(width.frame_store(frame_slot)),
+        (false, SpillTransferKind::PackedDirectFrame(width)) => Some(width.frame_load(frame_slot)),
+        _ => None,
+    };
+    if let Some(kind) = direct_kind {
+        let inst_id = SelectedInstructionId(*next_inst);
+        *next_inst = next_inst.checked_add(1)?;
+        let (vregs, vreg_len) =
+            direct_frame_operands(inst_id, victim, row, addr_ty, next_reg, new_vregs)?;
+        out_insts.push(crate::allocation::rewrites::instruction(
+            inst_id,
+            kind,
+            row,
+            &vregs[..vreg_len],
+        ));
+        return Some(());
     }
+    let indirect_kind = match (is_store, constraints.transfer_kind) {
+        (false, SpillTransferKind::GprWordIndirectLoad) => {
+            SelectedInstructionKind::Load64 { byte_offset: 0 }
+        }
+        (true, SpillTransferKind::PackedIndirect(width)) => width.indirect_store(),
+        (false, SpillTransferKind::PackedIndirect(width)) => width.indirect_load(),
+        _ => return None,
+    };
+    let addr_inst_id = SelectedInstructionId(*next_inst);
+    *next_inst = next_inst.checked_add(1)?;
+    let transfer_id = SelectedInstructionId(*next_inst);
+    *next_inst = next_inst.checked_add(1)?;
+    let addr_reg_id = VirtualRegisterId(*next_reg);
+    *next_reg = next_reg.checked_add(1)?;
+    new_vregs.push(VirtualRegister {
+        id: addr_reg_id,
+        scalar_type: addr_ty,
+        class: constraints.carrier_class,
+        origin: VirtualRegisterOrigin::SpillAddress {
+            instruction: addr_inst_id,
+            register: victim,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    out_insts.push(crate::allocation::rewrites::instruction(
+        addr_inst_id,
+        SelectedInstructionKind::FrameAddress {
+            slot: frame_slot,
+            byte_offset: 0,
+        },
+        constraints.address,
+        &[addr_reg_id],
+    ));
+    out_insts.push(crate::allocation::rewrites::instruction(
+        transfer_id,
+        indirect_kind,
+        row,
+        &[addr_reg_id, victim],
+    ));
     Some(())
+}
+
+fn emit_cold_store(
+    constraints: &SpillAccessConstraints<'_>,
+    slot: LocalStorageSlotId,
+    victim: VirtualRegisterId,
+    next_inst: &mut u32,
+    next_reg: &mut u32,
+    new_vregs: &mut Vec<VirtualRegister>,
+    out_insts: &mut Vec<SelectedInstruction>,
+) -> Option<()> {
+    emit_cold_transfer(
+        true,
+        constraints,
+        slot,
+        victim,
+        next_inst,
+        next_reg,
+        new_vregs,
+        out_insts,
+    )
 }
 
 fn emit_cold_reload(
@@ -553,142 +563,16 @@ fn emit_cold_reload(
     new_vregs: &mut Vec<VirtualRegister>,
     out_insts: &mut Vec<SelectedInstruction>,
 ) -> Option<()> {
-    let frame_slot = FrameStorageSlotId::Local(slot);
-    let addr_ty = address_scalar_type();
-    match constraints.transfer_kind {
-        SpillTransferKind::GprWordDirectFrame => {
-            let load_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let (vregs, vreg_len) = direct_frame_operands(
-                load_id,
-                victim,
-                constraints.load,
-                addr_ty,
-                next_reg,
-                new_vregs,
-            )?;
-            out_insts.push(crate::allocation::rewrites::instruction(
-                load_id,
-                SelectedInstructionKind::Load64Frame {
-                    slot: frame_slot,
-                    byte_offset: 0,
-                },
-                constraints.load,
-                &vregs[..vreg_len],
-            ));
-        }
-        SpillTransferKind::GprWordIndirectLoad => {
-            let addr_inst_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let load_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let addr_reg_id = VirtualRegisterId(*next_reg);
-            *next_reg = next_reg.checked_add(1)?;
-            new_vregs.push(VirtualRegister {
-                id: addr_reg_id,
-                scalar_type: addr_ty,
-                class: constraints.carrier_class,
-                origin: VirtualRegisterOrigin::SpillAddress {
-                    instruction: addr_inst_id,
-                    register: victim,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            });
-            out_insts.push(crate::allocation::rewrites::instruction(
-                addr_inst_id,
-                SelectedInstructionKind::FrameAddress {
-                    slot: frame_slot,
-                    byte_offset: 0,
-                },
-                constraints.address,
-                &[addr_reg_id],
-            ));
-            out_insts.push(crate::allocation::rewrites::instruction(
-                load_id,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                constraints.load,
-                &[addr_reg_id, victim],
-            ));
-        }
-        SpillTransferKind::FloatWordDirectFrame => {
-            let load_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let (vregs, vreg_len) = direct_frame_operands(
-                load_id,
-                victim,
-                constraints.load,
-                addr_ty,
-                next_reg,
-                new_vregs,
-            )?;
-            out_insts.push(crate::allocation::rewrites::instruction(
-                load_id,
-                SelectedInstructionKind::LoadFloat64Frame {
-                    slot: frame_slot,
-                    byte_offset: 0,
-                },
-                constraints.load,
-                &vregs[..vreg_len],
-            ));
-        }
-        SpillTransferKind::PackedDirectFrame(width) => {
-            let load_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let (vregs, vreg_len) = direct_frame_operands(
-                load_id,
-                victim,
-                constraints.load,
-                addr_ty,
-                next_reg,
-                new_vregs,
-            )?;
-            out_insts.push(crate::allocation::rewrites::instruction(
-                load_id,
-                width.frame_load(frame_slot),
-                constraints.load,
-                &vregs[..vreg_len],
-            ));
-        }
-        SpillTransferKind::PackedIndirect(width) => {
-            let addr_inst_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let load_id = SelectedInstructionId(*next_inst);
-            *next_inst = next_inst.checked_add(1)?;
-            let addr_reg_id = VirtualRegisterId(*next_reg);
-            *next_reg = next_reg.checked_add(1)?;
-            new_vregs.push(VirtualRegister {
-                id: addr_reg_id,
-                scalar_type: addr_ty,
-                class: constraints.carrier_class,
-                origin: VirtualRegisterOrigin::SpillAddress {
-                    instruction: addr_inst_id,
-                    register: victim,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            });
-            out_insts.push(crate::allocation::rewrites::instruction(
-                addr_inst_id,
-                SelectedInstructionKind::FrameAddress {
-                    slot: frame_slot,
-                    byte_offset: 0,
-                },
-                constraints.address,
-                &[addr_reg_id],
-            ));
-            let kind = width.indirect_load();
-            out_insts.push(crate::allocation::rewrites::instruction(
-                load_id,
-                kind,
-                constraints.load,
-                &[addr_reg_id, victim],
-            ));
-        }
-        SpillTransferKind::FloatWordCarrierDirectFrame
-        | SpillTransferKind::FloatWordCarrierIndirectLoad => return None,
-    }
-    Some(())
+    emit_cold_transfer(
+        false,
+        constraints,
+        slot,
+        victim,
+        next_inst,
+        next_reg,
+        new_vregs,
+        out_insts,
+    )
 }
 
 pub(crate) mod regions;
@@ -1649,37 +1533,40 @@ mod tests {
             entry_fixed_view: Some(arg0_view),
         });
         let copy_key = keys.copy_i64;
+        let mut copy_add =
+            |insts: &mut Vec<SelectedInstruction>, next_inst: &mut u32, src_copy, src_add| {
+                let copy_id = VirtualRegisterId(next_reg);
+                next_reg += 1;
+                let copy_inst_id = *next_inst;
+                *next_inst += 1;
+                vregs.push(make_vreg(copy_id.0, gpr_class, copy_inst_id));
+                insts.push(make_inst(
+                    copy_inst_id,
+                    env,
+                    copy_key,
+                    SelectedInstructionKind::CopyI64,
+                    &[src_copy, copy_id],
+                ));
+                let res_id = VirtualRegisterId(next_reg);
+                next_reg += 1;
+                let res_inst_id = *next_inst;
+                *next_inst += 1;
+                vregs.push(make_vreg(res_id.0, gpr_class, res_inst_id));
+                insts.push(make_inst(
+                    res_inst_id,
+                    env,
+                    add_key,
+                    SelectedInstructionKind::WrappingAddI64,
+                    &[copy_id, src_add, res_id],
+                ));
+                res_id
+            };
         let mut entry_insts = Vec::new();
         let mut live_ids = Vec::new();
         let mut prev_id = seed_id;
         for _ in 0..live_count {
-            let copy_id = VirtualRegisterId(next_reg);
-            next_reg += 1;
-            let copy_inst_id = next_inst;
-            next_inst += 1;
-            vregs.push(make_vreg(copy_id.0, gpr_class, copy_inst_id));
-            entry_insts.push(make_inst(
-                copy_inst_id,
-                env,
-                copy_key,
-                SelectedInstructionKind::CopyI64,
-                &[prev_id, copy_id],
-            ));
-
-            let id = next_reg;
-            next_reg += 1;
-            let inst_id = next_inst;
-            next_inst += 1;
-            vregs.push(make_vreg(id, gpr_class, inst_id));
-            live_ids.push(VirtualRegisterId(id));
-            entry_insts.push(make_inst(
-                inst_id,
-                env,
-                add_key,
-                SelectedInstructionKind::WrappingAddI64,
-                &[copy_id, seed_id, VirtualRegisterId(id)],
-            ));
-            prev_id = VirtualRegisterId(id);
+            prev_id = copy_add(&mut entry_insts, &mut next_inst, prev_id, seed_id);
+            live_ids.push(prev_id);
         }
         let entry_jmp = make_inst(next_inst, env, jump_key, SelectedInstructionKind::Jump, &[]);
         next_inst += 1;
@@ -1689,31 +1576,12 @@ mod tests {
         // unconditionally to call_block (2).
         let mut header_insts = Vec::new();
         for live_index in 0..live_count {
-            let copy_id = VirtualRegisterId(next_reg);
-            next_reg += 1;
-            let copy_inst_id = next_inst;
-            next_inst += 1;
-            vregs.push(make_vreg(copy_id.0, gpr_class, copy_inst_id));
-            header_insts.push(make_inst(
-                copy_inst_id,
-                env,
-                copy_key,
-                SelectedInstructionKind::CopyI64,
-                &[live_ids[live_index as usize], copy_id],
-            ));
-
-            let tmp_id = VirtualRegisterId(next_reg);
-            next_reg += 1;
-            let inst_id = next_inst;
-            next_inst += 1;
-            vregs.push(make_vreg(tmp_id.0, gpr_class, inst_id));
-            header_insts.push(make_inst(
-                inst_id,
-                env,
-                add_key,
-                SelectedInstructionKind::WrappingAddI64,
-                &[copy_id, live_ids[0], tmp_id],
-            ));
+            copy_add(
+                &mut header_insts,
+                &mut next_inst,
+                live_ids[live_index as usize],
+                live_ids[0],
+            );
         }
         let header_term = if !matches!(path, LoopPath::Unconditional) {
             let cmp = make_inst(
@@ -1769,64 +1637,26 @@ mod tests {
         // Use every live value after the call, on the exit or at the latch.
         let mut merge_insts = Vec::new();
         for live_index in 0..live_count {
-            let copy_id = VirtualRegisterId(next_reg);
-            next_reg += 1;
-            let copy_inst_id = next_inst;
-            next_inst += 1;
-            vregs.push(make_vreg(copy_id.0, gpr_class, copy_inst_id));
-            merge_insts.push(make_inst(
-                copy_inst_id,
-                env,
-                copy_key,
-                SelectedInstructionKind::CopyI64,
-                &[live_ids[live_index as usize], copy_id],
-            ));
-
-            let tmp_id = VirtualRegisterId(next_reg);
-            next_reg += 1;
-            let inst_id = next_inst;
-            next_inst += 1;
-            vregs.push(make_vreg(tmp_id.0, gpr_class, inst_id));
-            merge_insts.push(make_inst(
-                inst_id,
-                env,
-                add_key,
-                SelectedInstructionKind::WrappingAddI64,
-                &[
-                    copy_id,
-                    live_ids[(live_index as usize + 1) % (live_count as usize)],
-                    tmp_id,
-                ],
-            ));
+            copy_add(
+                &mut merge_insts,
+                &mut next_inst,
+                live_ids[live_index as usize],
+                live_ids[(live_index as usize + 1) % (live_count as usize)],
+            );
         }
         let mut cold_instructions = Vec::new();
         if matches!(path, LoopPath::Pressure) {
             // Five simultaneous arithmetic results in addition to the live-through GPRs.
-            let mut results = Vec::new();
-            for _ in 0..5 {
-                let copy = VirtualRegisterId(next_reg);
-                let result = VirtualRegisterId(next_reg + 1);
-                next_reg += 2;
-                vregs.push(make_vreg(copy.0, gpr_class, next_inst));
-                cold_instructions.push(make_inst(
-                    next_inst,
-                    env,
-                    copy_key,
-                    SelectedInstructionKind::CopyI64,
-                    &[live_ids[0], copy],
-                ));
-                next_inst += 1;
-                vregs.push(make_vreg(result.0, gpr_class, next_inst));
-                cold_instructions.push(make_inst(
-                    next_inst,
-                    env,
-                    add_key,
-                    SelectedInstructionKind::WrappingAddI64,
-                    &[copy, live_ids[1], result],
-                ));
-                next_inst += 1;
-                results.push(result);
-            }
+            let results: Vec<_> = (0..5)
+                .map(|_| {
+                    copy_add(
+                        &mut cold_instructions,
+                        &mut next_inst,
+                        live_ids[0],
+                        live_ids[1],
+                    )
+                })
+                .collect();
             for result in results {
                 cold_instructions.push(make_inst(
                     next_inst,
@@ -1895,47 +1725,40 @@ mod tests {
             &[],
         );
 
+        let block = |id: u32, instructions, terminator| SelectedBlock {
+            id: SelectedBlockId(id),
+            origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
+            instructions,
+            terminator,
+        };
         let blocks = vec![
-            SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: entry_insts,
-                terminator: SelectedTerminator::Jump {
+            block(
+                0,
+                entry_insts,
+                SelectedTerminator::Jump {
                     instruction: entry_jmp,
                     successor: make_succ(1, 1),
                 },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: header_insts,
-                terminator: header_term,
-            },
-            SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                instructions: cold_instructions,
-                terminator: cold_terminator,
-            },
-            SelectedBlock {
-                id: SelectedBlockId(3),
-                origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
-                instructions: merge_insts,
-                terminator: SelectedTerminator::ConditionalBranchZero {
+            ),
+            block(1, header_insts, header_term),
+            block(2, cold_instructions, cold_terminator),
+            block(
+                3,
+                merge_insts,
+                SelectedTerminator::ConditionalBranchZero {
                     instruction: latch_br,
                     when_zero: make_succ(5, 4),
                     when_nonzero: make_succ(6, 1),
                 },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(4),
-                origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
-                instructions: Vec::new(),
-                terminator: SelectedTerminator::Return {
+            ),
+            block(
+                4,
+                Vec::new(),
+                SelectedTerminator::Return {
                     instruction: return_inst,
                     psi_return_edge: EdgeId::new(7).unwrap(),
                 },
-            },
+            ),
         ];
 
         let machine = MachineId::new(1).unwrap();
@@ -1985,6 +1808,83 @@ mod tests {
         )
     }
 
+    fn analyze_and_fail(
+        program: &SelectedProgram,
+        env: &ValidatedTargetRegisterEnvironment,
+    ) -> (
+        crate::allocation::ValidatedAllocatorAvailability,
+        UnsealedRecoveryFacts,
+        crate::allocation::RegisterHomeError,
+        Vec<crate::allocation::RegisterHomeError>,
+        OptimizationWorkBudget,
+    ) {
+        let liveness = analyze_liveness(program).unwrap();
+        let ranges = analyze_live_ranges(program, &liveness).unwrap();
+        let availability = materialize_allocator_availability(
+            env.identity(),
+            env.target(),
+            env.physical(),
+            env.constraints(),
+            env.reservations(),
+            &env.allocation_constraint_keys(),
+            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+        )
+        .unwrap();
+        let legality = analyze_allocation_legality(
+            &ranges,
+            &availability,
+            env.identity(),
+            env.physical(),
+            env.constraints(),
+            env.reservations(),
+            &env.allocation_constraint_keys(),
+        )
+        .unwrap();
+        let mut pressure = Vec::new();
+        let initial_err = compute_function(
+            0,
+            &legality.plan().functions[0],
+            &ranges.plan().functions[0],
+            Some(&program.plan.functions[0]),
+            env.physical(),
+            Some(&mut pressure),
+        )
+        .expect_err("fixture must exceed register capacity");
+        pressure.reverse();
+        pressure.pop();
+        let facts = UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality);
+        let budget =
+            OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20).unwrap();
+        (availability, facts, initial_err, pressure, budget)
+    }
+
+    fn verify_recovered_invariants(
+        program: &SelectedProgram,
+        env: &ValidatedTargetRegisterEnvironment,
+        availability: &crate::allocation::ValidatedAllocatorAvailability,
+        recovered: crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecovered,
+        msg: &str,
+    ) {
+        let mut final_plan = (*program.plan).clone();
+        final_plan.functions = selected_instructions::SelectedFunctions::from_single_shared(
+            Arc::clone(&recovered.function),
+        );
+        let range_plan = selected_instructions::LiveRangePlan {
+            selected: Arc::new(final_plan.clone()),
+            optimization_unit: program.optimization_unit,
+            work_schedule: program.work_schedule,
+            target: program.plan.target,
+            functions: vec![Arc::clone(&recovered.ranges)],
+        };
+        let home_plan = register_homes::RegisterHomePlan {
+            selected: Arc::new(final_plan.clone()),
+            register_environment: env.identity(),
+            allocator_availability: availability.receipt().identity(),
+            functions: vec![recovered.homes],
+        };
+        verify_post_allocation_invariants(&final_plan, &range_plan, &home_plan, env).expect(msg);
+    }
+
     #[test]
     fn x64_pressure_split_requires_excess_live_values_and_an_untouched_victim() {
         let target = NativeTarget::linux_x64();
@@ -2027,63 +1927,30 @@ mod tests {
         ] {
             let env = baseline_target_register_environment(target).unwrap();
             let program = build_loop(target, &env, live_count, path);
-            let liveness = analyze_liveness(&program).unwrap();
-            let ranges = analyze_live_ranges(&program, &liveness).unwrap();
-            let availability = materialize_allocator_availability(
-                env.identity(),
-                env.target(),
-                env.physical(),
-                env.constraints(),
-                env.reservations(),
-                &env.allocation_constraint_keys(),
-                AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
-            )
-            .unwrap();
-            let legality = analyze_allocation_legality(
-                &ranges,
-                &availability,
-                env.identity(),
-                env.physical(),
-                env.constraints(),
-                env.reservations(),
-                &env.allocation_constraint_keys(),
-            )
-            .unwrap();
-
-            // Both call clobbers and excess temporary pressure require recovery.
-            let mut pressure = Vec::new();
-            let initial_err = compute_function(
-                0,
-                &legality.plan().functions[0],
-                &ranges.plan().functions[0],
-                Some(&program.plan.functions[0]),
-                env.physical(),
-                Some(&mut pressure),
-            )
-            .unwrap_err();
-            pressure.reverse();
-            pressure.pop();
-
-            let facts = UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality);
-            let budget =
-                OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20).unwrap();
+            let (availability, facts, initial_err, pressure, budget) =
+                analyze_and_fail(&program, &env);
+            let make_input = |facts, initial_err, pressure| {
+                crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+                    function_index: 0,
+                    initial_program: program.clone(),
+                    initial_facts: facts,
+                    initial_failure: initial_err,
+                    pending_pressure: pressure,
+                    environment: &env,
+                    availability: &availability,
+                    budget,
+                }
+            };
 
             // Rejoining paths force baseline recovery to spill on the
             // hot path. An exit can also be handled by ordinary splitting.
             if matches!(path, LoopPath::Rejoin | LoopPath::Pressure) {
-                let baseline = recover_single_function(
-                crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
-                    function_index: 0,
-                    initial_program: program.clone(),
-                    initial_facts: facts.clone(),
-                    initial_failure: initial_err.clone(),
-                    pending_pressure: pressure.clone(),
-                    environment: &env,
-                    availability: &availability,
-                    budget,
-                },
-            )
-            .unwrap();
+                let baseline = recover_single_function(make_input(
+                    facts.clone(),
+                    initial_err.clone(),
+                    pressure.clone(),
+                ))
+                .unwrap();
                 let baseline_hot_spills: usize = [1usize, 3usize]
                     .into_iter()
                     .map(|block_idx| {
@@ -2100,23 +1967,15 @@ mod tests {
                 );
             }
             // Positive twin: explicit ColdCallLiveRangeSplitting keeps hot loop blocks spill-free.
-            let recovered = crate::allocation::assignment::runtime_spill::recovery::recover_single_function_with_search(
-                crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
-                    function_index: 0,
-                    initial_program: program.clone(),
-                    initial_facts: facts,
-                    initial_failure: initial_err,
-                    pending_pressure: pressure,
-                    environment: &env,
-                    availability: &availability,
-                    budget,
-                },
-                selected_instruction_analyses::RecoverySearch {
-                    cold_call_split: true,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+            let recovered =
+                crate::allocation::assignment::runtime_spill::recovery::recover_single_function_with_search(
+                    make_input(facts, initial_err, pressure),
+                    selected_instruction_analyses::RecoverySearch {
+                        cold_call_split: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
 
             // 1. Hot loop blocks (header=1 and merge/latch=3) MUST have ZERO
             //    spill/reload instructions!
@@ -2214,28 +2073,7 @@ mod tests {
                 "{target:?}: cold-call split must unlock caller-saved registers for hot loop values"
             );
 
-            // 4. Full post-allocation invariants must pass cleanly.
-            let mut final_plan = (*program.plan).clone();
-            final_plan.functions = selected_instructions::SelectedFunctions::from_single_shared(
-                Arc::clone(&recovered.function),
-            );
-            let range_plan = selected_instructions::LiveRangePlan {
-                selected: Arc::new(final_plan.clone()),
-                optimization_unit: program.optimization_unit,
-                work_schedule: program.work_schedule,
-                target,
-                functions: vec![Arc::clone(&recovered.ranges)],
-            };
-            let home_plan = register_homes::RegisterHomePlan {
-                selected: Arc::new(final_plan.clone()),
-                register_environment: env.identity(),
-                allocator_availability: availability.receipt().identity(),
-                functions: vec![recovered.homes],
-            };
-            verify_post_allocation_invariants(&final_plan, &range_plan, &home_plan, &env)
-                .expect("cold-call split must preserve all post-allocation invariants");
-
-            // 5. Every cold-split spill/reload instruction must match its
+            // 4. Every cold-split spill/reload instruction must match its
             //    constraint row's operand count and register declarations
             //    (e.g. AArch64 Store64 requires both value and scratch operands).
             for inst in cold_insts.iter().filter(|inst| is_spill_instruction(inst)) {
@@ -2263,6 +2101,15 @@ mod tests {
                     );
                 }
             }
+
+            // 5. Full post-allocation invariants must pass cleanly.
+            verify_recovered_invariants(
+                &program,
+                &env,
+                &availability,
+                recovered,
+                "cold-call split must preserve all post-allocation invariants",
+            );
         }
     }
     #[test]
@@ -2279,7 +2126,7 @@ mod tests {
         let SelectedTerminator::ConditionalBranchZero { when_zero, .. } =
             &mut function.blocks[3].terminator
         else {
-            unreachable!()
+            panic!("expected ConditionalBranchZero");
         };
         when_zero.block = SelectedBlockId(2);
         let dominance = BlockDominance::of_function(0, function).unwrap();
@@ -2321,44 +2168,7 @@ mod tests {
         program: SelectedProgram,
         env: ValidatedTargetRegisterEnvironment,
     ) -> Arc<SelectedFunction> {
-        let target = program.plan.target;
-        let liveness = analyze_liveness(&program).unwrap();
-        let ranges = analyze_live_ranges(&program, &liveness).unwrap();
-        let availability = materialize_allocator_availability(
-            env.identity(),
-            env.target(),
-            env.physical(),
-            env.constraints(),
-            env.reservations(),
-            &env.allocation_constraint_keys(),
-            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
-        )
-        .unwrap();
-        let legality = analyze_allocation_legality(
-            &ranges,
-            &availability,
-            env.identity(),
-            env.physical(),
-            env.constraints(),
-            env.reservations(),
-            &env.allocation_constraint_keys(),
-        )
-        .unwrap();
-
-        let mut pressure = Vec::new();
-        let initial_err = compute_function(
-            0,
-            &legality.plan().functions[0],
-            &ranges.plan().functions[0],
-            Some(&program.plan.functions[0]),
-            env.physical(),
-            Some(&mut pressure),
-        )
-        .expect_err("fixture must exceed register capacity");
-        pressure.reverse();
-        pressure.pop();
-
-        let facts = UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality);
+        let (availability, facts, initial_err, pressure, budget) = analyze_and_fail(&program, &env);
         let recovered = recover_single_function(
             crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
                 function_index: 0,
@@ -2368,32 +2178,19 @@ mod tests {
                 pending_pressure: pressure,
                 environment: &env,
                 availability: &availability,
-                budget: OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20)
-                    .unwrap(),
+                budget,
             },
         )
         .expect("pressure must recover");
-
-        let mut final_plan = (*program.plan).clone();
-        final_plan.functions = selected_instructions::SelectedFunctions::from_single_shared(
-            Arc::clone(&recovered.function),
+        let function = Arc::clone(&recovered.function);
+        verify_recovered_invariants(
+            &program,
+            &env,
+            &availability,
+            recovered,
+            "recovery must preserve all post-allocation invariants",
         );
-        let range_plan = selected_instructions::LiveRangePlan {
-            selected: Arc::new(final_plan.clone()),
-            optimization_unit: program.optimization_unit,
-            work_schedule: program.work_schedule,
-            target,
-            functions: vec![Arc::clone(&recovered.ranges)],
-        };
-        let home_plan = register_homes::RegisterHomePlan {
-            selected: Arc::new(final_plan.clone()),
-            register_environment: env.identity(),
-            allocator_availability: availability.receipt().identity(),
-            functions: vec![recovered.homes],
-        };
-        verify_post_allocation_invariants(&final_plan, &range_plan, &home_plan, &env)
-            .expect("recovery must preserve all post-allocation invariants");
-        recovered.function
+        function
     }
 
     #[test]

@@ -484,111 +484,39 @@ fn is_abi_argument_view_name(
     private_windows_x64: bool,
     name: &str,
 ) -> bool {
+    let in_vec = |prefixes: &[&str], max_digit: u8| {
+        prefixes.iter().any(|prefix| {
+            name.strip_prefix(prefix).is_some_and(|rest| {
+                rest.len() == 1 && (b'0'..=max_digit).contains(&rest.as_bytes()[0])
+            })
+        })
+    };
     match target.architecture {
-        Architecture::Aarch64 => matches!(
-            name,
-            "x0" | "x1"
-                | "x2"
-                | "x3"
-                | "x4"
-                | "x5"
-                | "x6"
-                | "x7"
-                | "w0"
-                | "w1"
-                | "w2"
-                | "w3"
-                | "w4"
-                | "w5"
-                | "w6"
-                | "w7"
-                | "v0"
-                | "v1"
-                | "v2"
-                | "v3"
-                | "v4"
-                | "v5"
-                | "v6"
-                | "v7"
-                | "q0"
-                | "q1"
-                | "q2"
-                | "q3"
-                | "q4"
-                | "q5"
-                | "q6"
-                | "q7"
-                | "d0"
-                | "d1"
-                | "d2"
-                | "d3"
-                | "d4"
-                | "d5"
-                | "d6"
-                | "d7"
-                | "s0"
-                | "s1"
-                | "s2"
-                | "s3"
-                | "s4"
-                | "s5"
-                | "s6"
-                | "s7"
-        ),
+        Architecture::Aarch64 => in_vec(&["x", "w", "v", "q", "d", "s"], b'7'),
+        Architecture::X86_64
+            if target.object_format == target::ObjectFormat::Coff && !private_windows_x64 =>
+        {
+            matches!(
+                name,
+                "rcx" | "ecx" | "rdx" | "edx" | "r8" | "r8d" | "r9" | "r9d"
+            ) || in_vec(&["xmm", "ymm"], b'3')
+        }
         Architecture::X86_64 => {
-            if target.object_format == target::ObjectFormat::Coff && !private_windows_x64 {
-                matches!(
-                    name,
-                    "rcx"
-                        | "ecx"
-                        | "rdx"
-                        | "edx"
-                        | "r8"
-                        | "r8d"
-                        | "r9"
-                        | "r9d"
-                        | "xmm0"
-                        | "xmm1"
-                        | "xmm2"
-                        | "xmm3"
-                        | "ymm0"
-                        | "ymm1"
-                        | "ymm2"
-                        | "ymm3"
-                )
-            } else {
-                matches!(
-                    name,
-                    "rdi"
-                        | "edi"
-                        | "rsi"
-                        | "esi"
-                        | "rdx"
-                        | "edx"
-                        | "rcx"
-                        | "ecx"
-                        | "r8"
-                        | "r8d"
-                        | "r9"
-                        | "r9d"
-                        | "xmm0"
-                        | "xmm1"
-                        | "xmm2"
-                        | "xmm3"
-                        | "xmm4"
-                        | "xmm5"
-                        | "xmm6"
-                        | "xmm7"
-                        | "ymm0"
-                        | "ymm1"
-                        | "ymm2"
-                        | "ymm3"
-                        | "ymm4"
-                        | "ymm5"
-                        | "ymm6"
-                        | "ymm7"
-                )
-            }
+            matches!(
+                name,
+                "rdi"
+                    | "edi"
+                    | "rsi"
+                    | "esi"
+                    | "rdx"
+                    | "edx"
+                    | "rcx"
+                    | "ecx"
+                    | "r8"
+                    | "r8d"
+                    | "r9"
+                    | "r9d"
+            ) || in_vec(&["xmm", "ymm"], b'7')
         }
         Architecture::Alpha
         | Architecture::Riscv64
@@ -1002,18 +930,21 @@ pub(crate) fn refine_caller_legality<'a>(
                     .flatten()
             });
         let span_start = refined_spans.len();
+        let mut push_span = |span: &VirtualLegalitySpan, candidates: &Arc<[RegisterViewId]>| {
+            let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                &mut refined_candidate_sets,
+                candidates,
+            );
+            refined_spans.push(VirtualLegalitySpan {
+                block: span.block,
+                start: span.start,
+                end: span.end,
+                candidates_id,
+            });
+        };
         let Some((first_pos, first_site_idx)) = first_hit else {
             for span in v_spans {
-                let candidates_id = FunctionAllocationLegality::intern_candidate_set(
-                    &mut refined_candidate_sets,
-                    legality.span_candidates_arc(span),
-                );
-                refined_spans.push(VirtualLegalitySpan {
-                    block: span.block,
-                    start: span.start,
-                    end: span.end,
-                    candidates_id,
-                });
+                push_span(span, legality.span_candidates_arc(span));
             }
             refined_vregs.push(VirtualRegisterAllocationLegality {
                 virtual_register: v_legality.virtual_register,
@@ -1028,16 +959,7 @@ pub(crate) fn refine_caller_legality<'a>(
             continue;
         };
         for span in &v_spans[..first_pos] {
-            let candidates_id = FunctionAllocationLegality::intern_candidate_set(
-                &mut refined_candidate_sets,
-                legality.span_candidates_arc(span),
-            );
-            refined_spans.push(VirtualLegalitySpan {
-                block: span.block,
-                start: span.start,
-                end: span.end,
-                candidates_id,
-            });
+            push_span(span, legality.span_candidates_arc(span));
         }
         for (rel_idx, span) in v_spans[first_pos..].iter().enumerate() {
             let site_match = if rel_idx == 0 {
@@ -1064,31 +986,9 @@ pub(crate) fn refine_caller_legality<'a>(
                                 ..
                             } => point == span.start,
                         });
-                if has_fixed_at_point {
-                    let candidates_id = FunctionAllocationLegality::intern_candidate_set(
-                        &mut refined_candidate_sets,
-                        legality.span_candidates_arc(span),
-                    );
-                    refined_spans.push(VirtualLegalitySpan {
-                        block: span.block,
-                        start: span.start,
-                        end: span.end,
-                        candidates_id,
-                    });
-                    continue;
-                }
                 let class_idx = usize::from(v_legality.class.0);
-                if class_idx >= class_count {
-                    let candidates_id = FunctionAllocationLegality::intern_candidate_set(
-                        &mut refined_candidate_sets,
-                        legality.span_candidates_arc(span),
-                    );
-                    refined_spans.push(VirtualLegalitySpan {
-                        block: span.block,
-                        start: span.start,
-                        end: span.end,
-                        candidates_id,
-                    });
+                if has_fixed_at_point || class_idx >= class_count {
+                    push_span(span, legality.span_candidates_arc(span));
                     continue;
                 }
                 let is_write = ranges
@@ -1111,27 +1011,9 @@ pub(crate) fn refine_caller_legality<'a>(
                 // Never fall back to the old span when `refined_cands` is empty:
                 // doing so would re-admit views that overlap `blocked`. Emitting
                 // the empty candidate set lets domain construction fail closed.
-                let candidates_id = FunctionAllocationLegality::intern_candidate_set(
-                    &mut refined_candidate_sets,
-                    refined_cands,
-                );
-                refined_spans.push(VirtualLegalitySpan {
-                    block: span.block,
-                    start: span.start,
-                    end: span.end,
-                    candidates_id,
-                });
+                push_span(span, refined_cands);
             } else {
-                let candidates_id = FunctionAllocationLegality::intern_candidate_set(
-                    &mut refined_candidate_sets,
-                    legality.span_candidates_arc(span),
-                );
-                refined_spans.push(VirtualLegalitySpan {
-                    block: span.block,
-                    start: span.start,
-                    end: span.end,
-                    candidates_id,
-                });
+                push_span(span, legality.span_candidates_arc(span));
             }
         }
         refined_vregs.push(VirtualRegisterAllocationLegality {
@@ -1309,6 +1191,82 @@ mod tests {
         (availability, legality, ranges)
     }
 
+    fn home_view(homes: &FunctionRegisterHomes, vreg: u32) -> RegisterViewId {
+        homes
+            .assignments
+            .iter()
+            .find(|assignment| assignment.virtual_register == VirtualRegisterId(vreg))
+            .unwrap()
+            .view
+    }
+
+    fn assert_units_written(
+        model: &register_model::PhysicalRegisterModel,
+        written: &UnitBitSet,
+        expected: &[(&str, bool)],
+        ctx: &str,
+    ) {
+        for &(name, want) in expected {
+            assert!(
+                model
+                    .view_named(name)
+                    .unwrap()
+                    .units
+                    .iter()
+                    .all(|unit| written.contains(*unit) == want),
+                "{ctx} {name}"
+            );
+        }
+    }
+
+    fn mat_i64(
+        id: u32,
+        env: &ValidatedTargetRegisterEnvironment,
+        value: u64,
+        dst: VirtualRegisterId,
+    ) -> SelectedInstruction {
+        make_inst(
+            id,
+            env,
+            env.selected_keys().materialize_i64,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::for_sign(IntegerSign::Unsigned, value.into()).unwrap(),
+            },
+            &[dst],
+        )
+    }
+
+    fn call_machine(
+        id: u32,
+        env: &ValidatedTargetRegisterEnvironment,
+        key: RegisterConstraintKey,
+        target: MachineId,
+        args: &[VirtualRegisterId],
+    ) -> SelectedInstruction {
+        make_inst(
+            id,
+            env,
+            key,
+            SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Machine(target),
+            },
+            args,
+        )
+    }
+
+    fn ret_unit(id: u32, env: &ValidatedTargetRegisterEnvironment) -> SelectedTerminator {
+        SelectedTerminator::Return {
+            instruction: make_inst(
+                id,
+                env,
+                env.selected_keys().return_unit,
+                SelectedInstructionKind::ReturnUnit,
+                &[],
+            ),
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        }
+    }
+
     #[test]
     fn independent_home_plans_match_across_worker_counts_and_reuse() {
         for target in [NativeTarget::macos_arm64(), NativeTarget::windows_x64()] {
@@ -1370,14 +1328,7 @@ mod tests {
                         Some((&context, table)),
                     )
                     .unwrap();
-                reuse
-                    .take_cached(0)
-                    .unwrap()
-                    .assignments
-                    .iter()
-                    .find(|home| home.virtual_register == VirtualRegisterId(0))
-                    .unwrap()
-                    .view
+                home_view(&reuse.take_cached(0).unwrap(), 0)
             };
             assert!(is_callee_saved_view(&environment, probe(&summaries)));
             let assigned = assign_register_homes(&legality, &ranges, &environment).unwrap();
@@ -1419,35 +1370,14 @@ mod tests {
         machine: MachineId,
         env: &ValidatedTargetRegisterEnvironment,
     ) -> SelectedFunction {
-        let keys = env.selected_keys();
-        let mat_key = keys.materialize_i64;
-        let gpr_class = env.constraint(mat_key).unwrap().operands[0].class;
+        let gpr_class = env
+            .constraint(env.selected_keys().materialize_i64)
+            .unwrap()
+            .operands[0]
+            .class;
         let v0 = make_vreg(0, gpr_class, 0);
-        let inst0 = make_inst(
-            0,
-            env,
-            mat_key,
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::for_sign(IntegerSign::Unsigned, 42).unwrap(),
-            },
-            &[v0.id],
-        );
-        let return_inst = make_inst(
-            1,
-            env,
-            keys.return_unit,
-            SelectedInstructionKind::ReturnUnit,
-            &[],
-        );
-        make_function(
-            machine,
-            vec![v0],
-            vec![inst0],
-            SelectedTerminator::Return {
-                instruction: return_inst,
-                psi_return_edge: EdgeId::new(1).unwrap(),
-            },
-        )
+        let inst0 = mat_i64(0, env, 42, v0.id);
+        make_function(machine, vec![v0], vec![inst0], ret_unit(1, env))
     }
 
     fn make_caller_fn(
@@ -1457,54 +1387,26 @@ mod tests {
         call_key: RegisterConstraintKey,
     ) -> SelectedFunction {
         let keys = env.selected_keys();
-        let mat_key = keys.materialize_i64;
-        let add_key = keys.add_i64;
-        let gpr_class = env.constraint(mat_key).unwrap().operands[0].class;
+        let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
         // v0 is live across the call, then added with v1 into v2.
         let v0 = make_vreg(0, gpr_class, 0);
         let v1 = make_vreg(1, gpr_class, 2);
         let v2 = make_vreg(2, gpr_class, 3);
-        let inst0 = make_inst(
-            0,
-            env,
-            mat_key,
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::for_sign(IntegerSign::Unsigned, 7).unwrap(),
-            },
-            &[v0.id],
-        );
+        let inst0 = mat_i64(0, env, 7, v0.id);
         let call = make_inst(1, env, call_key, call_kind, &[]);
-        let inst2 = make_inst(
-            2,
-            env,
-            mat_key,
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::for_sign(IntegerSign::Unsigned, 11).unwrap(),
-            },
-            &[v1.id],
-        );
+        let inst2 = mat_i64(2, env, 11, v1.id);
         let inst3 = make_inst(
             3,
             env,
-            add_key,
+            keys.add_i64,
             SelectedInstructionKind::WrappingAddI64,
             &[v2.id, v0.id, v1.id],
-        );
-        let return_inst = make_inst(
-            4,
-            env,
-            keys.return_unit,
-            SelectedInstructionKind::ReturnUnit,
-            &[],
         );
         make_function(
             machine,
             vec![v0, v1, v2],
             vec![inst0, call, inst2, inst3],
-            SelectedTerminator::Return {
-                instruction: return_inst,
-                psi_return_edge: EdgeId::new(1).unwrap(),
-            },
+            ret_unit(4, env),
         )
     }
 
@@ -1639,13 +1541,11 @@ mod tests {
                     &[pointer, vector.id],
                 ));
             }
-            caller.blocks[0].instructions.push(make_inst(
+            caller.blocks[0].instructions.push(call_machine(
                 2,
                 &env,
                 keys.call_unit[0],
-                SelectedInstructionKind::CallUnit {
-                    target: SelectedCallTarget::Machine(leaf_id),
-                },
+                leaf_id,
                 &[],
             ));
             caller.blocks[0].instructions.push(make_inst(
@@ -1694,12 +1594,11 @@ mod tests {
                 ));
             } else {
                 let homes = result.unwrap();
-                let home = homes.plan().functions[0]
-                    .assignments
-                    .iter()
-                    .find(|assignment| assignment.virtual_register == vector.id)
+                let view = env
+                    .physical()
+                    .model()
+                    .view(home_view(&homes.plan().functions[0], vector.id.0))
                     .unwrap();
-                let view = env.physical().model().view(home.view).unwrap();
                 assert!(view.units.iter().all(|unit| !destroyed.contains(unit)));
             }
 
@@ -1715,12 +1614,8 @@ mod tests {
                 ));
                 let homes = run_alloc(&env, &program);
                 let assigned = |index: usize| {
-                    let assignment = homes.plan().functions[index]
-                        .assignments
-                        .iter()
-                        .find(|assignment| assignment.virtual_register == vector.id)
-                        .unwrap();
-                    &env.physical().model().views[usize::from(assignment.view.0)]
+                    let view_id = home_view(&homes.plan().functions[index], vector.id.0);
+                    &env.physical().model().views[usize::from(view_id.0)]
                 };
                 let live = assigned(0);
                 if program.plan.functions[1].virtual_registers.len() > 1 {
@@ -1741,7 +1636,6 @@ mod tests {
      {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             let env = baseline_target_register_environment(target).unwrap();
-            let call_unit_key = env.selected_keys().call_unit[0];
             let caller_id = MachineId::new(1).unwrap();
             let leaf_id = MachineId::new(2).unwrap();
             // Place caller BEFORE leaf to prove bottom-up topological ordering.
@@ -1751,21 +1645,15 @@ mod tests {
                 SelectedInstructionKind::CallUnit {
                     target: SelectedCallTarget::Machine(leaf_id),
                 },
-                call_unit_key,
+                env.selected_keys().call_unit[0],
             );
-            let leaf = make_leaf_fn(leaf_id, &env);
-            let program = make_program(target, vec![caller, leaf]);
+            let program = make_program(target, vec![caller, make_leaf_fn(leaf_id, &env)]);
 
             // Negative twin: with IPRA disabled (empty selection), `v_live` uses a
             // callee-saved register across the leaf call.
             let (_, legality, ranges) = allocation_inputs(&env, &program);
             let baseline_homes = assign_register_homes(&legality, &ranges, &env).unwrap();
-            let baseline_v_live = baseline_homes.plan().functions[0]
-                .assignments
-                .iter()
-                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
-                .unwrap()
-                .view;
+            let baseline_v_live = home_view(&baseline_homes.plan().functions[0], 0);
             assert!(
                 is_callee_saved_view(&env, baseline_v_live),
                 "{target:?}: expected callee-saved register without IPRA, got {:?}",
@@ -1773,16 +1661,8 @@ mod tests {
             );
 
             let homes = run_alloc(&env, &program);
-            let caller_homes = &homes.plan().functions[0];
-            let leaf_homes = &homes.plan().functions[1];
-
-            let v_live_view = caller_homes
-                .assignments
-                .iter()
-                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
-                .unwrap()
-                .view;
-            let leaf_written_view = leaf_homes.assignments[0].view;
+            let v_live_view = home_view(&homes.plan().functions[0], 0);
+            let leaf_written_view = homes.plan().functions[1].assignments[0].view;
 
             // With IPRA, `v_live` stays in a caller-saved register (zero callee-saved
             // prologue saves and zero spills!) disjoint from the leaf's written reg.
@@ -1806,9 +1686,6 @@ mod tests {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             let env = baseline_target_register_environment(target).unwrap();
             let call_unit_key = env.selected_keys().call_unit[0];
-            let ret_unit_key = env.selected_keys().return_unit;
-
-            // 1. Mutual recursion: caller(1) -> rec_a(2) <-> rec_b(3)
             let caller_id = MachineId::new(1).unwrap();
             let rec_a_id = MachineId::new(2).unwrap();
             let rec_b_id = MachineId::new(3).unwrap();
@@ -1816,25 +1693,8 @@ mod tests {
                 make_function(
                     id,
                     Vec::new(),
-                    vec![make_inst(
-                        0,
-                        &env,
-                        call_unit_key,
-                        SelectedInstructionKind::CallUnit {
-                            target: SelectedCallTarget::Machine(callee),
-                        },
-                        &[],
-                    )],
-                    SelectedTerminator::Return {
-                        instruction: make_inst(
-                            1,
-                            &env,
-                            ret_unit_key,
-                            SelectedInstructionKind::ReturnUnit,
-                            &[],
-                        ),
-                        psi_return_edge: EdgeId::new(1).unwrap(),
-                    },
+                    vec![call_machine(0, &env, call_unit_key, callee, &[])],
+                    ret_unit(1, &env),
                 )
             };
             let rec_program = make_program(
@@ -1852,8 +1712,7 @@ mod tests {
                     make_rec(rec_b_id, rec_a_id),
                 ],
             );
-            let order = CallGraphOrder::compute(&rec_program.plan);
-            for entry in &order.entries {
+            for entry in CallGraphOrder::compute(&rec_program.plan).entries {
                 if entry.index == 1 || entry.index == 2 {
                     assert!(
                         !entry.ipra_eligible,
@@ -1862,73 +1721,41 @@ mod tests {
                 }
             }
             let rec_homes = run_alloc(&env, &rec_program);
-            let v_live_rec = rec_homes.plan().functions[0]
-                .assignments
-                .iter()
-                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
-                .unwrap()
-                .view;
             assert!(
-                is_callee_saved_view(&env, v_live_rec),
+                is_callee_saved_view(&env, home_view(&rec_homes.plan().functions[0], 0)),
                 "{target:?}: call into recursive cycle must conservatively use callee-saved reg"
             );
 
-            // 2. Indirect call (`SelectedCallTarget::Callable`) must use full ABI clobbers.
-            let indirect_program = make_program(
-                target,
-                vec![
-                    make_caller_fn(
-                        caller_id,
-                        &env,
-                        SelectedInstructionKind::CallUnit {
-                            target: SelectedCallTarget::Callable {
-                                contract: CallableContractId::new(1).unwrap(),
-                            },
+            for (call_kind, label) in [
+                (
+                    SelectedInstructionKind::CallUnit {
+                        target: SelectedCallTarget::Callable {
+                            contract: CallableContractId::new(1).unwrap(),
                         },
-                        call_unit_key,
-                    ),
-                    make_leaf_fn(rec_a_id, &env),
-                ],
-            );
-            let indirect_homes = run_alloc(&env, &indirect_program);
-            let v_live_indirect = indirect_homes.plan().functions[0]
-                .assignments
-                .iter()
-                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
-                .unwrap()
-                .view;
-            assert!(
-                is_callee_saved_view(&env, v_live_indirect),
-                "{target:?}: indirect callable call must conservatively use callee-saved reg"
-            );
-
-            // 3. Foreign / FFI call (`NormalizedForeignCall`) must use full ABI clobbers.
-            let foreign_program = make_program(
-                target,
-                vec![
-                    make_caller_fn(
-                        caller_id,
-                        &env,
-                        SelectedInstructionKind::NormalizedForeignCall {
-                            boundary: BoundaryMachineId::new(1).unwrap(),
-                            ordinal: 0,
-                        },
-                        call_unit_key,
-                    ),
-                    make_leaf_fn(rec_a_id, &env),
-                ],
-            );
-            let foreign_homes = run_alloc(&env, &foreign_program);
-            let v_live_foreign = foreign_homes.plan().functions[0]
-                .assignments
-                .iter()
-                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
-                .unwrap()
-                .view;
-            assert!(
-                is_callee_saved_view(&env, v_live_foreign),
-                "{target:?}: foreign FFI call must conservatively use callee-saved reg"
-            );
+                    },
+                    "indirect callable call",
+                ),
+                (
+                    SelectedInstructionKind::NormalizedForeignCall {
+                        boundary: BoundaryMachineId::new(1).unwrap(),
+                        ordinal: 0,
+                    },
+                    "foreign FFI call",
+                ),
+            ] {
+                let program = make_program(
+                    target,
+                    vec![
+                        make_caller_fn(caller_id, &env, call_kind, call_unit_key),
+                        make_leaf_fn(rec_a_id, &env),
+                    ],
+                );
+                let homes = run_alloc(&env, &program);
+                assert!(
+                    is_callee_saved_view(&env, home_view(&homes.plan().functions[0], 0)),
+                    "{target:?}: {label} must conservatively use callee-saved reg"
+                );
+            }
         }
     }
 
@@ -1956,64 +1783,52 @@ mod tests {
             })
             .unwrap();
         let inputs: Vec<_> = (0..12).map(VirtualRegisterId).collect();
-        let inst = make_inst(
-            0,
-            &env,
-            key,
-            SelectedInstructionKind::CallUnit {
-                target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
-            },
-            &inputs,
-        );
+        let inst = call_machine(0, &env, key, MachineId::new(1).unwrap(), &inputs);
         let mut writes = UnitBitSet::default();
         extended_argument_writes(&mut writes, &inst, env.physical());
-        for name in ["x8", "x9", "x10", "x11", "q0", "q1"] {
-            let expected = matches!(name, "x9" | "x10");
-            assert!(
-                model
-                    .view_named(name)
-                    .unwrap()
-                    .units
-                    .iter()
-                    .all(|unit| writes.contains(*unit) == expected),
-                "{name}"
-            );
-        }
+        assert_units_written(
+            model,
+            &writes,
+            &[
+                ("x8", false),
+                ("x9", true),
+                ("x10", true),
+                ("x11", false),
+                ("q0", false),
+                ("q1", false),
+            ],
+            "",
+        );
     }
 
     #[test]
     fn private_argument_setup_writes_only_the_extra_inputs_in_use() {
         let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
         let inputs: Vec<_> = (0..13).map(VirtualRegisterId).collect();
-        let inst = make_inst(
+        let inst = call_machine(
             0,
             &env,
             env.selected_keys().call_unit[13],
-            SelectedInstructionKind::CallUnit {
-                target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
-            },
+            MachineId::new(1).unwrap(),
             &inputs,
         );
         let mut written = UnitBitSet::default();
         extended_argument_writes(&mut written, &inst, env.physical());
-        for (name, expected) in [
-            ("x8", false),
-            ("x9", true),
-            ("x10", true),
-            ("x11", true),
-            ("x12", true),
-            ("x13", true),
-            ("x14", false),
-            ("x15", false),
-        ] {
-            let view = env.physical().model().view_named(name).unwrap();
-            assert!(
-                view.units
-                    .iter()
-                    .all(|unit| written.contains(*unit) == expected),
-                "{name}"
-            );
-        }
+        assert_units_written(
+            env.physical().model(),
+            &written,
+            &[
+                ("x8", false),
+                ("x9", true),
+                ("x10", true),
+                ("x11", true),
+                ("x12", true),
+                ("x13", true),
+                ("x14", false),
+                ("x15", false),
+            ],
+            "",
+        );
     }
 
     #[test]
@@ -2026,32 +1841,22 @@ mod tests {
             assert_eq!(keys.call_unit.len(), 10);
             for (count, &key) in keys.call_unit.iter().enumerate().skip(6) {
                 let inputs: Vec<_> = (0..count as u32).map(VirtualRegisterId).collect();
-                let instruction = make_inst(
-                    0,
-                    &environment,
-                    key,
-                    SelectedInstructionKind::CallUnit {
-                        target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
-                    },
-                    &inputs,
-                );
+                let instruction =
+                    call_machine(0, &environment, key, MachineId::new(1).unwrap(), &inputs);
                 let mut written = UnitBitSet::default();
                 extended_argument_writes(&mut written, &instruction, environment.physical());
-                for (name, expected) in [
-                    ("r9", false),
-                    ("r10", count >= 7),
-                    ("r11", count >= 8),
-                    ("rax", count == 9),
-                    ("r12", false),
-                ] {
-                    let view = environment.physical().model().view_named(name).unwrap();
-                    assert!(
-                        view.units
-                            .iter()
-                            .all(|unit| written.contains(*unit) == expected),
-                        "{target:?} {count} {name}"
-                    );
-                }
+                assert_units_written(
+                    environment.physical().model(),
+                    &written,
+                    &[
+                        ("r9", false),
+                        ("r10", count >= 7),
+                        ("r11", count >= 8),
+                        ("rax", count == 9),
+                        ("r12", false),
+                    ],
+                    &format!("{target:?} {count}"),
+                );
             }
         }
     }
@@ -2122,13 +1927,12 @@ mod tests {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             let env = baseline_target_register_environment(target).unwrap();
             let keys = env.selected_keys();
-            let mat_key = keys.materialize_i64;
             let add_key = keys.add_i64;
             let call_unit_2_key = keys.call_unit[2];
             let call_row = env.constraint(call_unit_2_key).unwrap();
             let arg0_view = call_row.operands[0].fixed_view.unwrap();
             let arg1_view = call_row.operands[1].fixed_view.unwrap();
-            let gpr_class = env.constraint(mat_key).unwrap().operands[0].class;
+            let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
 
             let caller_id = MachineId::new(1).unwrap();
             let callee_id = MachineId::new(2).unwrap();
@@ -2136,28 +1940,19 @@ mod tests {
             // Callee receives (p0 in arg0, p1 in arg1) and computes two local
             // scratch temporaries (t0, t1). Without argument-register
             // preservation, `t0`/`t1` would clobber `arg0`/`arg1` (or `x2`/`rdx`).
-            let p0 = VirtualRegister {
-                id: VirtualRegisterId(0),
+            let entry_param = |id: u32, parameter_index: u16, view| VirtualRegister {
+                id: VirtualRegisterId(id),
                 class: gpr_class,
                 scalar_type: unsigned64(),
                 origin: VirtualRegisterOrigin::EntryParameter {
-                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
-                    parameter_index: 0,
+                    source_value: semantic_vocabulary::ValueId::new(u64::from(id) + 1).unwrap(),
+                    parameter_index: parameter_index.into(),
                 },
                 definition_site: None,
-                entry_fixed_view: Some(arg0_view),
+                entry_fixed_view: Some(view),
             };
-            let p1 = VirtualRegister {
-                id: VirtualRegisterId(1),
-                class: gpr_class,
-                scalar_type: unsigned64(),
-                origin: VirtualRegisterOrigin::EntryParameter {
-                    source_value: semantic_vocabulary::ValueId::new(2).unwrap(),
-                    parameter_index: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: Some(arg1_view),
-            };
+            let p0 = entry_param(0, 0, arg0_view);
+            let p1 = entry_param(1, 1, arg1_view);
             let t0 = make_vreg(2, gpr_class, 0);
             let t1 = make_vreg(3, gpr_class, 1);
             let callee_inst0 = make_inst(
@@ -2174,21 +1969,11 @@ mod tests {
                 SelectedInstructionKind::WrappingAddI64,
                 &[t1.id, t0.id, p1.id],
             );
-            let callee_ret = make_inst(
-                2,
-                &env,
-                keys.return_unit,
-                SelectedInstructionKind::ReturnUnit,
-                &[],
-            );
             let callee = make_function(
                 callee_id,
                 vec![p0, p1, t0, t1],
                 vec![callee_inst0, callee_inst1],
-                SelectedTerminator::Return {
-                    instruction: callee_ret,
-                    psi_return_edge: EdgeId::new(1).unwrap(),
-                },
+                ret_unit(2, &env),
             );
 
             // Caller materializes a0 and a1, passes them directly to
@@ -2198,57 +1983,16 @@ mod tests {
             // `arg0_view` and `arg1_view` across both calls with zero shuffles!
             let a0 = make_vreg(0, gpr_class, 0);
             let a1 = make_vreg(1, gpr_class, 1);
-            let inst0 = make_inst(
-                0,
-                &env,
-                mat_key,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::for_sign(IntegerSign::Unsigned, 10).unwrap(),
-                },
-                &[a0.id],
-            );
-            let inst1 = make_inst(
-                1,
-                &env,
-                mat_key,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::for_sign(IntegerSign::Unsigned, 20).unwrap(),
-                },
-                &[a1.id],
-            );
-            let call1 = make_inst(
-                2,
-                &env,
-                call_unit_2_key,
-                SelectedInstructionKind::CallUnit {
-                    target: SelectedCallTarget::Machine(callee_id),
-                },
-                &[a0.id, a1.id],
-            );
-            let call2 = make_inst(
-                3,
-                &env,
-                call_unit_2_key,
-                SelectedInstructionKind::CallUnit {
-                    target: SelectedCallTarget::Machine(callee_id),
-                },
-                &[a0.id, a1.id],
-            );
-            let caller_ret = make_inst(
-                4,
-                &env,
-                keys.return_unit,
-                SelectedInstructionKind::ReturnUnit,
-                &[],
-            );
             let caller = make_function(
                 caller_id,
-                vec![a0, a1],
-                vec![inst0, inst1, call1, call2],
-                SelectedTerminator::Return {
-                    instruction: caller_ret,
-                    psi_return_edge: EdgeId::new(1).unwrap(),
-                },
+                vec![a0.clone(), a1.clone()],
+                vec![
+                    mat_i64(0, &env, 10, a0.id),
+                    mat_i64(1, &env, 20, a1.id),
+                    call_machine(2, &env, call_unit_2_key, callee_id, &[a0.id, a1.id]),
+                    call_machine(3, &env, call_unit_2_key, callee_id, &[a0.id, a1.id]),
+                ],
+                ret_unit(4, &env),
             );
 
             let program = make_program(target, vec![caller, callee]);
@@ -2257,13 +2001,8 @@ mod tests {
             let callee_homes = &homes.plan().functions[1];
 
             // 1. Callee scratch temporaries t0/t1 must NOT clobber arg0/arg1.
-            for scratch_id in [VirtualRegisterId(2), VirtualRegisterId(3)] {
-                let view = callee_homes
-                    .assignments
-                    .iter()
-                    .find(|assignment| assignment.virtual_register == scratch_id)
-                    .unwrap()
-                    .view;
+            for scratch_id in [2u32, 3] {
+                let view = home_view(callee_homes, scratch_id);
                 let name = &env.physical().model().views[usize::from(view.0)].name;
                 assert!(
                     !is_abi_argument_view_name(target, false, name),
@@ -2273,24 +2012,14 @@ mod tests {
 
             // 2. Caller's a0 and a1 stay pinned directly in arg0_view and arg1_view
             //    across call1 so both call sites execute with zero shuffles!
-            let a0_view = caller_homes
-                .assignments
-                .iter()
-                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
-                .unwrap()
-                .view;
-            let a1_view = caller_homes
-                .assignments
-                .iter()
-                .find(|assignment| assignment.virtual_register == VirtualRegisterId(1))
-                .unwrap()
-                .view;
             assert_eq!(
-                a0_view, arg0_view,
+                home_view(caller_homes, 0),
+                arg0_view,
                 "{target:?}: caller a0 should coalesce directly into arg0 register with zero shuffle"
             );
             assert_eq!(
-                a1_view, arg1_view,
+                home_view(caller_homes, 1),
+                arg1_view,
                 "{target:?}: caller a1 should coalesce directly into arg1 register with zero shuffle"
             );
         }
@@ -2301,115 +2030,69 @@ mod tests {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             let env = baseline_target_register_environment(target).unwrap();
             let keys = env.selected_keys();
-            let mat_key = keys.materialize_i64;
             let copy_key = keys.copy_i64;
             let call_unit_2_key = keys.call_unit[2];
-            let call_row = env.constraint(call_unit_2_key).unwrap();
-            let arg1_view = call_row.operands[1].fixed_view.unwrap();
-            let gpr_class = env.constraint(mat_key).unwrap().operands[0].class;
+            let arg1_view = env.constraint(call_unit_2_key).unwrap().operands[1]
+                .fixed_view
+                .unwrap();
+            let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
 
-            let caller_id = MachineId::new(1).unwrap();
             let a0 = make_vreg(0, gpr_class, 0);
             let a1 = make_vreg(1, gpr_class, 1);
             let c1_arg0 = make_vreg(2, gpr_class, 2);
             let c1_arg1 = make_vreg(3, gpr_class, 3);
             let c2_arg0 = make_vreg(4, gpr_class, 5);
             let c2_arg1 = make_vreg(5, gpr_class, 6);
-            let inst0 = make_inst(
-                0,
-                &env,
-                mat_key,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::for_sign(IntegerSign::Unsigned, 10).unwrap(),
-                },
-                &[a0.id],
-            );
-            let inst1 = make_inst(
-                1,
-                &env,
-                mat_key,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::for_sign(IntegerSign::Unsigned, 20).unwrap(),
-                },
-                &[a1.id],
-            );
-            let copy1_0 = make_inst(
-                2,
-                &env,
-                copy_key,
-                SelectedInstructionKind::CopyI64,
-                &[a0.id, c1_arg0.id],
-            );
-            let copy1_1 = make_inst(
-                3,
-                &env,
-                copy_key,
-                SelectedInstructionKind::CopyI64,
-                &[a1.id, c1_arg1.id],
-            );
-            let call1 = make_inst(
-                4,
-                &env,
-                call_unit_2_key,
-                SelectedInstructionKind::CallUnit {
-                    target: SelectedCallTarget::Callable {
-                        contract: CallableContractId::new(1).unwrap(),
+            let copy = |id, src, dst| {
+                make_inst(
+                    id,
+                    &env,
+                    copy_key,
+                    SelectedInstructionKind::CopyI64,
+                    &[src, dst],
+                )
+            };
+            let indirect = |id, args: &[VirtualRegisterId]| {
+                make_inst(
+                    id,
+                    &env,
+                    call_unit_2_key,
+                    SelectedInstructionKind::CallUnit {
+                        target: SelectedCallTarget::Callable {
+                            contract: CallableContractId::new(1).unwrap(),
+                        },
                     },
-                },
-                &[c1_arg0.id, c1_arg1.id],
-            );
-            let copy2_0 = make_inst(
-                5,
-                &env,
-                copy_key,
-                SelectedInstructionKind::CopyI64,
-                &[a0.id, c2_arg0.id],
-            );
-            let copy2_1 = make_inst(
-                6,
-                &env,
-                copy_key,
-                SelectedInstructionKind::CopyI64,
-                &[a1.id, c2_arg1.id],
-            );
-            let call2 = make_inst(
-                7,
-                &env,
-                call_unit_2_key,
-                SelectedInstructionKind::CallUnit {
-                    target: SelectedCallTarget::Callable {
-                        contract: CallableContractId::new(1).unwrap(),
-                    },
-                },
-                &[c2_arg0.id, c2_arg1.id],
-            );
-            let caller_ret = make_inst(
-                8,
-                &env,
-                keys.return_unit,
-                SelectedInstructionKind::ReturnUnit,
-                &[],
-            );
+                    args,
+                )
+            };
             let caller = make_function(
-                caller_id,
-                vec![a0, a1, c1_arg0, c1_arg1, c2_arg0, c2_arg1],
+                MachineId::new(1).unwrap(),
                 vec![
-                    inst0, inst1, copy1_0, copy1_1, call1, copy2_0, copy2_1, call2,
+                    a0.clone(),
+                    a1.clone(),
+                    c1_arg0.clone(),
+                    c1_arg1.clone(),
+                    c2_arg0.clone(),
+                    c2_arg1.clone(),
                 ],
-                SelectedTerminator::Return {
-                    instruction: caller_ret,
-                    psi_return_edge: EdgeId::new(1).unwrap(),
-                },
+                vec![
+                    mat_i64(0, &env, 10, a0.id),
+                    mat_i64(1, &env, 20, a1.id),
+                    copy(2, a0.id, c1_arg0.id),
+                    copy(3, a1.id, c1_arg1.id),
+                    indirect(4, &[c1_arg0.id, c1_arg1.id]),
+                    copy(5, a0.id, c2_arg0.id),
+                    copy(6, a1.id, c2_arg1.id),
+                    indirect(7, &[c2_arg0.id, c2_arg1.id]),
+                ],
+                ret_unit(8, &env),
             );
-            let dummy_leaf = make_leaf_fn(MachineId::new(2).unwrap(), &env);
-            let program = make_program(target, vec![caller, dummy_leaf]);
+            let program = make_program(
+                target,
+                vec![caller, make_leaf_fn(MachineId::new(2).unwrap(), &env)],
+            );
             let homes = run_alloc(&env, &program);
-            let a1_view = homes.plan().functions[0]
-                .assignments
-                .iter()
-                .find(|assignment| assignment.virtual_register == VirtualRegisterId(1))
-                .unwrap()
-                .view;
+            let a1_view = home_view(&homes.plan().functions[0], 1);
             assert_ne!(
                 a1_view, arg1_view,
                 "{target:?}: indirect call must NOT keep live value in caller-saved arg1 register"

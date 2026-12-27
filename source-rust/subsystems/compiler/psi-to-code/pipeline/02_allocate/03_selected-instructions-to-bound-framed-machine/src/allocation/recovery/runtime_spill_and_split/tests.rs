@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use operation_evidence::provenance::ValueDefinitionSite;
+use operation_operands::values::ValueBinding;
 use optimization_core::{OptimizationUnitIdentity, OptimizationWorkBudget};
 use register_environment::{
     ValidatedTargetRegisterEnvironment, baseline_target_register_environment,
@@ -19,7 +21,7 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{
     BlockId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, MachineId,
-    OperationId, PlaceId, ScalarType, WorkScheduleIdentity,
+    OperationId, PlaceId, ScalarType, ValueId, WorkScheduleIdentity,
 };
 use target::NativeTarget;
 use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
@@ -208,6 +210,304 @@ fn slot_of(slot: LocalStorageSlotId) -> FrameStorageSlotId {
     FrameStorageSlotId::Local(slot)
 }
 
+fn make_slot(id: LocalStorageSlotId, byte_size: u32, alignment: u16) -> SelectedLocalStorageSlot {
+    SelectedLocalStorageSlot {
+        id,
+        byte_size,
+        alignment,
+        reason: selected_instructions::StackSlotReason::for_test_slot(id),
+    }
+}
+
+fn vreg_of(
+    id: VirtualRegisterId,
+    scalar_type: ScalarType,
+    class: RegisterClassId,
+    origin: VirtualRegisterOrigin,
+    definition_site: Option<operation_evidence::provenance::ValueDefinitionSite>,
+    entry_fixed_view: Option<register_model::RegisterViewId>,
+) -> VirtualRegister {
+    VirtualRegister {
+        id,
+        scalar_type,
+        class,
+        origin,
+        definition_site,
+        entry_fixed_view,
+    }
+}
+
+fn vreg_plain(
+    id: VirtualRegisterId,
+    scalar_type: ScalarType,
+    class: RegisterClassId,
+    origin: VirtualRegisterOrigin,
+) -> VirtualRegister {
+    vreg_of(id, scalar_type, class, origin, None, None)
+}
+
+fn succ_of(
+    role: SelectedSuccessorRole,
+    psi_edge: Option<EdgeId>,
+    block: SelectedBlockId,
+    source_target: BlockId,
+    bindings: Vec<selected_instructions::SelectedValueBinding>,
+) -> SelectedSuccessor {
+    SelectedSuccessor {
+        role,
+        psi_edge,
+        block,
+        source_target,
+        bindings,
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    }
+}
+
+fn sem_succ(
+    psi_edge: Option<EdgeId>,
+    block: SelectedBlockId,
+    source_target: BlockId,
+    bindings: Vec<selected_instructions::SelectedValueBinding>,
+) -> SelectedSuccessor {
+    succ_of(
+        SelectedSuccessorRole::Semantic,
+        psi_edge,
+        block,
+        source_target,
+        bindings,
+    )
+}
+
+fn fn_contracts(
+    machine: MachineId,
+    local_storage_slots: Vec<SelectedLocalStorageSlot>,
+    virtual_registers: Vec<VirtualRegister>,
+    memory_accesses: Vec<SelectedMemoryAccess>,
+) -> Arc<SelectedFunctionContracts> {
+    Arc::new(SelectedFunctionContracts {
+        structural_block_parameters: Vec::new(),
+        machine,
+        attachment: None,
+        provenance: Default::default(),
+        structural: None,
+        local_storage_slots,
+        outgoing_arguments: Vec::new(),
+        calls: Vec::new(),
+        normalized_foreign_calls: Vec::new(),
+        memory_accesses,
+        boundary_settlements: Vec::new(),
+        virtual_registers,
+    })
+}
+
+fn mem_access(
+    instruction: SelectedInstructionId,
+    role: SelectedMemoryAccessRole,
+    origin: SelectedMemoryAccessOrigin,
+    place: PlaceId,
+    byte_offset: u32,
+    byte_count: u32,
+) -> SelectedMemoryAccess {
+    SelectedMemoryAccess {
+        instruction,
+        role,
+        origin,
+        place,
+        byte_offset,
+        byte_count,
+    }
+}
+
+fn orig_res(
+    instruction: SelectedInstructionId,
+    source_value: semantic_vocabulary::ValueId,
+) -> VirtualRegisterOrigin {
+    VirtualRegisterOrigin::InstructionResult {
+        instruction,
+        source_value,
+    }
+}
+
+fn orig_scratch(instruction: SelectedInstructionId, operand: u16) -> VirtualRegisterOrigin {
+    VirtualRegisterOrigin::InstructionScratch {
+        instruction,
+        operand,
+    }
+}
+
+fn orig_param(
+    source_value: semantic_vocabulary::ValueId,
+    block: SelectedBlockId,
+    parameter_index: u16,
+) -> VirtualRegisterOrigin {
+    VirtualRegisterOrigin::BlockParameter {
+        source_value,
+        block,
+        parameter_index: parameter_index.into(),
+    }
+}
+
+fn node_site(
+    block: BlockId,
+    node: u32,
+) -> Option<operation_evidence::provenance::ValueDefinitionSite> {
+    Some(operation_evidence::provenance::ValueDefinitionSite::Node { block, node })
+}
+
+fn param_site(
+    block: BlockId,
+    position: u16,
+) -> Option<operation_evidence::provenance::ValueDefinitionSite> {
+    Some(
+        operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
+            block,
+            position: position.into(),
+        },
+    )
+}
+
+fn make_block(
+    id: SelectedBlockId,
+    origin: SelectedBlockOrigin,
+    instructions: Vec<SelectedInstruction>,
+    terminator: SelectedTerminator,
+) -> SelectedBlock {
+    SelectedBlock {
+        id,
+        origin,
+        instructions,
+        terminator,
+    }
+}
+
+fn jump_term(instruction: SelectedInstruction, successor: SelectedSuccessor) -> SelectedTerminator {
+    SelectedTerminator::Jump {
+        instruction,
+        successor,
+    }
+}
+
+fn ret_term(instruction: SelectedInstruction, psi_return_edge: EdgeId) -> SelectedTerminator {
+    SelectedTerminator::Return {
+        instruction,
+        psi_return_edge,
+    }
+}
+
+fn br_zero_term(
+    instruction: SelectedInstruction,
+    when_zero: SelectedSuccessor,
+    when_nonzero: SelectedSuccessor,
+) -> SelectedTerminator {
+    SelectedTerminator::ConditionalBranchZero {
+        instruction,
+        when_zero,
+        when_nonzero,
+    }
+}
+
+fn plan_of(
+    target: NativeTarget,
+    entry: MachineId,
+    functions: Vec<SelectedFunction>,
+    fingerprint: u8,
+) -> Arc<SelectedInstructionPlan> {
+    Arc::new(SelectedInstructionPlan {
+        contracts: Default::default(),
+        psi: TerminalPsiIdentity {
+            vocabulary_marker: VocabularyMarker::CURRENT,
+            program_fingerprint: SemanticFingerprint::from_bytes([fingerprint; 32]),
+        },
+        work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+        target,
+        entry,
+        functions: functions.into(),
+    })
+}
+
+fn vid(id: u64) -> semantic_vocabulary::ValueId {
+    semantic_vocabulary::ValueId::new(id).unwrap()
+}
+
+fn eid(id: u64) -> EdgeId {
+    EdgeId::new(id).unwrap()
+}
+
+fn bid(id: u64) -> BlockId {
+    BlockId::new(id).unwrap()
+}
+
+fn mat_u64(value: u128) -> SelectedInstructionKind {
+    SelectedInstructionKind::MaterializeI64 {
+        value: IntegerValue::Unsigned(value),
+    }
+}
+
+fn run_spill(
+    selected: &SelectedProgram,
+    register: VirtualRegisterId,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<crate::allocation::ValidatedRuntimeSpill, RuntimeSpillError> {
+    spill_selected_runtime_value(
+        selected,
+        0,
+        register,
+        environment,
+        budget(),
+        &dominance(selected),
+    )
+}
+
+fn run_remat(
+    selected: &SelectedProgram,
+    register: VirtualRegisterId,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<
+    crate::allocation::runtime_rematerialization::ValidatedRuntimeRematerialization,
+    RuntimeRematerializationError,
+> {
+    rematerialize_selected_runtime_value(
+        selected,
+        0,
+        register,
+        environment,
+        budget(),
+        &dominance(selected),
+    )
+}
+
+fn reg_binding(
+    argument_value: semantic_vocabulary::ValueId,
+    parameter_value: semantic_vocabulary::ValueId,
+    scalar_type: ScalarType,
+    argument: VirtualRegisterId,
+    parameter: VirtualRegisterId,
+) -> selected_instructions::SelectedValueBinding {
+    val_binding(
+        operation_operands::values::ValueBinding {
+            argument: argument_value,
+            parameter: parameter_value,
+            scalar_type,
+        },
+        selected_instructions::SelectedValueTransport::Registers {
+            argument,
+            parameter,
+        },
+    )
+}
+
+fn val_binding(
+    semantic: operation_operands::values::ValueBinding,
+    transport: selected_instructions::SelectedValueTransport,
+) -> selected_instructions::SelectedValueBinding {
+    selected_instructions::SelectedValueBinding {
+        semantic,
+        transport,
+    }
+}
+
 const VECTORS: u32 = 17;
 
 /// One more live value than the baseline XMM register bank can hold.
@@ -266,12 +566,7 @@ fn live_vectors(
             &[pointer, vector],
         );
     }
-    let slots = vec![SelectedLocalStorageSlot {
-        id: array,
-        byte_size: 16 * count,
-        alignment: 16,
-        reason: selected_instructions::StackSlotReason::for_test_slot(array),
-    }];
+    let slots = vec![make_slot(array, 16 * count, 16)];
     let selected = program(&environment, slots, registers, body, Vec::new());
     (environment, selected)
 }
@@ -396,12 +691,7 @@ fn wide_vector_pressure_uses_one_operand_frame_transfers() {
         }
         let mut selected = program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: array,
-                byte_size: count * bytes,
-                alignment: 16,
-                reason: selected_instructions::StackSlotReason::for_test_slot(array),
-            }],
+            vec![make_slot(array, count * bytes, 16)],
             registers,
             body,
             Vec::new(),
@@ -416,15 +706,7 @@ fn wide_vector_pressure_uses_one_operand_frame_transfers() {
             assign(&environment, &selected),
             Err(RegisterHomeError::NoCompatibleHome { .. })
         ));
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            victim,
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .unwrap();
+        let spilled = run_spill(&selected, victim, &environment).unwrap();
         let function = &spilled.selected_plan().functions[0];
         let home = function
             .local_storage_slots
@@ -463,15 +745,7 @@ fn seventeen_live_packed_vectors_spill_whole_through_a_sixteen_byte_slot() {
     let victim = VirtualRegisterId(0);
     assert!(candidates(selected.plan(), 0).contains(&(0, victim)));
 
-    let spilled = spill_selected_runtime_value(
-        &selected,
-        0,
-        victim,
-        &environment,
-        budget(),
-        &dominance(&selected),
-    )
-    .unwrap();
+    let spilled = run_spill(&selected, victim, &environment).unwrap();
     let function = &spilled.selected_plan().functions[0];
     let spill_slot = LocalStorageSlotId::Spill { register: victim };
     let home = function
@@ -519,13 +793,7 @@ fn seventeen_live_packed_vectors_spill_whole_through_a_sixteen_byte_slot() {
         .virtual_register(reload.operands[0].virtual_register)
         .unwrap();
     assert_eq!(reloaded.scalar_type, unsigned(128));
-    assert_eq!(
-        reloaded.origin,
-        VirtualRegisterOrigin::InstructionScratch {
-            instruction: reload.id,
-            operand: 0,
-        }
-    );
+    assert_eq!(reloaded.origin, orig_scratch(reload.id, 0));
     let last_store = instructions.last().unwrap();
     assert_eq!(
         last_store.kind,
@@ -578,23 +846,10 @@ fn aarch64_packed128_runtime_spill_emits_direct_frame_load_and_store() {
         scratch(0, vector_class, unsigned(128)),
         scratch(1, pointer_class, unsigned(64)),
     ];
-    let slots = vec![SelectedLocalStorageSlot {
-        id: array,
-        byte_size: 16,
-        alignment: 16,
-        reason: selected_instructions::StackSlotReason::for_test_slot(array),
-    }];
+    let slots = vec![make_slot(array, 16, 16)];
     let selected = program(&environment, slots, registers, body, Vec::new());
     let victim = VirtualRegisterId(0);
-    let spilled = spill_selected_runtime_value(
-        &selected,
-        0,
-        victim,
-        &environment,
-        budget(),
-        &dominance(&selected),
-    )
-    .unwrap();
+    let spilled = run_spill(&selected, victim, &environment).unwrap();
     let function = &spilled.selected_plan().functions[0];
     let spill_slot = LocalStorageSlotId::Spill { register: victim };
     let instructions = &function.blocks[0].instructions;
@@ -633,15 +888,7 @@ fn a_vector_register_typed_as_a_word_is_refused_instead_of_spilling_half() {
     let victim = VirtualRegisterId(0);
     assert!(!candidates(selected.plan(), 0).contains(&(0, victim)));
     assert_eq!(
-        spill_selected_runtime_value(
-            &selected,
-            0,
-            victim,
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .err(),
+        run_spill(&selected, victim, &environment).err(),
         Some(RuntimeSpillError::UnsupportedValue)
     );
 }
@@ -653,15 +900,8 @@ fn general_purpose_integer_scratch_spills_as_a_word_while_vector_class_word_scra
     let (environment, selected) = vector_through_bits(NativeTarget::linux_x64());
     let gpr_scratch = VirtualRegisterId(0);
     assert!(candidates(selected.plan(), 0).contains(&(0, gpr_scratch)));
-    let spilled = spill_selected_runtime_value(
-        &selected,
-        0,
-        gpr_scratch,
-        &environment,
-        budget(),
-        &dominance(&selected),
-    )
-    .expect("64-bit integer scratch in the general-purpose carrier class must spill");
+    let spilled = run_spill(&selected, gpr_scratch, &environment)
+        .expect("64-bit integer scratch in the general-purpose carrier class must spill");
     let instructions = &spilled.selected_plan().functions[0].blocks[0].instructions;
     assert!(
         instructions
@@ -679,15 +919,7 @@ fn general_purpose_integer_scratch_spills_as_a_word_while_vector_class_word_scra
     // be refused so spilling never truncates a 128-bit vector to 8 bytes.
     let (environment, vector_as_u64) = seventeen_live_vectors(unsigned(64));
     assert_eq!(
-        spill_selected_runtime_value(
-            &vector_as_u64,
-            0,
-            VirtualRegisterId(0),
-            &environment,
-            budget(),
-            &dominance(&vector_as_u64),
-        )
-        .err(),
+        run_spill(&vector_as_u64, VirtualRegisterId(0), &environment).err(),
         Some(RuntimeSpillError::UnsupportedValue)
     );
 }
@@ -707,20 +939,11 @@ fn vector_through_bits(
         environment: &environment,
         instructions: Vec::new(),
     };
-    body.push(
-        SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(7),
-        },
-        keys.materialize_i64,
-        &[0],
-    );
+    body.push(mat_u64(7), keys.materialize_i64, &[0]);
     body.push(SelectedInstructionKind::BitsToFloat64, to_vector, &[0, 1]);
     body.push(SelectedInstructionKind::Float64ToBits, to_word, &[1, 2]);
     let defined_as_result = |register: VirtualRegister| VirtualRegister {
-        origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: SelectedInstructionId(register.id.0),
-            operand: 1,
-        },
+        origin: orig_scratch(SelectedInstructionId(register.id.0), 1),
         ..register
     };
     let registers = vec![
@@ -747,20 +970,11 @@ fn a_target_without_sixteen_byte_packed_moves_refuses_to_spill_a_vector() {
             environment: &environment,
             instructions: Vec::new(),
         };
-        body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(7),
-            },
-            keys.materialize_i64,
-            &[0],
-        );
+        body.push(mat_u64(7), keys.materialize_i64, &[0]);
         body.push(SelectedInstructionKind::BitsToFloat64, to_vector, &[0, 1]);
         body.push(SelectedInstructionKind::Float64ToBits, to_word, &[1, 2]);
         let defined_as_result = |register: VirtualRegister| VirtualRegister {
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: SelectedInstructionId(register.id.0),
-                operand: 1,
-            },
+            origin: orig_scratch(SelectedInstructionId(register.id.0), 1),
             ..register
         };
         let registers = vec![
@@ -769,14 +983,7 @@ fn a_target_without_sixteen_byte_packed_moves_refuses_to_spill_a_vector() {
             defined_as_result(scratch(2, word_class, unsigned(64))),
         ];
         let selected = program(&environment, Vec::new(), registers, body, Vec::new());
-        spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
+        run_spill(&selected, VirtualRegisterId(1), &environment)
     };
     let x64_env = environment();
     let x64_spilled = spill_with(x64_env.clone()).unwrap();
@@ -829,7 +1036,7 @@ fn pointer_live_across_pressure(
     let values = homes_in(&environment, pointer_class) as u32;
     let array = match transport {
         Some((place, _)) => LocalStorageSlotId::StructuralBlockParameter {
-            block: BlockId::new(2).unwrap(),
+            block: bid(2),
             place,
         },
         None => LocalStorageSlotId::Inlined {
@@ -889,23 +1096,18 @@ fn pointer_live_across_pressure(
         &[0, 0],
     );
     let memory_accesses = if let Some(origin) = evidence {
-        vec![SelectedMemoryAccess {
-            instruction: pointer,
+        vec![mem_access(
+            pointer,
+            SelectedMemoryAccessRole::AddressLocal { slot: array },
             origin,
-            place: transport.map_or(PlaceId::new(1).unwrap(), |(place, _)| place),
-            byte_offset: offset,
-            byte_count: 8,
-            role: SelectedMemoryAccessRole::AddressLocal { slot: array },
-        }]
+            transport.map_or(PlaceId::new(1).unwrap(), |(place, _)| place),
+            offset,
+            8,
+        )]
     } else {
         Vec::new()
     };
-    let slots = vec![SelectedLocalStorageSlot {
-        id: array,
-        byte_size: 8 + offset,
-        alignment: 8,
-        reason: selected_instructions::StackSlotReason::for_test_slot(array),
-    }];
+    let slots = vec![make_slot(array, 8 + offset, 8)];
     let selected = program(&environment, slots, registers, body, memory_accesses);
     (environment, selected)
 }
@@ -1020,7 +1222,7 @@ fn an_abi_transport_frame_address_retains_its_place_and_offset_after_recovery() 
 
 fn assert_address_recovery(transport: Option<(PlaceId, u32)>) {
     let (environment, selected) = pointer_live_across_pressure(
-        transport.map(|_| SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap())),
+        transport.map(|_| SelectedMemoryAccessOrigin::Block(bid(1))),
         transport,
     );
     assert!(matches!(
@@ -1030,15 +1232,7 @@ fn assert_address_recovery(transport: Option<(PlaceId, u32)>) {
     let victim = VirtualRegisterId(0);
     assert!(candidates(selected.plan(), 0).contains(&(0, victim)));
 
-    let rematerialized = rematerialize_selected_runtime_value(
-        &selected,
-        0,
-        victim,
-        &environment,
-        budget(),
-        &dominance(&selected),
-    )
-    .unwrap();
+    let rematerialized = run_remat(&selected, victim, &environment).unwrap();
     let function = &rematerialized.selected_plan().functions[0];
     assert_eq!(
         function.local_storage_slots,
@@ -1075,10 +1269,7 @@ fn assert_address_recovery(transport: Option<(PlaceId, u32)>) {
                     place,
                     byte_offset,
                 },
-                None => VirtualRegisterOrigin::InstructionScratch {
-                    instruction: copy.id,
-                    operand: 0,
-                },
+                None => orig_scratch(copy.id, 0),
             }
         );
     }
@@ -1098,15 +1289,7 @@ fn an_operation_owned_frame_address_keeps_its_one_instruction() {
             transport,
         );
         assert_eq!(
-            rematerialize_selected_runtime_value(
-                &selected,
-                0,
-                VirtualRegisterId(0),
-                &environment,
-                budget(),
-                &dominance(&selected),
-            )
-            .err(),
+            run_remat(&selected, VirtualRegisterId(0), &environment).err(),
             Some(RuntimeRematerializationError::UnsupportedValue)
         );
     }
@@ -1118,11 +1301,11 @@ fn an_operation_owned_frame_address_keeps_its_one_instruction() {
 fn a_resident_descriptor_edge_keeps_its_original_address_evidence() {
     use selected_instructions::{SelectedStructuralBinding, SelectedStructuralTransport};
 
-    let target = BlockId::new(2).unwrap();
-    let edge = EdgeId::new(2).unwrap();
+    let target = bid(2);
+    let edge = eid(2);
     let place = PlaceId::new(13).unwrap();
     let (environment, mut selected) = pointer_live_across_pressure(
-        Some(SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap())),
+        Some(SelectedMemoryAccessOrigin::Block(bid(1))),
         Some((place, 0)),
     );
     let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
@@ -1138,16 +1321,18 @@ fn a_resident_descriptor_edge_keeps_its_original_address_evidence() {
         structural_case: None,
         work: Vec::new(),
     };
-    let jump = |id, successor| SelectedTerminator::Jump {
-        instruction: crate::allocation::rewrites::instruction(
-            SelectedInstructionId(id),
-            SelectedInstructionKind::Jump,
-            environment
-                .constraint(environment.selected_keys().jump)
-                .unwrap(),
-            &[],
-        ),
-        successor,
+    let jump = |id, successor| {
+        jump_term(
+            crate::allocation::rewrites::instruction(
+                SelectedInstructionId(id),
+                SelectedInstructionKind::Jump,
+                environment
+                    .constraint(environment.selected_keys().jump)
+                    .unwrap(),
+                &[],
+            ),
+            successor,
+        )
     };
     let first_free = selected_instructions::terminator_instruction(&ret).id.0 + 1;
     entry.terminator = jump(
@@ -1175,30 +1360,25 @@ fn a_resident_descriptor_edge_keeps_its_original_address_evidence() {
     // Other bindings may still need work on this edge.
     let unrelated = crate::allocation::rewrites::instruction(
         SelectedInstructionId(first_free + 2),
-        SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(0),
-        },
+        mat_u64(0),
         environment
             .constraint(environment.selected_keys().materialize_i64)
             .unwrap(),
         &[VirtualRegisterId(function.virtual_registers.len() as u32)],
     );
     function.virtual_registers.push(VirtualRegister {
-        origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: unrelated.id,
-            operand: 0,
-        },
+        origin: orig_scratch(unrelated.id, 0),
         ..scratch(
             unrelated.operands[0].virtual_register.0,
             unrelated.operands[0].class,
             unsigned(64),
         )
     });
-    let transfer = SelectedBlock {
-        id: SelectedBlockId(1),
-        origin: SelectedBlockOrigin::EdgeTransfer { edge, target },
-        instructions: vec![unrelated],
-        terminator: jump(
+    let transfer = make_block(
+        SelectedBlockId(1),
+        SelectedBlockOrigin::EdgeTransfer { edge, target },
+        vec![unrelated],
+        jump(
             first_free + 1,
             successor(
                 SelectedSuccessorRole::EdgeTransferContinuation,
@@ -1206,78 +1386,46 @@ fn a_resident_descriptor_edge_keeps_its_original_address_evidence() {
                 vec![binding],
             ),
         ),
-    };
-    let end = SelectedBlock {
-        id: SelectedBlockId(2),
-        origin: SelectedBlockOrigin::Source(target),
-        instructions: vec![],
-        terminator: ret,
-    };
+    );
+    let end = make_block(
+        SelectedBlockId(2),
+        SelectedBlockOrigin::Source(target),
+        vec![],
+        ret,
+    );
     function.blocks = vec![entry, transfer.clone(), end].into();
     assert!(matches!(
         assign(&environment, &selected),
         Err(RegisterHomeError::NoCompatibleHome { .. })
     ));
-    let recovered = rematerialize_selected_runtime_value(
-        &selected,
-        0,
-        victim,
-        &environment,
-        budget(),
-        &dominance(&selected),
-    )
-    .unwrap();
+    let recovered = run_remat(&selected, victim, &environment).unwrap();
     assert_eq!(recovered.selected_plan().functions[0].blocks[1], transfer);
     assign(&environment, &recovered).unwrap();
 
-    let spilled = spill_selected_runtime_value(
-        &selected,
-        0,
-        victim,
-        &environment,
-        budget(),
-        &dominance(&selected),
-    )
-    .unwrap();
+    let spilled = run_spill(&selected, victim, &environment).unwrap();
     assert_eq!(spilled.selected_plan().functions[0].blocks[1], transfer);
     assign(&environment, &spilled).unwrap();
 
     let mut term = transfer.terminator.clone();
     let SelectedTerminator::Jump { successor, .. } = &mut term else {
-        unreachable!()
+        panic!("expected Jump terminator");
     };
     let SelectedStructuralTransport::WholeValue {
         source_byte_offset, ..
     } = &mut successor.structural_bindings[0].transport
     else {
-        unreachable!()
+        panic!("expected WholeValue structural transport");
     };
     *source_byte_offset = 8;
     Arc::make_mut(&mut selected.plan).functions[0]
         .blocks
         .replace_block_contents(1, transfer.instructions, term);
     assert_eq!(
-        rematerialize_selected_runtime_value(
-            &selected,
-            0,
-            victim,
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .err(),
+        run_remat(&selected, victim, &environment).err(),
         Some(RuntimeRematerializationError::UnsupportedUse)
     );
     assert_eq!(
-        spill_selected_runtime_value(
-            &selected,
-            0,
-            victim,
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .err(),
+        run_spill(&selected, victim, &environment).err(),
         Some(RuntimeSpillError::UnsupportedUse)
     );
 }
@@ -1293,15 +1441,13 @@ fn block_dominance_matches_paths_that_avoid_the_anchor() {
     let return_row = environment
         .constraint(environment.selected_keys().return_unit)
         .unwrap();
-    let successor = |block: u32| SelectedSuccessor {
-        role: SelectedSuccessorRole::Semantic,
-        psi_edge: Some(EdgeId::new(u64::from(block) + 1).unwrap()),
-        block: SelectedBlockId(block),
-        source_target: BlockId::new(u64::from(block) + 1).unwrap(),
-        bindings: Vec::new(),
-        structural_bindings: Vec::new(),
-        structural_case: None,
-        work: Vec::new(),
+    let successor = |block: u32| {
+        sem_succ(
+            Some(EdgeId::new(u64::from(block) + 1).unwrap()),
+            SelectedBlockId(block),
+            BlockId::new(u64::from(block) + 1).unwrap(),
+            Vec::new(),
+        )
     };
     let blocks: Vec<SelectedBlock> = edges
         .iter()
@@ -1314,27 +1460,21 @@ fn block_dominance_matches_paths_that_avoid_the_anchor() {
                 &[],
             );
             let terminator = match **targets {
-                [] => SelectedTerminator::Return {
-                    instruction,
-                    psi_return_edge: EdgeId::new(99).unwrap(),
-                },
-                [only] => SelectedTerminator::Jump {
-                    instruction,
-                    successor: successor(only),
-                },
+                [] => ret_term(instruction, eid(99)),
+                [only] => jump_term(instruction, successor(only)),
                 [first, second] => SelectedTerminator::ConditionalBranch {
                     instruction,
                     when_nonzero: successor(first),
                     when_zero: successor(second),
                 },
-                _ => unreachable!(),
+                ref other => panic!("unexpected outgoing edge count {}", other.len()),
             };
-            SelectedBlock {
-                id: SelectedBlockId(index as u32),
-                origin: SelectedBlockOrigin::Source(BlockId::new(index as u64 + 1).unwrap()),
-                instructions: Vec::new(),
+            make_block(
+                SelectedBlockId(index as u32),
+                SelectedBlockOrigin::Source(bid(index as u64 + 1)),
+                Vec::new(),
                 terminator,
-            }
+            )
         })
         .collect();
     let (_, selected) = pointer_live_across_pressure(None, None);
@@ -1428,18 +1568,16 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
             load64,
             &[src_ptr, reg],
         );
-        registers.push(VirtualRegister {
-            id: VirtualRegisterId(reg),
-            scalar_type: unsigned(64),
-            class: gpr_class,
-            origin: VirtualRegisterOrigin::StructuralObservation {
+        registers.push(vreg_plain(
+            VirtualRegisterId(reg),
+            unsigned(64),
+            gpr_class,
+            VirtualRegisterOrigin::StructuralObservation {
                 instruction: SelectedInstructionId(inst_id),
                 place: PlaceId::new(1).unwrap(),
                 byte_offset: 8 * i,
             },
-            definition_site: None,
-            entry_fixed_view: None,
-        });
+        ));
     }
     // First pass: store every loaded value to dst_a.
     for i in 0..value_count {
@@ -1595,13 +1733,7 @@ fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_
             frame_address,
             &[ptr_reg],
         );
-        let imm_inst = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(24),
-            },
-            materialize,
-            &[imm_reg],
-        );
+        let imm_inst = body.push(mat_u64(24), materialize, &[imm_reg]);
         body.push(
             SelectedInstructionKind::Store {
                 byte_offset: 0,
@@ -1637,25 +1769,20 @@ fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_
             scratch(load_reg, gpr_class, unsigned(64)),
         ];
         let accesses = if with_access {
-            vec![SelectedMemoryAccess {
-                instruction: imm_inst,
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                place: PlaceId::new(1).unwrap(),
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            }]
+            vec![mem_access(
+                imm_inst,
+                SelectedMemoryAccessRole::ReadPlace,
+                SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+                PlaceId::new(1).unwrap(),
+                0,
+                8,
+            )]
         } else {
             Vec::new()
         };
         program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: slot,
-                byte_size: 16,
-                alignment: 8,
-                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-            }],
+            vec![make_slot(slot, 16, 8)],
             registers,
             body,
             accesses,
@@ -1671,14 +1798,7 @@ fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_
         },
         false,
     );
-    let remat_abi = rematerialize_selected_runtime_value(
-        &abi_prog,
-        0,
-        VirtualRegisterId(1),
-        &environment,
-        budget(),
-        &dominance(&abi_prog),
-    );
+    let remat_abi = run_remat(&abi_prog, VirtualRegisterId(1), &environment);
     assert!(
         remat_abi.is_ok(),
         "expected AbiTransport MaterializeI64 to rematerialize, got: {:?}",
@@ -1686,21 +1806,8 @@ fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_
     );
 
     // Positive 2: InstructionScratch MaterializeI64 rematerializes cleanly.
-    let scratch_prog = build_case(
-        VirtualRegisterOrigin::InstructionScratch {
-            instruction: SelectedInstructionId(1),
-            operand: 0,
-        },
-        false,
-    );
-    let remat_scratch = rematerialize_selected_runtime_value(
-        &scratch_prog,
-        0,
-        VirtualRegisterId(1),
-        &environment,
-        budget(),
-        &dominance(&scratch_prog),
-    );
+    let scratch_prog = build_case(orig_scratch(SelectedInstructionId(1), 0), false);
+    let remat_scratch = run_remat(&scratch_prog, VirtualRegisterId(1), &environment);
     assert!(
         remat_scratch.is_ok(),
         "expected InstructionScratch MaterializeI64 to rematerialize, got: {:?}",
@@ -1716,14 +1823,7 @@ fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_
         },
         true,
     );
-    let refused = rematerialize_selected_runtime_value(
-        &with_access_prog,
-        0,
-        VirtualRegisterId(1),
-        &environment,
-        budget(),
-        &dominance(&with_access_prog),
-    );
+    let refused = run_remat(&with_access_prog, VirtualRegisterId(1), &environment);
     assert_eq!(
         refused.unwrap_err(),
         RuntimeRematerializationError::UnsupportedValue
@@ -1764,13 +1864,7 @@ fn materialize_i64_rematerializes_across_fixed_view_uses() {
         environment: &environment,
         instructions: Vec::new(),
     };
-    body.push(
-        SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(1u128 << 26),
-        },
-        materialize,
-        &[imm_reg],
-    );
+    body.push(mat_u64(1u128 << 26), materialize, &[imm_reg]);
     body.push(
         SelectedInstructionKind::Store {
             byte_offset: 0,
@@ -1797,15 +1891,8 @@ fn materialize_i64_rematerializes_across_fixed_view_uses() {
     let registers = vec![scratch(imm_reg, gpr_class, unsigned(64))];
     let prog = program(&environment, Vec::new(), registers, body, Vec::new());
 
-    let remat = rematerialize_selected_runtime_value(
-        &prog,
-        0,
-        VirtualRegisterId(imm_reg),
-        &environment,
-        budget(),
-        &dominance(&prog),
-    )
-    .expect("MaterializeI64 with fixed_view uses must rematerialize");
+    let remat = run_remat(&prog, VirtualRegisterId(imm_reg), &environment)
+        .expect("MaterializeI64 with fixed_view uses must rematerialize");
 
     let insts = &remat.transformed().functions[0].blocks[0].instructions;
     let stores: Vec<_> = insts
@@ -1839,13 +1926,9 @@ fn materialize_i64_rematerializes_across_fixed_view_uses() {
 
 #[test]
 fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
-    use operation_evidence::provenance::ValueDefinitionSite;
     use selected_instructions::{
-        SelectedInstructionProvenance, SelectedOperand, SelectedValueBinding,
-        SelectedValueTransport,
+        SelectedInstructionProvenance, SelectedOperand, SelectedValueTransport,
     };
-    use semantic_vocabulary::ValueId;
-    use target_vocabulary::ValueBinding;
 
     let environment = environment();
     let keys = environment.selected_keys();
@@ -1859,9 +1942,7 @@ fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
         let param_reg = VirtualRegisterId(1);
         let imm_inst = SelectedInstruction {
             id: SelectedInstructionId(0),
-            kind: SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(1u128 << 30),
-            },
+            kind: mat_u64(1u128 << 30),
             constraint: materialize,
             operands: (vec![SelectedOperand {
                 operand: 0,
@@ -1898,89 +1979,58 @@ fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
             clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
-        let b0 = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions: vec![imm_inst],
-            terminator: SelectedTerminator::Jump {
-                instruction: jump_inst,
-                successor: SelectedSuccessor {
-                    role: SelectedSuccessorRole::EdgeTransferContinuation,
-                    psi_edge: Some(EdgeId::new(1).unwrap()),
-                    block: SelectedBlockId(1),
-                    source_target: BlockId::new(2).unwrap(),
-                    bindings: vec![SelectedValueBinding {
-                        semantic: ValueBinding {
-                            argument: arg_value,
-                            parameter: ValueId::new(2).unwrap(),
-                            scalar_type: unsigned(64),
-                        },
-                        transport: SelectedValueTransport::Registers {
-                            argument: imm_reg,
-                            parameter: param_reg,
-                        },
-                    }],
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        };
-        let b1 = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Return {
-                instruction: ret_inst,
-                psi_return_edge: EdgeId::new(2).unwrap(),
-            },
-        };
+        let b0 = make_block(
+            SelectedBlockId(0),
+            SelectedBlockOrigin::Source(bid(1)),
+            vec![imm_inst],
+            jump_term(
+                jump_inst,
+                succ_of(
+                    SelectedSuccessorRole::EdgeTransferContinuation,
+                    Some(eid(1)),
+                    SelectedBlockId(1),
+                    bid(2),
+                    vec![reg_binding(
+                        arg_value,
+                        vid(2),
+                        unsigned(64),
+                        imm_reg,
+                        param_reg,
+                    )],
+                ),
+            ),
+        );
+        let b1 = make_block(
+            SelectedBlockId(1),
+            SelectedBlockOrigin::Source(bid(2)),
+            Vec::new(),
+            ret_term(ret_inst, eid(2)),
+        );
         let registers = vec![
-            VirtualRegister {
-                id: imm_reg,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-                definition_site: Some(ValueDefinitionSite::Node {
-                    block: BlockId::new(1).unwrap(),
-                    node: 0,
-                }),
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: param_reg,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::BlockParameter {
-                    source_value: ValueId::new(2).unwrap(),
-                    block: SelectedBlockId(1),
-                    parameter_index: 0,
-                },
-                definition_site: Some(ValueDefinitionSite::BlockParameter {
-                    block: BlockId::new(2).unwrap(),
-                    position: 0,
-                }),
-                entry_fixed_view: None,
-            },
+            vreg_of(
+                imm_reg,
+                unsigned(64),
+                gpr_class,
+                orig_res(SelectedInstructionId(0), vid(1)),
+                node_site(bid(1), 0),
+                None,
+            ),
+            vreg_of(
+                param_reg,
+                unsigned(64),
+                gpr_class,
+                orig_param(vid(2), SelectedBlockId(1), 0),
+                param_site(bid(2), 0),
+                None,
+            ),
         ];
         let function = SelectedFunction {
-            contracts: Arc::new(SelectedFunctionContracts {
-                structural_block_parameters: Vec::new(),
-                machine: MachineId::new(1).unwrap(),
-                attachment: None,
-                provenance: Default::default(),
-                structural: None,
-                local_storage_slots: Vec::new(),
-                outgoing_arguments: Vec::new(),
-                calls: Vec::new(),
-                normalized_foreign_calls: Vec::new(),
-                memory_accesses: Vec::new(),
-                boundary_settlements: Vec::new(),
-                virtual_registers: registers,
-            }),
+            contracts: fn_contracts(
+                MachineId::new(1).unwrap(),
+                Vec::new(),
+                registers,
+                Vec::new(),
+            ),
             entry_block: SelectedBlockId(0),
             blocks: vec![b0, b1].into(),
         };
@@ -2003,16 +2053,9 @@ fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
     };
 
     // Positive: matching source_value rematerializes before the edge transfer.
-    let ok_prog = build_edge_prog(ValueId::new(1).unwrap());
-    let remat = rematerialize_selected_runtime_value(
-        &ok_prog,
-        0,
-        VirtualRegisterId(0),
-        &environment,
-        budget(),
-        &dominance(&ok_prog),
-    )
-    .expect("MaterializeI64 passed in edge transfer must rematerialize");
+    let ok_prog = build_edge_prog(vid(1));
+    let remat = run_remat(&ok_prog, VirtualRegisterId(0), &environment)
+        .expect("MaterializeI64 passed in edge transfer must rematerialize");
     let b0 = &remat.transformed().functions[0].blocks[0];
     assert_eq!(b0.instructions.len(), 2);
     let SelectedTerminator::Jump { successor, .. } = &b0.terminator else {
@@ -2025,17 +2068,9 @@ fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
     assert_eq!(b0.instructions[1].operands[0].virtual_register, argument);
 
     // Negative twin: mismatched semantic argument value refuses.
-    let bad_prog = build_edge_prog(ValueId::new(99).unwrap());
+    let bad_prog = build_edge_prog(vid(99));
     assert_eq!(
-        rematerialize_selected_runtime_value(
-            &bad_prog,
-            0,
-            VirtualRegisterId(0),
-            &environment,
-            budget(),
-            &dominance(&bad_prog),
-        )
-        .unwrap_err(),
+        run_remat(&bad_prog, VirtualRegisterId(0), &environment).unwrap_err(),
         RuntimeRematerializationError::UnsupportedUse
     );
 }
@@ -2133,29 +2168,22 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
         );
         let registers = vec![
             scratch(ptr_reg, gpr_class, unsigned(64)),
-            VirtualRegister {
-                id: VirtualRegisterId(victim_reg),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralObservation {
+            vreg_plain(
+                VirtualRegisterId(victim_reg),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::StructuralObservation {
                     instruction: SelectedInstructionId(1),
                     place: PlaceId::new(1).unwrap(),
                     byte_offset: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
             scratch(other_reg, gpr_class, unsigned(64)),
             scratch(sum_reg, gpr_class, unsigned(64)),
         ];
         program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: slot,
-                byte_size: 32,
-                alignment: 8,
-                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-            }],
+            vec![make_slot(slot, 32, 8)],
             registers,
             body,
             Vec::new(),
@@ -2177,15 +2205,7 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
 
     // Positive: flag-only intervening ExactAddI64 keeps one shared reload across both uses.
     let flag_only = build_prog(false);
-    let spilled_shared = spill_selected_runtime_value(
-        &flag_only,
-        0,
-        VirtualRegisterId(1),
-        &environment,
-        budget(),
-        &dominance(&flag_only),
-    )
-    .unwrap();
+    let spilled_shared = run_spill(&flag_only, VirtualRegisterId(1), &environment).unwrap();
     assert_eq!(
         count_reloads(&spilled_shared),
         1,
@@ -2194,15 +2214,7 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
 
     // Negative twin: intervening GPR unit clobber closes the span under UnitWriteBounded.
     let gpr_clobber = build_prog(true);
-    let spilled_split = spill_selected_runtime_value(
-        &gpr_clobber,
-        0,
-        VirtualRegisterId(1),
-        &environment,
-        budget(),
-        &dominance(&gpr_clobber),
-    )
-    .unwrap();
+    let spilled_split = run_spill(&gpr_clobber, VirtualRegisterId(1), &environment).unwrap();
     assert_eq!(
         count_reloads(&spilled_split),
         2,
@@ -2282,48 +2294,28 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
             &[2, 0],
         );
         let registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: vector_type,
-                class: vector_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(1),
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(64),
-                class: pointer_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(0),
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(2),
-                scalar_type: unsigned(64),
-                class: pointer_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(4),
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            vreg_plain(
+                VirtualRegisterId(0),
+                vector_type,
+                vector_class,
+                orig_scratch(SelectedInstructionId(1), 1),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(64),
+                pointer_class,
+                orig_scratch(SelectedInstructionId(0), 0),
+            ),
+            vreg_plain(
+                VirtualRegisterId(2),
+                unsigned(64),
+                pointer_class,
+                orig_scratch(SelectedInstructionId(4), 0),
+            ),
         ];
         let mut selected = program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: array,
-                byte_size: 32,
-                alignment: 16,
-                reason: selected_instructions::StackSlotReason::for_test_slot(array),
-            }],
+            vec![make_slot(array, 32, 16)],
             registers,
             body,
             Vec::new(),
@@ -2473,14 +2465,13 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
 /// while refusing mismatched `FrameAddress` clobbers or load widths.
 #[test]
 fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_mismatched_producer() {
-    use operation_evidence::provenance::ValueDefinitionSite;
     use selected_instructions::{
         SelectedCaseDispatchSource, SelectedCasePayloadBinding, SelectedCasePayloadTransport,
         SelectedInstructionProvenance, SelectedInstructionProvenanceData,
         SelectedStructuralCaseEdge,
     };
     use semantic_vocabulary::{
-        ClosedIntegerType, ClosedScalarType, StructuralCaseId, StructuralFieldId, ValueId,
+        ClosedIntegerType, ClosedScalarType, StructuralCaseId, StructuralFieldId,
     };
     use target_vocabulary::{LegalizedStructuralCasePayload, LegalizedValueDefinition};
 
@@ -2496,9 +2487,9 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
         let return_unit = keys.return_unit;
         let gpr_class = environment.constraint(frame_address).unwrap().operands[0].class;
 
-        let edge = EdgeId::new(2).unwrap();
-        let source_block_id = BlockId::new(1).unwrap();
-        let target_block_id = BlockId::new(2).unwrap();
+        let edge = eid(2);
+        let source_block_id = bid(1);
+        let target_block_id = bid(2);
         let place = PlaceId::new(1).unwrap();
         let case_slot = LocalStorageSlotId::Structural {
             operation: OperationId::new(3).unwrap(),
@@ -2688,36 +2679,27 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
             );
 
             let blocks = vec![
-                SelectedBlock {
-                    id: SelectedBlockId(0),
-                    origin: SelectedBlockOrigin::Source(source_block_id),
-                    instructions: Vec::new(),
-                    terminator: SelectedTerminator::Jump {
-                        instruction: entry_jump,
-                        successor: SelectedSuccessor {
-                            role: SelectedSuccessorRole::Semantic,
-                            psi_edge: Some(edge),
-                            block: SelectedBlockId(1),
-                            source_target: target_block_id,
-                            bindings: Vec::new(),
-                            structural_bindings: Vec::new(),
-                            structural_case: None,
-                            work: Vec::new(),
-                        },
-                    },
-                },
-                SelectedBlock {
-                    id: SelectedBlockId(1),
-                    origin: SelectedBlockOrigin::EdgeTransfer {
+                make_block(
+                    SelectedBlockId(0),
+                    SelectedBlockOrigin::Source(source_block_id),
+                    Vec::new(),
+                    jump_term(
+                        entry_jump,
+                        sem_succ(Some(edge), SelectedBlockId(1), target_block_id, Vec::new()),
+                    ),
+                ),
+                make_block(
+                    SelectedBlockId(1),
+                    SelectedBlockOrigin::EdgeTransfer {
                         edge,
                         target: target_block_id,
                     },
-                    instructions: vec![
+                    vec![
                         fa_bool, load_bool, fa_i8, load_i8, sext_i8, fa_u64, load_u64,
                     ],
-                    terminator: SelectedTerminator::Jump {
-                        instruction: edge_jump,
-                        successor: SelectedSuccessor {
+                    jump_term(
+                        edge_jump,
+                        SelectedSuccessor {
                             role: SelectedSuccessorRole::EdgeTransferContinuation,
                             psi_edge: Some(edge),
                             block: SelectedBlockId(2),
@@ -2734,7 +2716,7 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
                                             field: StructuralFieldId::new(1).unwrap(),
                                             field_byte_offset: 8,
                                             parameter: LegalizedValueDefinition {
-                                                value: ValueId::new(59).unwrap(),
+                                                value: vid(59),
                                                 scalar_type: ClosedScalarType::Boolean,
                                                 definition_site:
                                                     ValueDefinitionSite::BlockParameter {
@@ -2753,7 +2735,7 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
                                             field: StructuralFieldId::new(2).unwrap(),
                                             field_byte_offset: 9,
                                             parameter: LegalizedValueDefinition {
-                                                value: ValueId::new(60).unwrap(),
+                                                value: vid(60),
                                                 scalar_type: closed_i8,
                                                 definition_site:
                                                     ValueDefinitionSite::BlockParameter {
@@ -2772,7 +2754,7 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
                                             field: StructuralFieldId::new(3).unwrap(),
                                             field_byte_offset: 16,
                                             parameter: LegalizedValueDefinition {
-                                                value: ValueId::new(61).unwrap(),
+                                                value: vid(61),
                                                 scalar_type: closed_u64,
                                                 definition_site:
                                                     ValueDefinitionSite::BlockParameter {
@@ -2791,221 +2773,153 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
                             }),
                             work: Vec::new(),
                         },
-                    },
-                },
-                SelectedBlock {
-                    id: SelectedBlockId(2),
-                    origin: SelectedBlockOrigin::Source(target_block_id),
-                    instructions: vec![sink_fa, store_bool, store_i8, store_u64],
-                    terminator: SelectedTerminator::Return {
-                        instruction: ret,
-                        psi_return_edge: EdgeId::new(9).unwrap(),
-                    },
-                },
+                    ),
+                ),
+                make_block(
+                    SelectedBlockId(2),
+                    SelectedBlockOrigin::Source(target_block_id),
+                    vec![sink_fa, store_bool, store_i8, store_u64],
+                    ret_term(ret, eid(9)),
+                ),
             ];
 
             let virtual_registers = vec![
-                VirtualRegister {
-                    id: bool_param,
-                    scalar_type: ScalarType::Boolean,
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::BlockParameter {
-                        source_value: ValueId::new(59).unwrap(),
-                        block: SelectedBlockId(2),
-                        parameter_index: 0,
-                    },
-                    definition_site: Some(ValueDefinitionSite::BlockParameter {
-                        block: target_block_id,
-                        position: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: i8_param,
-                    scalar_type: signed8,
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::BlockParameter {
-                        source_value: ValueId::new(60).unwrap(),
-                        block: SelectedBlockId(2),
-                        parameter_index: 1,
-                    },
-                    definition_site: Some(ValueDefinitionSite::BlockParameter {
-                        block: target_block_id,
-                        position: 1,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: u64_param,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::BlockParameter {
-                        source_value: ValueId::new(61).unwrap(),
-                        block: SelectedBlockId(2),
-                        parameter_index: 2,
-                    },
-                    definition_site: Some(ValueDefinitionSite::BlockParameter {
-                        block: target_block_id,
-                        position: 2,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: bool_addr,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::AbiTransport {
+                vreg_of(
+                    bool_param,
+                    ScalarType::Boolean,
+                    gpr_class,
+                    orig_param(vid(59), SelectedBlockId(2), 0),
+                    param_site(target_block_id, 0),
+                    None,
+                ),
+                vreg_of(
+                    i8_param,
+                    signed8,
+                    gpr_class,
+                    orig_param(vid(60), SelectedBlockId(2), 1),
+                    param_site(target_block_id, 1),
+                    None,
+                ),
+                vreg_of(
+                    u64_param,
+                    unsigned(64),
+                    gpr_class,
+                    orig_param(vid(61), SelectedBlockId(2), 2),
+                    param_site(target_block_id, 2),
+                    None,
+                ),
+                vreg_plain(
+                    bool_addr,
+                    unsigned(64),
+                    gpr_class,
+                    VirtualRegisterOrigin::AbiTransport {
                         instruction: SelectedInstructionId(1),
                         place,
                         byte_offset: 0,
                     },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: bool_load,
-                    scalar_type: ScalarType::Boolean,
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::StructuralObservation {
+                ),
+                vreg_plain(
+                    bool_load,
+                    ScalarType::Boolean,
+                    gpr_class,
+                    VirtualRegisterOrigin::StructuralObservation {
                         instruction: SelectedInstructionId(2),
                         place,
                         byte_offset: 8,
                     },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: i8_addr,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::AbiTransport {
+                ),
+                vreg_plain(
+                    i8_addr,
+                    unsigned(64),
+                    gpr_class,
+                    VirtualRegisterOrigin::AbiTransport {
                         instruction: SelectedInstructionId(3),
                         place,
                         byte_offset: 0,
                     },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: i8_raw,
-                    scalar_type: signed8,
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::StructuralObservation {
+                ),
+                vreg_plain(
+                    i8_raw,
+                    signed8,
+                    gpr_class,
+                    VirtualRegisterOrigin::StructuralObservation {
                         instruction: SelectedInstructionId(4),
                         place,
                         byte_offset: 9,
                     },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: i8_ext,
-                    scalar_type: signed8,
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::AbiTransport {
+                ),
+                vreg_plain(
+                    i8_ext,
+                    signed8,
+                    gpr_class,
+                    VirtualRegisterOrigin::AbiTransport {
                         instruction: SelectedInstructionId(5),
                         place,
                         byte_offset: 9,
                     },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: u64_addr,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::AbiTransport {
+                ),
+                vreg_plain(
+                    u64_addr,
+                    unsigned(64),
+                    gpr_class,
+                    VirtualRegisterOrigin::AbiTransport {
                         instruction: SelectedInstructionId(6),
                         place,
                         byte_offset: 0,
                     },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: u64_load,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::StructuralObservation {
+                ),
+                vreg_plain(
+                    u64_load,
+                    unsigned(64),
+                    gpr_class,
+                    VirtualRegisterOrigin::StructuralObservation {
                         instruction: SelectedInstructionId(7),
                         place,
                         byte_offset: 16,
                     },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: sink_addr,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(9),
-                        operand: 0,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
+                ),
+                vreg_plain(
+                    sink_addr,
+                    unsigned(64),
+                    gpr_class,
+                    orig_scratch(SelectedInstructionId(9), 0),
+                ),
             ];
 
             let memory_accesses = vec![
-                SelectedMemoryAccess {
-                    instruction: SelectedInstructionId(2),
-                    origin: SelectedMemoryAccessOrigin::Edge(edge),
+                mem_access(
+                    SelectedInstructionId(2),
+                    SelectedMemoryAccessRole::ReadPlace,
+                    SelectedMemoryAccessOrigin::Edge(edge),
                     place,
-                    byte_offset: 8,
-                    byte_count: 1,
-                    role: SelectedMemoryAccessRole::ReadPlace,
-                },
-                SelectedMemoryAccess {
-                    instruction: SelectedInstructionId(4),
-                    origin: SelectedMemoryAccessOrigin::Edge(edge),
+                    8,
+                    1,
+                ),
+                mem_access(
+                    SelectedInstructionId(4),
+                    SelectedMemoryAccessRole::ReadPlace,
+                    SelectedMemoryAccessOrigin::Edge(edge),
                     place,
-                    byte_offset: 9,
-                    byte_count: 1,
-                    role: SelectedMemoryAccessRole::ReadPlace,
-                },
-                SelectedMemoryAccess {
-                    instruction: SelectedInstructionId(7),
-                    origin: SelectedMemoryAccessOrigin::Edge(edge),
+                    9,
+                    1,
+                ),
+                mem_access(
+                    SelectedInstructionId(7),
+                    SelectedMemoryAccessRole::ReadPlace,
+                    SelectedMemoryAccessOrigin::Edge(edge),
                     place,
-                    byte_offset: 16,
-                    byte_count: 8,
-                    role: SelectedMemoryAccessRole::ReadPlace,
-                },
+                    16,
+                    8,
+                ),
             ];
 
             let function = SelectedFunction {
-                contracts: Arc::new(SelectedFunctionContracts {
-                    structural_block_parameters: Vec::new(),
-                    machine: MachineId::new(1).unwrap(),
-                    attachment: None,
-                    provenance: Default::default(),
-                    structural: None,
-                    local_storage_slots: vec![
-                        SelectedLocalStorageSlot {
-                            id: case_slot,
-                            byte_size: 32,
-                            alignment: 8,
-                            reason: selected_instructions::StackSlotReason::for_test_slot(
-                                case_slot,
-                            ),
-                        },
-                        SelectedLocalStorageSlot {
-                            id: sink_slot,
-                            byte_size: 16,
-                            alignment: 8,
-                            reason: selected_instructions::StackSlotReason::for_test_slot(
-                                sink_slot,
-                            ),
-                        },
-                    ],
-                    outgoing_arguments: Vec::new(),
-                    calls: Vec::new(),
-                    normalized_foreign_calls: Vec::new(),
-                    memory_accesses,
-                    boundary_settlements: Vec::new(),
+                contracts: fn_contracts(
+                    MachineId::new(1).unwrap(),
+                    vec![make_slot(case_slot, 32, 8), make_slot(sink_slot, 16, 8)],
                     virtual_registers,
-                }),
+                    memory_accesses,
+                ),
                 entry_block: SelectedBlockId(0),
                 blocks: blocks.into(),
             };
@@ -3031,29 +2945,13 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
         // block parameters fed by a Local structural case succeeds on x86-64 and AArch64.
         let base = build_program(false, false);
         for victim in [bool_param, i8_param, u64_param] {
-            let spilled = spill_selected_runtime_value(
-                &base,
-                0,
-                victim,
-                &environment,
-                budget(),
-                &dominance(&base),
-            )
-            .unwrap();
+            let spilled = run_spill(&base, victim, &environment).unwrap();
             assign(&environment, &spilled).unwrap();
         }
 
         // Positive: spilling the incoming payload load register first and then spilling
         // the destination block parameter still succeeds by tracing the local spill reload.
-        let arg_spilled = spill_selected_runtime_value(
-            &base,
-            0,
-            bool_load,
-            &environment,
-            budget(),
-            &dominance(&base),
-        )
-        .unwrap();
+        let arg_spilled = run_spill(&base, bool_load, &environment).unwrap();
         let arg_spilled_dom =
             BlockDominance::of_function(0, &arg_spilled.selected_plan().functions[0]).unwrap();
         let param_after_arg = spill_selected_runtime_value(
@@ -3070,30 +2968,14 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
         // Negative twin 1: FrameAddress with an extra clobber outside the target constraint refuses.
         let bad_clobber = build_program(true, false);
         assert_eq!(
-            spill_selected_runtime_value(
-                &bad_clobber,
-                0,
-                bool_param,
-                &environment,
-                budget(),
-                &dominance(&bad_clobber),
-            )
-            .err(),
+            run_spill(&bad_clobber, bool_param, &environment).err(),
             Some(RuntimeSpillError::UnsupportedUse)
         );
 
         // Negative twin 2: Boolean case payload loaded with a mismatched width (Load32) refuses.
         let bad_width = build_program(false, true);
         assert_eq!(
-            spill_selected_runtime_value(
-                &bad_width,
-                0,
-                bool_param,
-                &environment,
-                budget(),
-                &dominance(&bad_width),
-            )
-            .err(),
+            run_spill(&bad_width, bool_param, &environment).err(),
             Some(RuntimeSpillError::UnsupportedValue)
         );
     }
@@ -3172,13 +3054,7 @@ fn check_initializing_byte_destination(
             frame_address,
             &[1],
         );
-        body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(64),
-            },
-            keys.materialize_i64,
-            &[2],
-        );
+        body.push(mat_u64(64), keys.materialize_i64, &[2]);
         let mut operands = if destination_operand == 1 {
             vec![1, victim.0, 2, 3, 4]
         } else {
@@ -3205,10 +3081,7 @@ fn check_initializing_byte_destination(
             byte_offset: 0,
         };
         for (operand, &register) in operands.iter().enumerate().skip(2 + destination_operand) {
-            registers[register as usize].origin = VirtualRegisterOrigin::InstructionScratch {
-                instruction: initializer,
-                operand: operand as u16,
-            };
+            registers[register as usize].origin = orig_scratch(initializer, operand as u16);
         }
         let slots = [destination_slot, source_slot]
             .into_iter()
@@ -3219,14 +3092,14 @@ fn check_initializing_byte_destination(
                 reason: selected_instructions::StackSlotReason::for_test_slot(id),
             })
             .collect();
-        let write = SelectedMemoryAccess {
-            instruction: initializer,
-            role: SelectedMemoryAccessRole::WritePlace,
-            origin: SelectedMemoryAccessOrigin::Operation(operation),
+        let write = mem_access(
+            initializer,
+            SelectedMemoryAccessRole::WritePlace,
+            SelectedMemoryAccessOrigin::Operation(operation),
             place,
-            byte_offset: 0,
-            byte_count: 64,
-        };
+            0,
+            64,
+        );
         let evidence = vec![
             SelectedMemoryAccess {
                 instruction: address,
@@ -3238,14 +3111,7 @@ fn check_initializing_byte_destination(
             write,
         ];
         let selected = program(&environment, slots, registers, body, evidence);
-        let result = spill_selected_runtime_value(
-            &selected,
-            0,
-            victim,
-            &environment,
-            budget(),
-            &dominance(&selected),
-        );
+        let result = run_spill(&selected, victim, &environment);
         if !destination {
             assert!(matches!(result, Err(RuntimeSpillError::UnsupportedUse)));
             continue;
@@ -3288,23 +3154,12 @@ fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evi
         let mut slots = Vec::new();
         let mut registers = vec![scratch(0, class, unsigned(64))];
         let mut evidence = Vec::new();
-        body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(17),
-            },
-            keys.materialize_i64,
-            &[0],
-        );
+        body.push(mat_u64(17), keys.materialize_i64, &[0]);
         for register in [1, 2] {
             let operation = OperationId::new(u64::from(register)).unwrap();
             let place = PlaceId::new(u64::from(register)).unwrap();
             let slot = LocalStorageSlotId::Structural { operation, place };
-            slots.push(SelectedLocalStorageSlot {
-                id: slot,
-                byte_size: 8,
-                alignment: 8,
-                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-            });
+            slots.push(make_slot(slot, 8, 8));
             let address = body.push(
                 SelectedInstructionKind::FrameAddress {
                     slot: slot_of(slot),
@@ -3330,14 +3185,14 @@ fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evi
                 keys.store.unwrap(),
                 &[register, 0],
             );
-            let write = SelectedMemoryAccess {
-                instruction: store,
-                origin: SelectedMemoryAccessOrigin::Operation(operation),
+            let write = mem_access(
+                store,
+                SelectedMemoryAccessRole::WritePlace,
+                SelectedMemoryAccessOrigin::Operation(operation),
                 place,
-                byte_offset: 0,
-                byte_count: 8,
-                role: SelectedMemoryAccessRole::WritePlace,
-            };
+                0,
+                8,
+            );
             evidence.push(SelectedMemoryAccess {
                 instruction: address,
                 role: SelectedMemoryAccessRole::AddressLocal { slot },
@@ -3416,23 +3271,12 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
     let mut slots = Vec::new();
     let mut registers = vec![scratch(0, class, unsigned(64))];
     let mut evidence = Vec::new();
-    body.push(
-        SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(7),
-        },
-        keys.materialize_i64,
-        &[0],
-    );
+    body.push(mat_u64(7), keys.materialize_i64, &[0]);
     for register in 1..=4u32 {
         let operation = OperationId::new(u64::from(register)).unwrap();
         let place = PlaceId::new(u64::from(register)).unwrap();
         let slot = LocalStorageSlotId::Structural { operation, place };
-        slots.push(SelectedLocalStorageSlot {
-            id: slot,
-            byte_size: 8,
-            alignment: 8,
-            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-        });
+        slots.push(make_slot(slot, 8, 8));
         let address = body.push(
             SelectedInstructionKind::FrameAddress {
                 slot: slot_of(slot),
@@ -3458,14 +3302,14 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
             keys.store.unwrap(),
             &[register, 0],
         );
-        let write = SelectedMemoryAccess {
-            instruction: store,
-            origin: SelectedMemoryAccessOrigin::Operation(operation),
+        let write = mem_access(
+            store,
+            SelectedMemoryAccessRole::WritePlace,
+            SelectedMemoryAccessOrigin::Operation(operation),
             place,
-            byte_offset: 0,
-            byte_count: 8,
-            role: SelectedMemoryAccessRole::WritePlace,
-        };
+            0,
+            8,
+        );
         evidence.push(SelectedMemoryAccess {
             instruction: address,
             role: SelectedMemoryAccessRole::AddressLocal { slot },
@@ -3519,16 +3363,13 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
 
 #[test]
 fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
-    use operation_evidence::provenance::ValueDefinitionSite;
     use selected_instructions::{
-        FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId,
-        SelectedBlockOrigin, SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
-        SelectedInstructionKind, SelectedInstructionPlan, SelectedInstructionProvenance,
-        SelectedOperand, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
-        SelectedValueBinding, SelectedValueTransport,
+        FrameStorageSlotId, LocalStorageSlotId, SelectedBlockId, SelectedBlockOrigin,
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionPlan, SelectedInstructionProvenance, SelectedOperand,
+        SelectedSuccessorRole, SelectedTerminator, SelectedValueTransport,
     };
-    use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
-    use target_vocabulary::ValueBinding;
+    use semantic_vocabulary::MachineId;
 
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
         let environment = register_environment::baseline_target_register_environment(target)
@@ -3578,10 +3419,10 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
         let v_back = VirtualRegisterId(5);
 
         let build_loop = |unchanged_back_edge: bool| -> SelectedProgram {
-            let b0 = SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: vec![make_inst(
+            let b0 = make_block(
+                SelectedBlockId(0),
+                SelectedBlockOrigin::Source(bid(1)),
+                vec![make_inst(
                     0,
                     SelectedInstructionKind::MaterializeI64 {
                         value: semantic_vocabulary::IntegerValue::Unsigned(42),
@@ -3589,77 +3430,66 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                     mat_row,
                     &[v_init],
                 )],
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(
+                jump_term(
+                    make_inst(
                         1,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
                         &[],
                     ),
-                    successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        block: SelectedBlockId(1),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: ValueId::new(1).unwrap(),
-                                parameter: ValueId::new(2).unwrap(),
+                    sem_succ(
+                        Some(eid(1)),
+                        SelectedBlockId(1),
+                        bid(2),
+                        vec![val_binding(
+                            ValueBinding {
+                                argument: vid(1),
+                                parameter: vid(2),
                                 scalar_type: unsigned(64),
                             },
-                            transport: SelectedValueTransport::Unused,
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
+                            SelectedValueTransport::Unused,
+                        )],
+                    ),
+                ),
+            );
+            let b1 = make_block(
+                SelectedBlockId(1),
+                SelectedBlockOrigin::EdgeTransfer {
+                    edge: eid(1),
+                    target: bid(2),
                 },
-            };
-            let b1 = SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::EdgeTransfer {
-                    edge: EdgeId::new(1).unwrap(),
-                    target: BlockId::new(2).unwrap(),
-                },
-                instructions: vec![make_inst(
+                vec![make_inst(
                     2,
                     SelectedInstructionKind::CopyI64,
                     copy_row,
                     &[v_init, v_init_copy],
                 )],
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(
+                jump_term(
+                    make_inst(
                         3,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
                         &[],
                     ),
-                    successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::EdgeTransferContinuation,
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        block: SelectedBlockId(2),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: ValueId::new(1).unwrap(),
-                                parameter: ValueId::new(2).unwrap(),
-                                scalar_type: unsigned(64),
-                            },
-                            transport: SelectedValueTransport::Registers {
-                                argument: v_init_copy,
-                                parameter: v_param,
-                            },
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            };
-            let b2 = SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: vec![
+                    succ_of(
+                        SelectedSuccessorRole::EdgeTransferContinuation,
+                        Some(eid(1)),
+                        SelectedBlockId(2),
+                        bid(2),
+                        vec![reg_binding(
+                            vid(1),
+                            vid(2),
+                            unsigned(64),
+                            v_init_copy,
+                            v_param,
+                        )],
+                    ),
+                ),
+            );
+            let b2 = make_block(
+                SelectedBlockId(2),
+                SelectedBlockOrigin::Source(bid(2)),
+                vec![
                     make_inst(
                         4,
                         SelectedInstructionKind::CopyI64,
@@ -3673,46 +3503,29 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                         &[v_use],
                     ),
                 ],
-                terminator: SelectedTerminator::ConditionalBranchZero {
-                    instruction: make_inst(
+                br_zero_term(
+                    make_inst(
                         5,
                         SelectedInstructionKind::ConditionalBranchZero,
                         br_row,
                         &[],
                     ),
-                    when_zero: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(3).unwrap()),
-                        block: SelectedBlockId(4),
-                        source_target: BlockId::new(3).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                    when_nonzero: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(2).unwrap()),
-                        block: SelectedBlockId(3),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: if unchanged_back_edge {
-                                    ValueId::new(2).unwrap()
-                                } else {
-                                    ValueId::new(5).unwrap()
-                                },
-                                parameter: ValueId::new(2).unwrap(),
+                    sem_succ(Some(eid(3)), SelectedBlockId(4), bid(3), Vec::new()),
+                    sem_succ(
+                        Some(eid(2)),
+                        SelectedBlockId(3),
+                        bid(2),
+                        vec![val_binding(
+                            ValueBinding {
+                                argument: if unchanged_back_edge { vid(2) } else { vid(5) },
+                                parameter: vid(2),
                                 scalar_type: unsigned(64),
                             },
-                            transport: SelectedValueTransport::Unused,
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            };
+                            SelectedValueTransport::Unused,
+                        )],
+                    ),
+                ),
+            );
             let back_instructions = if unchanged_back_edge {
                 // 2-step edge-transfer copy chain: v_snap = CopyI64(v_param); v_back = CopyI64(v_snap)
                 vec![
@@ -3739,173 +3552,113 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                     &[v_back],
                 )]
             };
-            let b3 = SelectedBlock {
-                id: SelectedBlockId(3),
-                origin: SelectedBlockOrigin::EdgeTransfer {
-                    edge: EdgeId::new(2).unwrap(),
-                    target: BlockId::new(2).unwrap(),
+            let b3 = make_block(
+                SelectedBlockId(3),
+                SelectedBlockOrigin::EdgeTransfer {
+                    edge: eid(2),
+                    target: bid(2),
                 },
-                instructions: back_instructions,
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(
+                back_instructions,
+                jump_term(
+                    make_inst(
                         8,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
                         &[],
                     ),
-                    successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::EdgeTransferContinuation,
-                        psi_edge: Some(EdgeId::new(2).unwrap()),
-                        block: SelectedBlockId(2),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: if unchanged_back_edge {
-                                    ValueId::new(2).unwrap()
-                                } else {
-                                    ValueId::new(5).unwrap()
-                                },
-                                parameter: ValueId::new(2).unwrap(),
-                                scalar_type: unsigned(64),
-                            },
-                            transport: SelectedValueTransport::Registers {
-                                argument: v_back,
-                                parameter: v_param,
-                            },
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            };
-            let b4 = SelectedBlock {
-                id: SelectedBlockId(4),
-                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                instructions: Vec::new(),
-                terminator: SelectedTerminator::Return {
-                    instruction: make_inst(
+                    succ_of(
+                        SelectedSuccessorRole::EdgeTransferContinuation,
+                        Some(eid(2)),
+                        SelectedBlockId(2),
+                        bid(2),
+                        vec![reg_binding(
+                            if unchanged_back_edge { vid(2) } else { vid(5) },
+                            vid(2),
+                            unsigned(64),
+                            v_back,
+                            v_param,
+                        )],
+                    ),
+                ),
+            );
+            let b4 = make_block(
+                SelectedBlockId(4),
+                SelectedBlockOrigin::Source(bid(3)),
+                Vec::new(),
+                ret_term(
+                    make_inst(
                         9,
                         SelectedInstructionKind::ReturnUnit,
                         environment.constraint(keys.return_unit).unwrap(),
                         &[],
                     ),
-                    psi_return_edge: EdgeId::new(4).unwrap(),
-                },
-            };
+                    eid(4),
+                ),
+            );
             let virtual_registers = vec![
-                VirtualRegister {
-                    id: v_init,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(0),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_init_copy,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(2),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_param,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::BlockParameter {
-                        source_value: ValueId::new(2).unwrap(),
-                        block: SelectedBlockId(2),
-                        parameter_index: 0,
-                    },
-                    definition_site: Some(ValueDefinitionSite::BlockParameter {
-                        block: BlockId::new(2).unwrap(),
-                        position: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_use,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(4),
-                        source_value: ValueId::new(3).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(2).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_snap,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(6),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::BlockParameter {
-                        block: BlockId::new(2).unwrap(),
-                        position: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_back,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(7),
-                        source_value: if unchanged_back_edge {
-                            ValueId::new(2).unwrap()
-                        } else {
-                            ValueId::new(5).unwrap()
-                        },
-                    },
-                    definition_site: if unchanged_back_edge {
-                        Some(ValueDefinitionSite::BlockParameter {
-                            block: BlockId::new(2).unwrap(),
-                            position: 0,
-                        })
+                vreg_of(
+                    v_init,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(0), vid(1)),
+                    node_site(bid(1), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_init_copy,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(2), vid(1)),
+                    node_site(bid(1), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_param,
+                    unsigned(64),
+                    gpr_class,
+                    orig_param(vid(2), SelectedBlockId(2), 0),
+                    param_site(bid(2), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_use,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(4), vid(3)),
+                    node_site(bid(2), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_snap,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(6), vid(2)),
+                    param_site(bid(2), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_back,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(
+                        SelectedInstructionId(7),
+                        if unchanged_back_edge { vid(2) } else { vid(5) },
+                    ),
+                    if unchanged_back_edge {
+                        param_site(bid(2), 0)
                     } else {
-                        Some(ValueDefinitionSite::Node {
-                            block: BlockId::new(2).unwrap(),
-                            node: 1,
-                        })
+                        node_site(bid(2), 1)
                     },
-                    entry_fixed_view: None,
-                },
+                    None,
+                ),
             ];
             let function = SelectedFunction {
-                contracts: Arc::new(SelectedFunctionContracts {
-                    structural_block_parameters: Vec::new(),
-                    machine: MachineId::new(1).unwrap(),
-                    attachment: None,
-                    provenance: Default::default(),
-                    structural: None,
-                    local_storage_slots: Vec::new(),
-                    outgoing_arguments: Vec::new(),
-                    calls: Vec::new(),
-                    normalized_foreign_calls: Vec::new(),
-                    memory_accesses: Vec::new(),
-                    boundary_settlements: Vec::new(),
+                contracts: fn_contracts(
+                    MachineId::new(1).unwrap(),
+                    Vec::new(),
                     virtual_registers,
-                }),
+                    Vec::new(),
+                ),
                 entry_block: SelectedBlockId(0),
                 blocks: vec![b0, b1, b2, b3, b4].into(),
             };
@@ -3930,15 +3683,8 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
         // Positive: unchanged back-edge (`v_param -> v_snap -> v_back -> v_param`) elides
         // the reload+copy+store on B3 while keeping the pre-header store on B1 and reload on B2.
         let unchanged = build_loop(true);
-        let spilled = spill_selected_runtime_value(
-            &unchanged,
-            0,
-            v_param,
-            &environment,
-            budget(),
-            &dominance(&unchanged),
-        )
-        .expect("unchanged back-edge block parameter spill succeeds");
+        let spilled = run_spill(&unchanged, v_param, &environment)
+            .expect("unchanged back-edge block parameter spill succeeds");
         assign(&environment, &spilled).expect("allocation succeeds after back-edge spill elision");
 
         let func = &spilled.transformed().functions[0];
@@ -3968,15 +3714,8 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
 
         // Negative twin: a back-edge passing a new value still emits a Store64 on B3.
         let modified = build_loop(false);
-        let spilled_mod = spill_selected_runtime_value(
-            &modified,
-            0,
-            v_param,
-            &environment,
-            budget(),
-            &dominance(&modified),
-        )
-        .expect("modified back-edge block parameter spill succeeds");
+        let spilled_mod = run_spill(&modified, v_param, &environment)
+            .expect("modified back-edge block parameter spill succeeds");
         assign(&environment, &spilled_mod).expect("allocation succeeds on modified back-edge");
         let mod_func = &spilled_mod.transformed().functions[0];
         assert!(
@@ -3993,10 +3732,10 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
         let mut branched = build_loop(true);
         let entry = &mut Arc::make_mut(&mut branched.plan).functions[0].blocks[0];
         let SelectedTerminator::Jump { successor, .. } = &entry.terminator else {
-            unreachable!();
+            panic!("expected Jump terminator");
         };
         let mut direct = successor.clone();
-        direct.psi_edge = Some(EdgeId::new(5).unwrap());
+        direct.psi_edge = Some(eid(5));
         direct.block = SelectedBlockId(2);
         direct.bindings[0].transport = SelectedValueTransport::Registers {
             argument: v_init,
@@ -4008,16 +3747,16 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
             cmp_row,
             &[v_init],
         ));
-        entry.terminator = SelectedTerminator::ConditionalBranchZero {
-            instruction: make_inst(
+        entry.terminator = br_zero_term(
+            make_inst(
                 1,
                 SelectedInstructionKind::ConditionalBranchZero,
                 br_row,
                 &[],
             ),
-            when_zero: direct,
-            when_nonzero: successor.clone(),
-        };
+            direct,
+            successor.clone(),
+        );
         let spill = |program: &SelectedProgram| {
             spill_selected_runtime_value(
                 program,
@@ -4046,7 +3785,7 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
         let entry = &mut Arc::make_mut(&mut branched.plan).functions[0].blocks[0];
         let SelectedTerminator::ConditionalBranchZero { when_zero, .. } = &mut entry.terminator
         else {
-            unreachable!();
+            panic!("expected ConditionalBranchZero terminator");
         };
         when_zero.bindings[0].transport = SelectedValueTransport::Unused;
         assert!(matches!(
@@ -4085,13 +3824,7 @@ fn x86_frame_address_alignment_1_rematerializes_across_live_flags_while_overalig
             keys.frame_address.unwrap(),
             &[0],
         );
-        body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(42),
-            },
-            keys.materialize_i64,
-            &[1],
-        );
+        body.push(mat_u64(42), keys.materialize_i64, &[1]);
         body.push(
             SelectedInstructionKind::CompareI64Immediate {
                 immediate: IntegerValue::Unsigned(0),
@@ -4113,29 +3846,27 @@ fn x86_frame_address_alignment_1_rematerializes_across_live_flags_while_overalig
             &[2],
         );
         let registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::AbiTransport {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::AbiTransport {
                     instruction: fa_id,
                     place,
                     byte_offset: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
             scratch(1, gpr_class, unsigned(64)),
             scratch(2, gpr_class, unsigned(64)),
         ];
-        let accesses = vec![SelectedMemoryAccess {
-            instruction: fa_id,
-            origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
+        let accesses = vec![mem_access(
+            fa_id,
+            SelectedMemoryAccessRole::AddressLocal { slot },
+            SelectedMemoryAccessOrigin::Block(bid(1)),
             place,
-            byte_offset: 0,
-            byte_count: 8,
-            role: SelectedMemoryAccessRole::AddressLocal { slot },
-        }];
+            0,
+            8,
+        )];
         program(
             &environment,
             vec![SelectedLocalStorageSlot {
@@ -4153,30 +3884,14 @@ fn x86_frame_address_alignment_1_rematerializes_across_live_flags_while_overalig
     // Positive: alignment <= 16 encodes as `lea` (`alignment_bytes == 1`) without clobbering RFLAGS.
     let aligned_8 = build(8);
     assert!(
-        rematerialize_selected_runtime_value(
-            &aligned_8,
-            0,
-            VirtualRegisterId(0),
-            &environment,
-            budget(),
-            &dominance(&aligned_8),
-        )
-        .is_ok(),
+        run_remat(&aligned_8, VirtualRegisterId(0), &environment).is_ok(),
         "alignment <= 16 FrameAddress on x86_64 must rematerialize across live RFLAGS"
     );
 
     // Negative twin: alignment > 16 emits alignment arithmetic that clobbers RFLAGS, so it rejects.
     let overaligned_32 = build(32);
     assert_eq!(
-        rematerialize_selected_runtime_value(
-            &overaligned_32,
-            0,
-            VirtualRegisterId(0),
-            &environment,
-            budget(),
-            &dominance(&overaligned_32),
-        )
-        .err(),
+        run_remat(&overaligned_32, VirtualRegisterId(0), &environment).err(),
         Some(RuntimeRematerializationError::UnsupportedUse)
     );
 }
@@ -4204,10 +3919,7 @@ fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
         };
         let store = body.push(direct_store, keys.store64.unwrap(), &[1, 2]);
         let output = |id, instruction| VirtualRegister {
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction,
-                operand: 1,
-            },
+            origin: orig_scratch(instruction, 1),
             ..scratch(id, class, unsigned(64))
         };
         let transport = |instruction| VirtualRegisterOrigin::AbiTransport {
@@ -4231,12 +3943,7 @@ fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
         }
         let mut selected = program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: slot,
-                byte_size: 8,
-                alignment: 8,
-                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-            }],
+            vec![make_slot(slot, 8, 8)],
             registers,
             body,
             Vec::new(),
@@ -4260,15 +3967,7 @@ fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
                 published_service_ceiling: Vec::new(),
             });
         selected_instructions::verify_selected_function_invariants(function).unwrap();
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            pointer,
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .unwrap();
+        let spilled = run_spill(&selected, pointer, &environment).unwrap();
         let result = &spilled.transformed().functions[0];
         selected_instructions::verify_selected_function_invariants(result).unwrap();
         let instructions = &result.blocks[0].instructions;
@@ -4324,7 +4023,7 @@ fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
                 scalar_type: unsigned(64),
                 class,
                 origin: VirtualRegisterOrigin::EntryParameter {
-                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    source_value: vid(1),
                     parameter_index: 0,
                 },
                 definition_site: Some(
@@ -4333,17 +4032,11 @@ fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
                 entry_fixed_view: None,
             },
             VirtualRegister {
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: copy,
-                    operand: 1,
-                },
+                origin: orig_scratch(copy, 1),
                 ..scratch(1, class, unsigned(64))
             },
             VirtualRegister {
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: store,
-                    operand: 1,
-                },
+                origin: orig_scratch(store, 1),
                 ..scratch(2, class, unsigned(64))
             },
             // When `anchor_to_copy` is true, this surviving entry_fixed_view AbiTransport
@@ -4358,36 +4051,20 @@ fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
                 ..scratch(3, class, unsigned(64))
             },
             VirtualRegister {
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: use_other,
-                    operand: 1,
-                },
+                origin: orig_scratch(use_other, 1),
                 ..scratch(4, class, unsigned(64))
             },
         ];
         let selected = program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: slot,
-                byte_size: 8,
-                alignment: 8,
-                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-            }],
+            vec![make_slot(slot, 8, 8)],
             registers,
             body,
             Vec::new(),
         );
         selected_instructions::verify_selected_function_invariants(&selected.plan.functions[0])
             .unwrap();
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            victim,
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .unwrap();
+        let spilled = run_spill(&selected, victim, &environment).unwrap();
         let result = &spilled.transformed().functions[0];
         selected_instructions::verify_selected_function_invariants(result).unwrap();
         assert_eq!(
@@ -4404,15 +4081,12 @@ fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
 
 #[test]
 fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_origins() {
-    use operation_evidence::provenance::ValueDefinitionSite;
     use selected_instructions::{
-        FrameStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
-        SelectedFunctionContracts, SelectedInstruction, SelectedInstructionKind,
-        SelectedInstructionProvenance, SelectedOperand, SelectedSuccessor, SelectedSuccessorRole,
-        SelectedTerminator, SelectedValueBinding, SelectedValueTransport,
+        FrameStorageSlotId, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
+        SelectedInstruction, SelectedInstructionKind, SelectedInstructionProvenance,
+        SelectedOperand, SelectedSuccessorRole, SelectedValueTransport,
     };
-    use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
-    use target_vocabulary::ValueBinding;
+    use semantic_vocabulary::MachineId;
 
     let environment = environment();
     let keys = environment.selected_keys();
@@ -4472,10 +4146,10 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
     // Block 0: entry block with Direction B load+copy chain feeding v_param.
     // `v_other_b` (entry_fixed_view AbiTransport) anchors to inst 0 (Load64Frame).
     // `v_other_self` (entry_fixed_view AbiTransport) anchors to inst 5 (pure_self_copy_chain CopyI64).
-    let b0 = SelectedBlock {
-        id: SelectedBlockId(0),
-        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-        instructions: vec![
+    let b0 = make_block(
+        SelectedBlockId(0),
+        SelectedBlockOrigin::Source(bid(1)),
+        vec![
             make_inst(
                 0,
                 SelectedInstructionKind::Load64Frame {
@@ -4498,34 +4172,26 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
                 &[v_init_src, v_init_src],
             ),
         ],
-        terminator: SelectedTerminator::Jump {
-            instruction: make_inst(2, SelectedInstructionKind::Jump, jump_row, &[]),
-            successor: SelectedSuccessor {
-                role: SelectedSuccessorRole::Semantic,
-                psi_edge: Some(EdgeId::new(1).unwrap()),
-                block: SelectedBlockId(1),
-                source_target: BlockId::new(2).unwrap(),
-                bindings: vec![SelectedValueBinding {
-                    semantic: ValueBinding {
-                        argument: ValueId::new(1).unwrap(),
-                        parameter: ValueId::new(2).unwrap(),
-                        scalar_type: unsigned(64),
-                    },
-                    transport: SelectedValueTransport::Registers {
-                        argument: v_entry_arg,
-                        parameter: v_param,
-                    },
-                }],
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-        },
-    };
-    let b1 = SelectedBlock {
-        id: SelectedBlockId(1),
-        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-        instructions: vec![
+        jump_term(
+            make_inst(2, SelectedInstructionKind::Jump, jump_row, &[]),
+            sem_succ(
+                Some(eid(1)),
+                SelectedBlockId(1),
+                bid(2),
+                vec![reg_binding(
+                    vid(1),
+                    vid(2),
+                    unsigned(64),
+                    v_entry_arg,
+                    v_param,
+                )],
+            ),
+        ),
+    );
+    let b1 = make_block(
+        SelectedBlockId(1),
+        SelectedBlockOrigin::Source(bid(2)),
+        vec![
             make_inst(
                 3,
                 SelectedInstructionKind::CopyI64,
@@ -4539,50 +4205,37 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
                 &[v_use],
             ),
         ],
-        terminator: SelectedTerminator::ConditionalBranchZero {
-            instruction: make_inst(
+        br_zero_term(
+            make_inst(
                 11,
                 SelectedInstructionKind::ConditionalBranchZero,
                 br_row,
                 &[],
             ),
-            when_zero: SelectedSuccessor {
-                role: SelectedSuccessorRole::Semantic,
-                psi_edge: Some(EdgeId::new(3).unwrap()),
-                block: SelectedBlockId(3),
-                source_target: BlockId::new(3).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-            when_nonzero: SelectedSuccessor {
-                role: SelectedSuccessorRole::Semantic,
-                psi_edge: Some(EdgeId::new(2).unwrap()),
-                block: SelectedBlockId(2),
-                source_target: BlockId::new(2).unwrap(),
-                bindings: vec![SelectedValueBinding {
-                    semantic: ValueBinding {
-                        argument: ValueId::new(2).unwrap(),
-                        parameter: ValueId::new(2).unwrap(),
+            sem_succ(Some(eid(3)), SelectedBlockId(3), bid(3), Vec::new()),
+            sem_succ(
+                Some(eid(2)),
+                SelectedBlockId(2),
+                bid(2),
+                vec![val_binding(
+                    ValueBinding {
+                        argument: vid(2),
+                        parameter: vid(2),
                         scalar_type: unsigned(64),
                     },
-                    transport: SelectedValueTransport::Unused,
-                }],
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-        },
-    };
+                    SelectedValueTransport::Unused,
+                )],
+            ),
+        ),
+    );
     // Back-edge transfer block containing a pure_self_copy_chain (inst 5 -> inst 6).
-    let b2 = SelectedBlock {
-        id: SelectedBlockId(2),
-        origin: SelectedBlockOrigin::EdgeTransfer {
-            edge: EdgeId::new(2).unwrap(),
-            target: BlockId::new(2).unwrap(),
+    let b2 = make_block(
+        SelectedBlockId(2),
+        SelectedBlockOrigin::EdgeTransfer {
+            edge: eid(2),
+            target: bid(2),
         },
-        instructions: vec![
+        vec![
             make_inst(
                 5,
                 SelectedInstructionKind::CopyI64,
@@ -4596,34 +4249,21 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
                 &[v_snap, v_back],
             ),
         ],
-        terminator: SelectedTerminator::Jump {
-            instruction: make_inst(7, SelectedInstructionKind::Jump, jump_row, &[]),
-            successor: SelectedSuccessor {
-                role: SelectedSuccessorRole::EdgeTransferContinuation,
-                psi_edge: Some(EdgeId::new(2).unwrap()),
-                block: SelectedBlockId(1),
-                source_target: BlockId::new(2).unwrap(),
-                bindings: vec![SelectedValueBinding {
-                    semantic: ValueBinding {
-                        argument: ValueId::new(2).unwrap(),
-                        parameter: ValueId::new(2).unwrap(),
-                        scalar_type: unsigned(64),
-                    },
-                    transport: SelectedValueTransport::Registers {
-                        argument: v_back,
-                        parameter: v_param,
-                    },
-                }],
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-        },
-    };
-    let b3 = SelectedBlock {
-        id: SelectedBlockId(3),
-        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-        instructions: vec![
+        jump_term(
+            make_inst(7, SelectedInstructionKind::Jump, jump_row, &[]),
+            succ_of(
+                SelectedSuccessorRole::EdgeTransferContinuation,
+                Some(eid(2)),
+                SelectedBlockId(1),
+                bid(2),
+                vec![reg_binding(vid(2), vid(2), unsigned(64), v_back, v_param)],
+            ),
+        ),
+    );
+    let b3 = make_block(
+        SelectedBlockId(3),
+        SelectedBlockOrigin::Source(bid(3)),
+        vec![
             make_inst(
                 8,
                 SelectedInstructionKind::CopyI64,
@@ -4637,162 +4277,111 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
                 &[v_other_self, v_sink_self],
             ),
         ],
-        terminator: SelectedTerminator::Return {
-            instruction: make_inst(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
-            psi_return_edge: EdgeId::new(4).unwrap(),
-        },
-    };
+        ret_term(
+            make_inst(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+            eid(4),
+        ),
+    );
     let contracts = SelectedFunctionContracts {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: target_vocabulary::TerminalPsiProvenance::default(),
         structural: None,
         structural_block_parameters: Vec::new(),
-        local_storage_slots: vec![SelectedLocalStorageSlot {
-            id: slot_reuse,
-            byte_size: 8,
-            alignment: 8,
-            reason: selected_instructions::StackSlotReason::for_test_slot(slot_reuse),
-        }],
+        local_storage_slots: vec![make_slot(slot_reuse, 8, 8)],
         outgoing_arguments: Vec::new(),
         calls: Vec::new(),
         normalized_foreign_calls: Vec::new(),
         memory_accesses: Vec::new(),
         boundary_settlements: Vec::new(),
         virtual_registers: vec![
-            VirtualRegister {
-                id: v_entry_load,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-                definition_site: Some(ValueDefinitionSite::Node {
-                    block: BlockId::new(1).unwrap(),
-                    node: 0,
-                }),
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: v_entry_arg,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(1),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-                definition_site: Some(ValueDefinitionSite::Node {
-                    block: BlockId::new(1).unwrap(),
-                    node: 1,
-                }),
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: v_param,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::BlockParameter {
-                    block: SelectedBlockId(1),
-                    parameter_index: 0,
-                    source_value: ValueId::new(2).unwrap(),
-                },
-                definition_site: Some(ValueDefinitionSite::BlockParameter {
-                    block: BlockId::new(2).unwrap(),
-                    position: 0,
-                }),
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: v_use,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(3),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: v_snap,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(5),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: v_back,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(6),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: v_other_b,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::AbiTransport {
+            vreg_of(
+                v_entry_load,
+                unsigned(64),
+                gpr_class,
+                orig_res(SelectedInstructionId(0), vid(1)),
+                node_site(bid(1), 0),
+                None,
+            ),
+            vreg_of(
+                v_entry_arg,
+                unsigned(64),
+                gpr_class,
+                orig_res(SelectedInstructionId(1), vid(1)),
+                node_site(bid(1), 1),
+                None,
+            ),
+            vreg_of(
+                v_param,
+                unsigned(64),
+                gpr_class,
+                orig_param(vid(2), SelectedBlockId(1), 0),
+                param_site(bid(2), 0),
+                None,
+            ),
+            vreg_plain(
+                v_use,
+                unsigned(64),
+                gpr_class,
+                orig_res(SelectedInstructionId(3), vid(3)),
+            ),
+            vreg_plain(
+                v_snap,
+                unsigned(64),
+                gpr_class,
+                orig_res(SelectedInstructionId(5), vid(2)),
+            ),
+            vreg_plain(
+                v_back,
+                unsigned(64),
+                gpr_class,
+                orig_res(SelectedInstructionId(6), vid(2)),
+            ),
+            vreg_of(
+                v_other_b,
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::AbiTransport {
                     instruction: SelectedInstructionId(0),
                     place,
                     byte_offset: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: Some(view_b),
-            },
-            VirtualRegister {
-                id: v_other_self,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::AbiTransport {
+                None,
+                Some(view_b),
+            ),
+            vreg_of(
+                v_other_self,
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::AbiTransport {
                     instruction: SelectedInstructionId(5),
                     place,
                     byte_offset: 8,
                 },
-                definition_site: None,
-                entry_fixed_view: Some(view_self),
-            },
-            VirtualRegister {
-                id: v_sink_b,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(8),
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: v_sink_self,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: SelectedInstructionId(9),
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: v_init_src,
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::EntryParameter {
-                    source_value: ValueId::new(1).unwrap(),
+                None,
+                Some(view_self),
+            ),
+            vreg_plain(
+                v_sink_b,
+                unsigned(64),
+                gpr_class,
+                orig_scratch(SelectedInstructionId(8), 1),
+            ),
+            vreg_plain(
+                v_sink_self,
+                unsigned(64),
+                gpr_class,
+                orig_scratch(SelectedInstructionId(9), 1),
+            ),
+            vreg_plain(
+                v_init_src,
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: vid(1),
                     parameter_index: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
         ],
     };
     let function = selected_instructions::SelectedFunction {
@@ -4811,15 +4400,7 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
         optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([9; 32]),
     };
 
-    let spilled = spill_selected_runtime_value(
-        &selected,
-        0,
-        v_param,
-        &environment,
-        budget(),
-        &dominance(&selected),
-    )
-    .unwrap();
+    let spilled = run_spill(&selected, v_param, &environment).unwrap();
     let result = &spilled.transformed().functions[0];
     selected_instructions::verify_selected_function_invariants(result).unwrap();
     assert!(
@@ -4841,14 +4422,12 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
 
 #[test]
 fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
-    use operation_evidence::provenance::ValueDefinitionSite;
     use register_model::RegisterInstructionConstraint;
     use selected_instructions::{
-        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedLocalStorageSlot,
-        SelectedOperand, SelectedSuccessorRole, SelectedValueBinding, SelectedValueTransport,
+        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedOperand, SelectedSuccessorRole,
+        SelectedValueTransport,
     };
-    use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
-    use target_vocabulary::ValueBinding;
+    use semantic_vocabulary::MachineId;
 
     for target in [NativeTarget::macos_x64(), NativeTarget::macos_arm64()] {
         let environment =
@@ -4910,10 +4489,10 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
         };
 
         let build = |overlap_target_after_def: bool| -> SelectedProgram {
-            let b0 = SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: vec![
+            let b0 = make_block(
+                SelectedBlockId(0),
+                SelectedBlockOrigin::Source(bid(1)),
+                vec![
                     make_inst(
                         0,
                         SelectedInstructionKind::MaterializeI64 {
@@ -4932,25 +4511,16 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                         &[v_target_owner, v_init_scratch],
                     ),
                 ],
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(
+                jump_term(
+                    make_inst(
                         2,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
                         &[],
                     ),
-                    successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        block: SelectedBlockId(1),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            };
+                    sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
+                ),
+            );
             let mut b1_insts = vec![
                 make_inst(
                     3,
@@ -4994,46 +4564,28 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                     &[v_read],
                 ));
             }
-            let b1 = SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: b1_insts,
-                terminator: SelectedTerminator::ConditionalBranchZero {
-                    instruction: make_inst(
+            let b1 = make_block(
+                SelectedBlockId(1),
+                SelectedBlockOrigin::Source(bid(2)),
+                b1_insts,
+                br_zero_term(
+                    make_inst(
                         7,
                         SelectedInstructionKind::ConditionalBranchZero,
                         br_row,
                         &[],
                     ),
-                    when_zero: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(3).unwrap()),
-                        block: SelectedBlockId(3),
-                        source_target: BlockId::new(3).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                    when_nonzero: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(2).unwrap()),
-                        block: SelectedBlockId(2),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
+                    sem_succ(Some(eid(3)), SelectedBlockId(3), bid(3), Vec::new()),
+                    sem_succ(Some(eid(2)), SelectedBlockId(2), bid(2), Vec::new()),
+                ),
+            );
+            let b2 = make_block(
+                SelectedBlockId(2),
+                SelectedBlockOrigin::EdgeTransfer {
+                    edge: eid(2),
+                    target: bid(2),
                 },
-            };
-            let b2 = SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::EdgeTransfer {
-                    edge: EdgeId::new(2).unwrap(),
-                    target: BlockId::new(2).unwrap(),
-                },
-                instructions: vec![make_inst(
+                vec![make_inst(
                     8,
                     SelectedInstructionKind::Store64 {
                         slot: FrameStorageSlotId::Local(slot_target),
@@ -5042,186 +4594,114 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                     store64_row,
                     &[v_next, v_back_scratch],
                 )],
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(
+                jump_term(
+                    make_inst(
                         9,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
                         &[],
                     ),
-                    successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::EdgeTransferContinuation,
-                        psi_edge: Some(EdgeId::new(2).unwrap()),
-                        block: SelectedBlockId(1),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: ValueId::new(2).unwrap(),
-                                parameter: ValueId::new(2).unwrap(),
+                    succ_of(
+                        SelectedSuccessorRole::EdgeTransferContinuation,
+                        Some(eid(2)),
+                        SelectedBlockId(1),
+                        bid(2),
+                        vec![val_binding(
+                            ValueBinding {
+                                argument: vid(2),
+                                parameter: vid(2),
                                 scalar_type: unsigned(64),
                             },
-                            transport: SelectedValueTransport::Unused,
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            };
-            let b3 = SelectedBlock {
-                id: SelectedBlockId(3),
-                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                instructions: Vec::new(),
-                terminator: SelectedTerminator::Return {
-                    instruction: make_inst(
+                            SelectedValueTransport::Unused,
+                        )],
+                    ),
+                ),
+            );
+            let b3 = make_block(
+                SelectedBlockId(3),
+                SelectedBlockOrigin::Source(bid(3)),
+                Vec::new(),
+                ret_term(
+                    make_inst(
                         10,
                         SelectedInstructionKind::ReturnUnit,
                         environment.constraint(keys.return_unit).unwrap(),
                         &[],
                     ),
-                    psi_return_edge: EdgeId::new(4).unwrap(),
-                },
-            };
+                    eid(4),
+                ),
+            );
             let mut virtual_registers = vec![
-                VirtualRegister {
-                    id: v_other_owner,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(99),
-                        operand: 0,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_target_owner,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(0),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_next,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(4),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(2).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_read,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(3),
-                        source_value: ValueId::new(3).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(2).unwrap(),
-                        node: 1,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_init_scratch,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(1),
-                        operand: 1,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_back_scratch,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(8),
-                        operand: 1,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
+                vreg_plain(
+                    v_other_owner,
+                    unsigned(64),
+                    gpr_class,
+                    orig_scratch(SelectedInstructionId(99), 0),
+                ),
+                vreg_of(
+                    v_target_owner,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(0), vid(1)),
+                    node_site(bid(1), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_next,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(4), vid(2)),
+                    node_site(bid(2), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_read,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(3), vid(3)),
+                    node_site(bid(2), 1),
+                    None,
+                ),
+                vreg_plain(
+                    v_init_scratch,
+                    unsigned(64),
+                    gpr_class,
+                    orig_scratch(SelectedInstructionId(1), 1),
+                ),
+                vreg_plain(
+                    v_back_scratch,
+                    unsigned(64),
+                    gpr_class,
+                    orig_scratch(SelectedInstructionId(8), 1),
+                ),
             ];
             if overlap_target_after_def {
-                virtual_registers.push(VirtualRegister {
-                    id: v_late_read,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(5),
-                        source_value: ValueId::new(4).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(2).unwrap(),
-                        node: 2,
-                    }),
-                    entry_fixed_view: None,
-                });
+                virtual_registers.push(vreg_of(
+                    v_late_read,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(5), vid(4)),
+                    node_site(bid(2), 2),
+                    None,
+                ));
             }
             let function = SelectedFunction {
-                contracts: Arc::new(SelectedFunctionContracts {
-                    structural_block_parameters: Vec::new(),
-                    machine: MachineId::new(1).unwrap(),
-                    attachment: None,
-                    provenance: Default::default(),
-                    structural: None,
-                    local_storage_slots: vec![
-                        SelectedLocalStorageSlot {
-                            id: slot_other,
-                            byte_size: 8,
-                            alignment: 8,
-                            reason: selected_instructions::StackSlotReason::for_test_slot(
-                                slot_other,
-                            ),
-                        },
-                        SelectedLocalStorageSlot {
-                            id: slot_target,
-                            byte_size: 8,
-                            alignment: 8,
-                            reason: selected_instructions::StackSlotReason::for_test_slot(
-                                slot_target,
-                            ),
-                        },
-                    ],
-                    outgoing_arguments: Vec::new(),
-                    calls: Vec::new(),
-                    normalized_foreign_calls: Vec::new(),
-                    memory_accesses: Vec::new(),
-                    boundary_settlements: Vec::new(),
+                contracts: fn_contracts(
+                    MachineId::new(1).unwrap(),
+                    vec![make_slot(slot_other, 8, 8), make_slot(slot_target, 8, 8)],
                     virtual_registers,
-                }),
+                    Vec::new(),
+                ),
                 entry_block: SelectedBlockId(0),
                 blocks: vec![b0, b1, b2, b3].into(),
             };
             SelectedProgram {
-                plan: Arc::new(SelectedInstructionPlan {
-                    contracts: Default::default(),
-                    psi: TerminalPsiIdentity {
-                        vocabulary_marker: VocabularyMarker::CURRENT,
-                        program_fingerprint: SemanticFingerprint::from_bytes([8; 32]),
-                    },
-                    work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-                    target: environment.target(),
-                    entry: MachineId::new(1).unwrap(),
-                    functions: vec![function].into(),
-                }),
+                plan: plan_of(
+                    environment.target(),
+                    MachineId::new(1).unwrap(),
+                    vec![function],
+                    8,
+                ),
                 optimization_unit: OptimizationUnitIdentity::from_bytes([4; 32]),
                 work_schedule: WorkScheduleIdentity::new(1).unwrap(),
             }
@@ -5231,15 +4711,8 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
         // coalesces into `slot_target` (preferring it over `slot_other`) and
         // elides the redundant reload+Store64 on back-edge B2.
         let disjoint = build(false);
-        let coalesced = spill_selected_runtime_value(
-            &disjoint,
-            0,
-            v_next,
-            &environment,
-            budget(),
-            &dominance(&disjoint),
-        )
-        .expect("coalesced spill succeeds");
+        let coalesced =
+            run_spill(&disjoint, v_next, &environment).expect("coalesced spill succeeds");
         assign(&environment, &coalesced).expect("allocation succeeds after same-slot elision");
         let f = &coalesced.transformed().functions[0];
         assert_eq!(
@@ -5267,15 +4740,8 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
         // prevents coalescing into `slot_target`, so `v_next` uses `slot_other`
         // and B2 keeps its reload + Store64(slot_target).
         let overlapping = build(true);
-        let separate = spill_selected_runtime_value(
-            &overlapping,
-            0,
-            v_next,
-            &environment,
-            budget(),
-            &dominance(&overlapping),
-        )
-        .expect("overlapping spill falls back to slot_other");
+        let separate = run_spill(&overlapping, v_next, &environment)
+            .expect("overlapping spill falls back to slot_other");
         assign(&environment, &separate).expect("allocation succeeds on overlapping fallback");
         let f_sep = &separate.transformed().functions[0];
         assert!(
@@ -5303,14 +4769,12 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
 
 #[test]
 fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
-    use operation_evidence::provenance::ValueDefinitionSite;
     use register_model::RegisterInstructionConstraint;
     use selected_instructions::{
-        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedLocalStorageSlot,
-        SelectedOperand, SelectedSuccessorRole, SelectedValueBinding, SelectedValueTransport,
+        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedOperand, SelectedSuccessorRole,
+        SelectedValueTransport,
     };
-    use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
-    use target_vocabulary::ValueBinding;
+    use semantic_vocabulary::MachineId;
 
     for target in [NativeTarget::macos_x64(), NativeTarget::macos_arm64()] {
         let environment =
@@ -5372,10 +4836,10 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
         let slot_back = LocalStorageSlotId::Spill { register: v_next };
 
         let build = |overlap_back_slot: bool| -> SelectedProgram {
-            let b0 = SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: vec![
+            let b0 = make_block(
+                SelectedBlockId(0),
+                SelectedBlockOrigin::Source(bid(1)),
+                vec![
                     make_inst(
                         0,
                         SelectedInstructionKind::MaterializeI64 {
@@ -5394,39 +4858,35 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                         &[v_init, v_entry_scratch],
                     ),
                 ],
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(
+                jump_term(
+                    make_inst(
                         17,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
                         &[],
                     ),
-                    successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        block: SelectedBlockId(1),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: ValueId::new(1).unwrap(),
-                                parameter: ValueId::new(3).unwrap(),
+                    sem_succ(
+                        Some(eid(1)),
+                        SelectedBlockId(1),
+                        bid(2),
+                        vec![val_binding(
+                            ValueBinding {
+                                argument: vid(1),
+                                parameter: vid(3),
                                 scalar_type: unsigned(64),
                             },
-                            transport: SelectedValueTransport::Unused,
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
+                            SelectedValueTransport::Unused,
+                        )],
+                    ),
+                ),
+            );
+            let b1 = make_block(
+                SelectedBlockId(1),
+                SelectedBlockOrigin::EdgeTransfer {
+                    edge: eid(1),
+                    target: bid(2),
                 },
-            };
-            let b1 = SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::EdgeTransfer {
-                    edge: EdgeId::new(1).unwrap(),
-                    target: BlockId::new(2).unwrap(),
-                },
-                instructions: vec![
+                vec![
                     make_inst(
                         2,
                         SelectedInstructionKind::Load64Frame {
@@ -5449,35 +4909,28 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                         &[v_entry_snap, v_entry_arg],
                     ),
                 ],
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(
+                jump_term(
+                    make_inst(
                         5,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
                         &[],
                     ),
-                    successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::EdgeTransferContinuation,
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        block: SelectedBlockId(2),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: ValueId::new(1).unwrap(),
-                                parameter: ValueId::new(3).unwrap(),
-                                scalar_type: unsigned(64),
-                            },
-                            transport: SelectedValueTransport::Registers {
-                                argument: v_entry_arg,
-                                parameter: v_param,
-                            },
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            };
+                    succ_of(
+                        SelectedSuccessorRole::EdgeTransferContinuation,
+                        Some(eid(1)),
+                        SelectedBlockId(2),
+                        bid(2),
+                        vec![reg_binding(
+                            vid(1),
+                            vid(3),
+                            unsigned(64),
+                            v_entry_arg,
+                            v_param,
+                        )],
+                    ),
+                ),
+            );
             let mut b2_insts = Vec::new();
             if !overlap_back_slot {
                 b2_insts.push(make_inst(
@@ -5520,53 +4973,40 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                     &[v_conflict_use],
                 ));
             }
-            let b2 = SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: b2_insts,
-                terminator: SelectedTerminator::ConditionalBranchZero {
-                    instruction: make_inst(
+            let b2 = make_block(
+                SelectedBlockId(2),
+                SelectedBlockOrigin::Source(bid(2)),
+                b2_insts,
+                br_zero_term(
+                    make_inst(
                         11,
                         SelectedInstructionKind::ConditionalBranchZero,
                         br_row,
                         &[],
                     ),
-                    when_zero: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(2).unwrap()),
-                        block: SelectedBlockId(4),
-                        source_target: BlockId::new(3).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                    when_nonzero: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(3).unwrap()),
-                        block: SelectedBlockId(3),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: ValueId::new(2).unwrap(),
-                                parameter: ValueId::new(3).unwrap(),
+                    sem_succ(Some(eid(2)), SelectedBlockId(4), bid(3), Vec::new()),
+                    sem_succ(
+                        Some(eid(3)),
+                        SelectedBlockId(3),
+                        bid(2),
+                        vec![val_binding(
+                            ValueBinding {
+                                argument: vid(2),
+                                parameter: vid(3),
                                 scalar_type: unsigned(64),
                             },
-                            transport: SelectedValueTransport::Unused,
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
+                            SelectedValueTransport::Unused,
+                        )],
+                    ),
+                ),
+            );
+            let b3 = make_block(
+                SelectedBlockId(3),
+                SelectedBlockOrigin::EdgeTransfer {
+                    edge: eid(3),
+                    target: bid(2),
                 },
-            };
-            let b3 = SelectedBlock {
-                id: SelectedBlockId(3),
-                origin: SelectedBlockOrigin::EdgeTransfer {
-                    edge: EdgeId::new(3).unwrap(),
-                    target: BlockId::new(2).unwrap(),
-                },
-                instructions: vec![
+                vec![
                     make_inst(
                         12,
                         SelectedInstructionKind::Load64Frame {
@@ -5589,263 +5029,155 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                         &[v_back_snap, v_back_arg],
                     ),
                 ],
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(
+                jump_term(
+                    make_inst(
                         15,
                         SelectedInstructionKind::Jump,
                         environment.constraint(keys.jump).unwrap(),
                         &[],
                     ),
-                    successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::EdgeTransferContinuation,
-                        psi_edge: Some(EdgeId::new(3).unwrap()),
-                        block: SelectedBlockId(2),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: ValueId::new(2).unwrap(),
-                                parameter: ValueId::new(3).unwrap(),
-                                scalar_type: unsigned(64),
-                            },
-                            transport: SelectedValueTransport::Registers {
-                                argument: v_back_arg,
-                                parameter: v_param,
-                            },
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            };
-            let b4 = SelectedBlock {
-                id: SelectedBlockId(4),
-                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                instructions: Vec::new(),
-                terminator: SelectedTerminator::Return {
-                    instruction: make_inst(
+                    succ_of(
+                        SelectedSuccessorRole::EdgeTransferContinuation,
+                        Some(eid(3)),
+                        SelectedBlockId(2),
+                        bid(2),
+                        vec![reg_binding(
+                            vid(2),
+                            vid(3),
+                            unsigned(64),
+                            v_back_arg,
+                            v_param,
+                        )],
+                    ),
+                ),
+            );
+            let b4 = make_block(
+                SelectedBlockId(4),
+                SelectedBlockOrigin::Source(bid(3)),
+                Vec::new(),
+                ret_term(
+                    make_inst(
                         16,
                         SelectedInstructionKind::ReturnUnit,
                         environment.constraint(keys.return_unit).unwrap(),
                         &[],
                     ),
-                    psi_return_edge: EdgeId::new(4).unwrap(),
-                },
-            };
+                    eid(4),
+                ),
+            );
             let mut virtual_registers = vec![
-                VirtualRegister {
-                    id: v_init,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(0),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_next,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(7),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(2).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_param,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::BlockParameter {
-                        block: SelectedBlockId(2),
-                        parameter_index: 0,
-                        source_value: ValueId::new(3).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::BlockParameter {
-                        block: BlockId::new(2).unwrap(),
-                        position: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_entry_load,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(2),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_entry_snap,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(3),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_entry_arg,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(4),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_back_load,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(12),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(2).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_back_snap,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(13),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(2).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_back_arg,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(14),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(2).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_entry_scratch,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(1),
-                        operand: 1,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_back_scratch,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(8),
-                        operand: 1,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
+                vreg_of(
+                    v_init,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(0), vid(1)),
+                    node_site(bid(1), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_next,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(7), vid(2)),
+                    node_site(bid(2), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_param,
+                    unsigned(64),
+                    gpr_class,
+                    orig_param(vid(3), SelectedBlockId(2), 0),
+                    param_site(bid(2), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_entry_load,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(2), vid(1)),
+                    node_site(bid(1), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_entry_snap,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(3), vid(1)),
+                    node_site(bid(1), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_entry_arg,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(4), vid(1)),
+                    node_site(bid(1), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_back_load,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(12), vid(2)),
+                    node_site(bid(2), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_back_snap,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(13), vid(2)),
+                    node_site(bid(2), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_back_arg,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(14), vid(2)),
+                    node_site(bid(2), 0),
+                    None,
+                ),
+                vreg_plain(
+                    v_entry_scratch,
+                    unsigned(64),
+                    gpr_class,
+                    orig_scratch(SelectedInstructionId(1), 1),
+                ),
+                vreg_plain(
+                    v_back_scratch,
+                    unsigned(64),
+                    gpr_class,
+                    orig_scratch(SelectedInstructionId(8), 1),
+                ),
             ];
             if overlap_back_slot {
-                virtual_registers.push(VirtualRegister {
-                    id: v_conflict_use,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(9),
-                        source_value: ValueId::new(4).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(2).unwrap(),
-                        node: 1,
-                    }),
-                    entry_fixed_view: None,
-                });
+                virtual_registers.push(vreg_of(
+                    v_conflict_use,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(9), vid(4)),
+                    node_site(bid(2), 1),
+                    None,
+                ));
             }
             let function = SelectedFunction {
-                contracts: Arc::new(SelectedFunctionContracts {
-                    structural_block_parameters: Vec::new(),
-                    machine: MachineId::new(1).unwrap(),
-                    attachment: None,
-                    provenance: Default::default(),
-                    structural: None,
-                    local_storage_slots: vec![
-                        SelectedLocalStorageSlot {
-                            id: slot_entry,
-                            byte_size: 8,
-                            alignment: 8,
-                            reason: selected_instructions::StackSlotReason::for_test_slot(
-                                slot_entry,
-                            ),
-                        },
-                        SelectedLocalStorageSlot {
-                            id: slot_back,
-                            byte_size: 8,
-                            alignment: 8,
-                            reason: selected_instructions::StackSlotReason::for_test_slot(
-                                slot_back,
-                            ),
-                        },
-                    ],
-                    outgoing_arguments: Vec::new(),
-                    calls: Vec::new(),
-                    normalized_foreign_calls: Vec::new(),
-                    memory_accesses: Vec::new(),
-                    boundary_settlements: Vec::new(),
+                contracts: fn_contracts(
+                    MachineId::new(1).unwrap(),
+                    vec![make_slot(slot_entry, 8, 8), make_slot(slot_back, 8, 8)],
                     virtual_registers,
-                }),
+                    Vec::new(),
+                ),
                 entry_block: SelectedBlockId(0),
                 blocks: vec![b0, b1, b2, b3, b4].into(),
             };
             SelectedProgram {
-                plan: Arc::new(SelectedInstructionPlan {
-                    contracts: Default::default(),
-                    psi: TerminalPsiIdentity {
-                        vocabulary_marker: VocabularyMarker::CURRENT,
-                        program_fingerprint: SemanticFingerprint::from_bytes([9; 32]),
-                    },
-                    work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-                    target: environment.target(),
-                    entry: MachineId::new(1).unwrap(),
-                    functions: vec![function].into(),
-                }),
+                plan: plan_of(
+                    environment.target(),
+                    MachineId::new(1).unwrap(),
+                    vec![function],
+                    9,
+                ),
                 optimization_unit: OptimizationUnitIdentity::from_bytes([5; 32]),
                 work_schedule: WorkScheduleIdentity::new(1).unwrap(),
             }
@@ -5854,15 +5186,8 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
         // Positive: `v_param` prefers `slot_back` over `slot_entry` and elides
         // the entire back-edge Load64Frame + Copy + Copy + Store64 chain in B3.
         let hot_back = build(false);
-        let coalesced = spill_selected_runtime_value(
-            &hot_back,
-            0,
-            v_param,
-            &environment,
-            budget(),
-            &dominance(&hot_back),
-        )
-        .expect("back-edge coalesced spill succeeds");
+        let coalesced = run_spill(&hot_back, v_param, &environment)
+            .expect("back-edge coalesced spill succeeds");
         assign(&environment, &coalesced).expect("allocation succeeds after back-edge elision");
         let f = &coalesced.transformed().functions[0];
         assert_eq!(f.local_storage_slots.len(), 2);
@@ -5886,15 +5211,8 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
         // `slot_back` is not shareable so `v_param` falls back to `slot_entry` and
         // B3 keeps its Store64(slot_entry).
         let overlapping = build(true);
-        let separate = spill_selected_runtime_value(
-            &overlapping,
-            0,
-            v_param,
-            &environment,
-            budget(),
-            &dominance(&overlapping),
-        )
-        .expect("overlapping back-edge falls back to slot_entry");
+        let separate = run_spill(&overlapping, v_param, &environment)
+            .expect("overlapping back-edge falls back to slot_entry");
         assign(&environment, &separate).expect("allocation succeeds on fallback to slot_entry");
         let f_sep = &separate.transformed().functions[0];
         assert!(
@@ -5912,14 +5230,12 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
 
 #[test]
 fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_retained() {
-    use operation_evidence::provenance::ValueDefinitionSite;
     use register_model::RegisterInstructionConstraint;
     use selected_instructions::{
-        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedLocalStorageSlot,
-        SelectedOperand, SelectedSuccessorRole, SelectedValueBinding, SelectedValueTransport,
+        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedOperand, SelectedSuccessorRole,
+        SelectedValueTransport,
     };
-    use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
-    use target_vocabulary::ValueBinding;
+    use semantic_vocabulary::MachineId;
 
     for target in [NativeTarget::macos_x64(), NativeTarget::macos_arm64()] {
         let environment =
@@ -6009,10 +5325,10 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
             } else {
                 vec![v_init2]
             };
-            let b0 = SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: vec![
+            let b0 = make_block(
+                SelectedBlockId(0),
+                SelectedBlockOrigin::Source(bid(1)),
+                vec![
                     make_inst(
                         0,
                         SelectedInstructionKind::MaterializeI64 {
@@ -6053,96 +5369,82 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                         &[v_cond],
                     ),
                 ],
-                terminator: SelectedTerminator::ConditionalBranchZero {
-                    instruction: make_inst(
+                br_zero_term(
+                    make_inst(
                         3,
                         SelectedInstructionKind::ConditionalBranchZero,
                         cbr_row,
                         &[],
                     ),
-                    when_zero: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        block: SelectedBlockId(1),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: ValueId::new(1).unwrap(),
-                                parameter: ValueId::new(3).unwrap(),
+                    sem_succ(
+                        Some(eid(1)),
+                        SelectedBlockId(1),
+                        bid(2),
+                        vec![val_binding(
+                            ValueBinding {
+                                argument: vid(1),
+                                parameter: vid(3),
                                 scalar_type: unsigned(64),
                             },
-                            transport: SelectedValueTransport::Unused,
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                    when_nonzero: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(2).unwrap()),
-                        block: SelectedBlockId(2),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: vec![SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: ValueId::new(2).unwrap(),
-                                parameter: ValueId::new(3).unwrap(),
+                            SelectedValueTransport::Unused,
+                        )],
+                    ),
+                    sem_succ(
+                        Some(eid(2)),
+                        SelectedBlockId(2),
+                        bid(2),
+                        vec![val_binding(
+                            ValueBinding {
+                                argument: vid(2),
+                                parameter: vid(3),
                                 scalar_type: unsigned(64),
                             },
-                            transport: SelectedValueTransport::Unused,
-                        }],
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
+                            SelectedValueTransport::Unused,
+                        )],
+                    ),
+                ),
+            );
+            let join_succ = |edge_id: u64, arg: VirtualRegisterId, src_val: u64| {
+                succ_of(
+                    SelectedSuccessorRole::EdgeTransferContinuation,
+                    Some(eid(edge_id)),
+                    SelectedBlockId(3),
+                    bid(2),
+                    vec![reg_binding(
+                        vid(src_val),
+                        vid(3),
+                        unsigned(64),
+                        arg,
+                        v_param,
+                    )],
+                )
             };
-            let join_succ =
-                |edge_id: u64, arg: VirtualRegisterId, src_val: u64| SelectedSuccessor {
-                    role: SelectedSuccessorRole::EdgeTransferContinuation,
-                    psi_edge: Some(EdgeId::new(edge_id).unwrap()),
-                    block: SelectedBlockId(3),
-                    source_target: BlockId::new(2).unwrap(),
-                    bindings: vec![SelectedValueBinding {
-                        semantic: ValueBinding {
-                            argument: ValueId::new(src_val).unwrap(),
-                            parameter: ValueId::new(3).unwrap(),
-                            scalar_type: unsigned(64),
-                        },
-                        transport: SelectedValueTransport::Registers {
-                            argument: arg,
-                            parameter: v_param,
-                        },
-                    }],
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                };
             // B1: non-back-edge join arm passing v_init.
-            let b1 = SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::EdgeTransfer {
-                    edge: EdgeId::new(1).unwrap(),
-                    target: BlockId::new(2).unwrap(),
+            let b1 = make_block(
+                SelectedBlockId(1),
+                SelectedBlockOrigin::EdgeTransfer {
+                    edge: eid(1),
+                    target: bid(2),
                 },
-                instructions: vec![make_inst(
+                vec![make_inst(
                     4,
                     SelectedInstructionKind::CopyI64,
                     copy_row,
                     &[v_init, v_arm1_arg],
                 )],
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(5, SelectedInstructionKind::Jump, jump_row, &[]),
-                    successor: join_succ(1, v_arm1_arg, 1),
-                },
-            };
+                jump_term(
+                    make_inst(5, SelectedInstructionKind::Jump, jump_row, &[]),
+                    join_succ(1, v_arm1_arg, 1),
+                ),
+            );
             // B2: non-back-edge join arm loading from `load_slot` -> CopyI64 -> v_arm2_arg.
-            let b2 = SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::EdgeTransfer {
-                    edge: EdgeId::new(2).unwrap(),
-                    target: BlockId::new(2).unwrap(),
+            let b2 = make_block(
+                SelectedBlockId(2),
+                SelectedBlockOrigin::EdgeTransfer {
+                    edge: eid(2),
+                    target: bid(2),
                 },
-                instructions: vec![
+                vec![
                     make_inst(
                         6,
                         SelectedInstructionKind::Load64Frame {
@@ -6159,11 +5461,11 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                         &[v_loaded, v_arm2_arg],
                     ),
                 ],
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(8, SelectedInstructionKind::Jump, jump_row, &[]),
-                    successor: join_succ(2, v_arm2_arg, 2),
-                },
-            };
+                jump_term(
+                    make_inst(8, SelectedInstructionKind::Jump, jump_row, &[]),
+                    join_succ(2, v_arm2_arg, 2),
+                ),
+            );
             // B3: join block using v_param. When `use_other_slot` is true, overwrite
             // `slot_other` before reading `v_param` so `slot_other` is not shareable
             // with `v_param`, forcing `v_param` to use `slot_target`.
@@ -6190,215 +5492,128 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                 copy_row,
                 &[v_param, v_use],
             ));
-            let b3 = SelectedBlock {
-                id: SelectedBlockId(3),
-                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: b3_insts,
-                terminator: SelectedTerminator::Return {
-                    instruction: make_inst(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
-                    psi_return_edge: EdgeId::new(3).unwrap(),
-                },
-            };
+            let b3 = make_block(
+                SelectedBlockId(3),
+                SelectedBlockOrigin::Source(bid(2)),
+                b3_insts,
+                ret_term(
+                    make_inst(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+                    eid(3),
+                ),
+            );
 
             let mut virtual_registers = vec![
-                VirtualRegister {
-                    id: v_init,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(0),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_cond,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(1),
-                        source_value: ValueId::new(4).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 1,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_param,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::BlockParameter {
-                        block: SelectedBlockId(3),
-                        parameter_index: 0,
-                        source_value: ValueId::new(3).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::BlockParameter {
-                        block: BlockId::new(2).unwrap(),
-                        position: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_arm1_arg,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(4),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_loaded,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(6),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 2,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_arm2_arg,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(7),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 2,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_use,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(9),
-                        source_value: ValueId::new(5).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(2).unwrap(),
-                        node: 0,
-                    }),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_init2,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(12),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: Some(ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 2,
-                    }),
-                    entry_fixed_view: None,
-                },
+                vreg_of(
+                    v_init,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(0), vid(1)),
+                    node_site(bid(1), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_cond,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(1), vid(4)),
+                    node_site(bid(1), 1),
+                    None,
+                ),
+                vreg_of(
+                    v_param,
+                    unsigned(64),
+                    gpr_class,
+                    orig_param(vid(3), SelectedBlockId(3), 0),
+                    param_site(bid(2), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_arm1_arg,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(4), vid(1)),
+                    node_site(bid(1), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_loaded,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(6), vid(2)),
+                    node_site(bid(1), 2),
+                    None,
+                ),
+                vreg_of(
+                    v_arm2_arg,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(7), vid(2)),
+                    node_site(bid(1), 2),
+                    None,
+                ),
+                vreg_of(
+                    v_use,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(9), vid(5)),
+                    node_site(bid(2), 0),
+                    None,
+                ),
+                vreg_of(
+                    v_init2,
+                    unsigned(64),
+                    gpr_class,
+                    orig_res(SelectedInstructionId(12), vid(2)),
+                    node_site(bid(1), 2),
+                    None,
+                ),
             ];
             if let Some(s) = v_init2_scratch {
-                virtual_registers.push(VirtualRegister {
-                    id: s,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(13),
-                        operand: 1,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                });
+                virtual_registers.push(vreg_plain(
+                    s,
+                    unsigned(64),
+                    gpr_class,
+                    orig_scratch(SelectedInstructionId(13), 1),
+                ));
             }
             if let Some(s) = v_scratch {
-                virtual_registers.push(VirtualRegister {
-                    id: s,
-                    scalar_type: unsigned(64),
-                    class: gpr_class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(6),
-                        operand: 1,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                });
+                virtual_registers.push(vreg_plain(
+                    s,
+                    unsigned(64),
+                    gpr_class,
+                    orig_scratch(SelectedInstructionId(6), 1),
+                ));
             }
-            let mut local_storage_slots = vec![SelectedLocalStorageSlot {
-                id: slot_target,
-                byte_size: 8,
-                alignment: 8,
-                reason: selected_instructions::StackSlotReason::for_test_slot(slot_target),
-            }];
+            let mut local_storage_slots = vec![make_slot(slot_target, 8, 8)];
             if use_other_slot {
                 if let Some(s) = v_store_scratch {
-                    virtual_registers.push(VirtualRegister {
-                        id: s,
-                        scalar_type: unsigned(64),
-                        class: gpr_class,
-                        origin: VirtualRegisterOrigin::InstructionScratch {
-                            instruction: SelectedInstructionId(11),
-                            operand: 1,
-                        },
-                        definition_site: None,
-                        entry_fixed_view: None,
-                    });
+                    virtual_registers.push(vreg_plain(
+                        s,
+                        unsigned(64),
+                        gpr_class,
+                        orig_scratch(SelectedInstructionId(11), 1),
+                    ));
                 }
-                local_storage_slots.push(SelectedLocalStorageSlot {
-                    id: slot_other,
-                    byte_size: 8,
-                    alignment: 8,
-                    reason: selected_instructions::StackSlotReason::for_test_slot(slot_other),
-                });
+                local_storage_slots.push(make_slot(slot_other, 8, 8));
             }
             virtual_registers.sort_by_key(|reg| reg.id);
             let function = SelectedFunction {
-                contracts: Arc::new(SelectedFunctionContracts {
-                    structural_block_parameters: Vec::new(),
-                    machine: MachineId::new(1).unwrap(),
-                    attachment: None,
-                    provenance: Default::default(),
-                    structural: None,
+                contracts: fn_contracts(
+                    MachineId::new(1).unwrap(),
                     local_storage_slots,
-                    outgoing_arguments: Vec::new(),
-                    calls: Vec::new(),
-                    normalized_foreign_calls: Vec::new(),
-                    memory_accesses: Vec::new(),
-                    boundary_settlements: Vec::new(),
                     virtual_registers,
-                }),
+                    Vec::new(),
+                ),
                 entry_block: SelectedBlockId(0),
                 blocks: vec![b0, b1, b2, b3].into(),
             };
             SelectedProgram {
-                plan: Arc::new(SelectedInstructionPlan {
-                    contracts: Default::default(),
-                    psi: TerminalPsiIdentity {
-                        vocabulary_marker: VocabularyMarker::CURRENT,
-                        program_fingerprint: SemanticFingerprint::from_bytes([11; 32]),
-                    },
-                    work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-                    target: environment.target(),
-                    entry: MachineId::new(1).unwrap(),
-                    functions: vec![function].into(),
-                }),
+                plan: plan_of(
+                    environment.target(),
+                    MachineId::new(1).unwrap(),
+                    vec![function],
+                    11,
+                ),
                 optimization_unit: OptimizationUnitIdentity::from_bytes([6; 32]),
                 work_schedule: WorkScheduleIdentity::new(1).unwrap(),
             }
@@ -6407,15 +5622,8 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
         // Positive twin: non-back-edge join B2 loads from `slot_target` -> CopyI64 -> v_arm2_arg,
         // and `v_param` coalesces into `slot_target`, so B2 emits zero `Store64(slot_target)`.
         let same_slot_plan = build(false);
-        let spilled_same = spill_selected_runtime_value(
-            &same_slot_plan,
-            0,
-            v_param,
-            &environment,
-            budget(),
-            &dominance(&same_slot_plan),
-        )
-        .expect("same-slot non-back-edge join spill succeeds");
+        let spilled_same = run_spill(&same_slot_plan, v_param, &environment)
+            .expect("same-slot non-back-edge join spill succeeds");
         assign(&environment, &spilled_same).expect("allocation succeeds after self-copy elision");
         let b2_same = &spilled_same.transformed().functions[0].blocks[2];
         assert!(
@@ -6434,15 +5642,8 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
         // before reading `v_param`, `v_param` uses `slot_target` and B2 retains
         // `Store64(slot_target)`.
         let diff_slot_plan = build(true);
-        let spilled_diff = spill_selected_runtime_value(
-            &diff_slot_plan,
-            0,
-            v_param,
-            &environment,
-            budget(),
-            &dominance(&diff_slot_plan),
-        )
-        .expect("different-slot non-back-edge join spill succeeds");
+        let spilled_diff = run_spill(&diff_slot_plan, v_param, &environment)
+            .expect("different-slot non-back-edge join spill succeeds");
         assign(&environment, &spilled_diff).expect("allocation succeeds with distinct spill slot");
         let b2_diff = &spilled_diff.transformed().functions[0].blocks[2];
         assert!(
@@ -6462,7 +5663,6 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
 #[test]
 fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
     use selected_instructions::SelectedOperand;
-    use semantic_vocabulary::ValueId;
 
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
         let environment = baseline_target_register_environment(target).unwrap();
@@ -6508,33 +5708,22 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
         let v_copy_dst = VirtualRegisterId(1);
 
         let build = |include_second_use: bool| -> SelectedProgram {
-            let mut virtual_registers = vec![VirtualRegister {
-                id: v_victim,
-                class: gpr,
-                scalar_type: unsigned(64),
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-                definition_site: Some(operation_evidence::provenance::ValueDefinitionSite::Node {
-                    block: BlockId::new(1).unwrap(),
-                    node: 0,
-                }),
-                entry_fixed_view: None,
-            }];
+            let mut virtual_registers = vec![vreg_of(
+                v_victim,
+                unsigned(64),
+                gpr,
+                orig_res(SelectedInstructionId(0), vid(1)),
+                node_site(bid(1), 0),
+                None,
+            )];
             let mut b1_insts = Vec::new();
             if include_second_use {
-                virtual_registers.push(VirtualRegister {
-                    id: v_copy_dst,
-                    class: gpr,
-                    scalar_type: unsigned(64),
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(3),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                });
+                virtual_registers.push(vreg_plain(
+                    v_copy_dst,
+                    unsigned(64),
+                    gpr,
+                    orig_res(SelectedInstructionId(3), vid(2)),
+                ));
                 b1_insts.push(make_inst(
                     3,
                     SelectedInstructionKind::CopyI64,
@@ -6542,10 +5731,10 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
                     &[v_victim, v_copy_dst],
                 ));
             }
-            let b0 = SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: vec![
+            let b0 = make_block(
+                SelectedBlockId(0),
+                SelectedBlockOrigin::Source(bid(1)),
+                vec![
                     make_inst(
                         0,
                         SelectedInstructionKind::MaterializeI64 {
@@ -6561,59 +5750,37 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
                         &[v_victim],
                     ),
                 ],
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(2, SelectedInstructionKind::Jump, jump_row, &[]),
-                    successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        block: SelectedBlockId(1),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            };
-            let b1 = SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: b1_insts,
-                terminator: SelectedTerminator::Return {
-                    psi_return_edge: EdgeId::new(2).unwrap(),
-                    instruction: make_inst(4, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
-                },
-            };
+                jump_term(
+                    make_inst(2, SelectedInstructionKind::Jump, jump_row, &[]),
+                    sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
+                ),
+            );
+            let b1 = make_block(
+                SelectedBlockId(1),
+                SelectedBlockOrigin::Source(bid(2)),
+                b1_insts,
+                ret_term(
+                    make_inst(4, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+                    eid(2),
+                ),
+            );
             let function = SelectedFunction {
-                contracts: Arc::new(SelectedFunctionContracts {
-                    structural_block_parameters: Vec::new(),
-                    machine: MachineId::new(1).unwrap(),
-                    attachment: None,
-                    provenance: Default::default(),
-                    structural: None,
-                    local_storage_slots: Vec::new(),
-                    outgoing_arguments: Vec::new(),
-                    calls: Vec::new(),
-                    normalized_foreign_calls: Vec::new(),
-                    memory_accesses: Vec::new(),
-                    boundary_settlements: Vec::new(),
+                contracts: fn_contracts(
+                    MachineId::new(1).unwrap(),
+                    Vec::new(),
                     virtual_registers,
-                }),
+                    Vec::new(),
+                ),
                 entry_block: SelectedBlockId(0),
                 blocks: vec![b0, b1].into(),
             };
             SelectedProgram {
-                plan: Arc::new(SelectedInstructionPlan {
-                    contracts: Default::default(),
-                    psi: TerminalPsiIdentity {
-                        vocabulary_marker: VocabularyMarker::CURRENT,
-                        program_fingerprint: SemanticFingerprint::from_bytes([12; 32]),
-                    },
-                    work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-                    target: environment.target(),
-                    entry: MachineId::new(1).unwrap(),
-                    functions: vec![function].into(),
-                }),
+                plan: plan_of(
+                    environment.target(),
+                    MachineId::new(1).unwrap(),
+                    vec![function],
+                    12,
+                ),
                 optimization_unit: OptimizationUnitIdentity::from_bytes([7; 32]),
                 work_schedule: WorkScheduleIdentity::new(1).unwrap(),
             }
@@ -6700,8 +5867,7 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
 
 #[test]
 fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_later_reload() {
-    use selected_instructions::{FrameStorageSlotId, SelectedLocalStorageSlot, SelectedOperand};
-    use semantic_vocabulary::ValueId;
+    use selected_instructions::{FrameStorageSlotId, SelectedOperand};
 
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
         let environment = baseline_target_register_environment(target).unwrap();
@@ -6821,28 +5987,19 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                 b0_insts.push(later_victim_use);
                 b0_insts.push(store_other);
             }
-            let b0 = SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: b0_insts,
-                terminator: SelectedTerminator::Jump {
-                    instruction: make_inst(5, SelectedInstructionKind::Jump, jump_row, &[]),
-                    successor: SelectedSuccessor {
-                        role: SelectedSuccessorRole::Semantic,
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        block: SelectedBlockId(1),
-                        source_target: BlockId::new(2).unwrap(),
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            };
-            let b1 = SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: vec![make_inst(
+            let b0 = make_block(
+                SelectedBlockId(0),
+                SelectedBlockOrigin::Source(bid(1)),
+                b0_insts,
+                jump_term(
+                    make_inst(5, SelectedInstructionKind::Jump, jump_row, &[]),
+                    sem_succ(Some(eid(1)), SelectedBlockId(1), bid(2), Vec::new()),
+                ),
+            );
+            let b1 = make_block(
+                SelectedBlockId(1),
+                SelectedBlockOrigin::Source(bid(2)),
+                vec![make_inst(
                     6,
                     SelectedInstructionKind::Load64Frame {
                         slot: FrameStorageSlotId::Local(existing_slot),
@@ -6851,99 +6008,56 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                     load64_frame_row,
                     &[v_other_reload],
                 )],
-                terminator: SelectedTerminator::Return {
-                    psi_return_edge: EdgeId::new(2).unwrap(),
-                    instruction: make_inst(7, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
-                },
-            };
+                ret_term(
+                    make_inst(7, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+                    eid(2),
+                ),
+            );
             let virtual_registers = vec![
-                VirtualRegister {
-                    id: v_victim,
-                    class: gpr,
-                    scalar_type: unsigned(64),
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(0),
-                        source_value: ValueId::new(1).unwrap(),
-                    },
-                    definition_site: Some(
-                        operation_evidence::provenance::ValueDefinitionSite::Node {
-                            block: BlockId::new(1).unwrap(),
-                            node: 0,
-                        },
-                    ),
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_other,
-                    class: gpr,
-                    scalar_type: unsigned(64),
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(2),
-                        source_value: ValueId::new(2).unwrap(),
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_copy_dst,
-                    class: gpr,
-                    scalar_type: unsigned(64),
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(4),
-                        source_value: ValueId::new(3).unwrap(),
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
-                VirtualRegister {
-                    id: v_other_reload,
-                    class: gpr,
-                    scalar_type: unsigned(64),
-                    origin: VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(6),
-                        source_value: ValueId::new(4).unwrap(),
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
-                },
+                vreg_of(
+                    v_victim,
+                    unsigned(64),
+                    gpr,
+                    orig_res(SelectedInstructionId(0), vid(1)),
+                    node_site(bid(1), 0),
+                    None,
+                ),
+                vreg_plain(
+                    v_other,
+                    unsigned(64),
+                    gpr,
+                    orig_res(SelectedInstructionId(2), vid(2)),
+                ),
+                vreg_plain(
+                    v_copy_dst,
+                    unsigned(64),
+                    gpr,
+                    orig_res(SelectedInstructionId(4), vid(3)),
+                ),
+                vreg_plain(
+                    v_other_reload,
+                    unsigned(64),
+                    gpr,
+                    orig_res(SelectedInstructionId(6), vid(4)),
+                ),
             ];
             let function = SelectedFunction {
-                contracts: Arc::new(SelectedFunctionContracts {
-                    structural_block_parameters: Vec::new(),
-                    machine: MachineId::new(1).unwrap(),
-                    attachment: None,
-                    provenance: Default::default(),
-                    structural: None,
-                    local_storage_slots: vec![SelectedLocalStorageSlot {
-                        id: existing_slot,
-                        byte_size: 8,
-                        alignment: 8,
-                        reason: selected_instructions::StackSlotReason::for_test_slot(
-                            existing_slot,
-                        ),
-                    }],
-                    outgoing_arguments: Vec::new(),
-                    calls: Vec::new(),
-                    normalized_foreign_calls: Vec::new(),
-                    memory_accesses: Vec::new(),
-                    boundary_settlements: Vec::new(),
+                contracts: fn_contracts(
+                    MachineId::new(1).unwrap(),
+                    vec![make_slot(existing_slot, 8, 8)],
                     virtual_registers,
-                }),
+                    Vec::new(),
+                ),
                 entry_block: SelectedBlockId(0),
                 blocks: vec![b0, b1].into(),
             };
             SelectedProgram {
-                plan: Arc::new(SelectedInstructionPlan {
-                    contracts: Default::default(),
-                    psi: TerminalPsiIdentity {
-                        vocabulary_marker: VocabularyMarker::CURRENT,
-                        program_fingerprint: SemanticFingerprint::from_bytes([13; 32]),
-                    },
-                    work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-                    target: environment.target(),
-                    entry: MachineId::new(1).unwrap(),
-                    functions: vec![function].into(),
-                }),
+                plan: plan_of(
+                    environment.target(),
+                    MachineId::new(1).unwrap(),
+                    vec![function],
+                    13,
+                ),
                 optimization_unit: OptimizationUnitIdentity::from_bytes([8; 32]),
                 work_schedule: WorkScheduleIdentity::new(1).unwrap(),
             }
@@ -7063,8 +6177,6 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
 
 #[test]
 fn x86_word_and_packed_spills_preserve_live_flags() {
-    use operation_evidence::provenance::ValueDefinitionSite;
-    use semantic_vocabulary::ValueId;
     let environment = environment();
     let keys = environment.selected_keys();
     let gpr_class = environment
@@ -7103,13 +6215,7 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
             keys.frame_address.unwrap(),
             &[0],
         );
-        let def_id = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(99),
-            },
-            keys.materialize_i64,
-            &[1],
-        );
+        let def_id = body.push(mat_u64(99), keys.materialize_i64, &[1]);
         body.push(
             SelectedInstructionKind::CompareI64Immediate {
                 immediate: IntegerValue::Unsigned(0),
@@ -7131,54 +6237,31 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
             &[2],
         );
         let registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: fa_id,
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: def_id,
-                    source_value: ValueId::new(1).unwrap(),
-                },
-                definition_site: Some(ValueDefinitionSite::Node {
-                    block: BlockId::new(1).unwrap(),
-                    node: 0,
-                }),
-                entry_fixed_view: None,
-            },
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_scratch(fa_id, 0),
+            ),
+            vreg_of(
+                VirtualRegisterId(1),
+                unsigned(64),
+                gpr_class,
+                orig_res(def_id, vid(1)),
+                node_site(bid(1), 0),
+                None,
+            ),
             scratch(2, gpr_class, unsigned(64)),
         ];
         let selected = program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: local_slot,
-                byte_size: 32,
-                alignment: 16,
-                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
-            }],
+            vec![make_slot(local_slot, 32, 16)],
             registers,
             body,
             Vec::new(),
         );
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("x86-64 8-byte spill slot (alignment <= 16) preserves RFLAGS");
+        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment)
+            .expect("x86-64 8-byte spill slot (alignment <= 16) preserves RFLAGS");
         assign(&environment, &spilled).expect("home assignment succeeds after Word spill");
     }
 
@@ -7219,52 +6302,33 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
             &[2],
         );
         let registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: fa_id,
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(128),
-                class: vec128_class,
-                origin: VirtualRegisterOrigin::AbiTransport {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_scratch(fa_id, 0),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(128),
+                vec128_class,
+                VirtualRegisterOrigin::AbiTransport {
                     instruction: load_id,
                     place,
                     byte_offset: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
             scratch(2, gpr_class, unsigned(64)),
         ];
         let selected = program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: local_slot,
-                byte_size: 32,
-                alignment: 16,
-                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
-            }],
+            vec![make_slot(local_slot, 32, 16)],
             registers,
             body,
             Vec::new(),
         );
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("x86-64 16-byte packed spill slot (alignment <= 16) preserves RFLAGS");
+        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment)
+            .expect("x86-64 16-byte packed spill slot (alignment <= 16) preserves RFLAGS");
         assign(&environment, &spilled).expect("home assignment succeeds after Packed128 spill");
     }
 
@@ -7305,59 +6369,39 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
             &[2],
         );
         let registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: fa_id,
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(256),
-                class: vec256_class,
-                origin: VirtualRegisterOrigin::AbiTransport {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_scratch(fa_id, 0),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(256),
+                vec256_class,
+                VirtualRegisterOrigin::AbiTransport {
                     instruction: load_id,
                     place,
                     byte_offset: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
             scratch(2, gpr_class, unsigned(64)),
         ];
         let selected = program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: local_slot,
-                byte_size: 64,
-                alignment: 32,
-                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
-            }],
+            vec![make_slot(local_slot, 64, 32)],
             registers,
             body,
             Vec::new(),
         );
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("x86-64 16-byte aligned Packed256 spill slot preserves RFLAGS");
+        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment)
+            .expect("x86-64 16-byte aligned Packed256 spill slot preserves RFLAGS");
         assign(&environment, &spilled).expect("home assignment succeeds after Packed256 spill");
     }
 }
 
 #[test]
 fn synthetic_instruction_result_without_definition_site_admits_spill_and_rematerialization() {
-    use semantic_vocabulary::ValueId;
     let environment = environment();
     let keys = environment.selected_keys();
     let gpr_class = environment
@@ -7372,50 +6416,26 @@ fn synthetic_instruction_result_without_definition_site_admits_spill_and_remater
         environment: &environment,
         instructions: Vec::new(),
     };
-    let def_id = body.push(
-        SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(123),
-        },
-        keys.materialize_i64,
-        &[0],
-    );
+    let def_id = body.push(mat_u64(123), keys.materialize_i64, &[0]);
     body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
     let registers = vec![
-        VirtualRegister {
-            id: VirtualRegisterId(0),
-            scalar_type: unsigned(64),
-            class: gpr_class,
-            origin: VirtualRegisterOrigin::InstructionResult {
-                instruction: def_id,
-                source_value: ValueId::new(1).unwrap(),
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
+        vreg_plain(
+            VirtualRegisterId(0),
+            unsigned(64),
+            gpr_class,
+            orig_res(def_id, vid(1)),
+        ),
         scratch(1, gpr_class, unsigned(64)),
     ];
     let selected = program(&environment, Vec::new(), registers, body, Vec::new());
 
-    let spilled = spill_selected_runtime_value(
-        &selected,
-        0,
-        VirtualRegisterId(0),
-        &environment,
-        budget(),
-        &dominance(&selected),
-    )
-    .expect("synthetic InstructionResult with definition_site: None must admit spill");
+    let spilled = run_spill(&selected, VirtualRegisterId(0), &environment)
+        .expect("synthetic InstructionResult with definition_site: None must admit spill");
     assign(&environment, &spilled).expect("home assignment succeeds after synthetic spill");
 
-    let remat = rematerialize_selected_runtime_value(
-        &selected,
-        0,
-        VirtualRegisterId(0),
-        &environment,
-        budget(),
-        &dominance(&selected),
-    )
-    .expect("synthetic InstructionResult with definition_site: None must admit rematerialization");
+    let remat = run_remat(&selected, VirtualRegisterId(0), &environment).expect(
+        "synthetic InstructionResult with definition_site: None must admit rematerialization",
+    );
     assign(&environment, &remat).expect("home assignment succeeds after synthetic remat");
 
     // Negative twin: BlockParameter without definition_site still refuses.
@@ -7425,18 +6445,12 @@ fn synthetic_instruction_result_without_definition_site_admits_spill_and_remater
     };
     bad_body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
     let bad_registers = vec![
-        VirtualRegister {
-            id: VirtualRegisterId(0),
-            scalar_type: unsigned(64),
-            class: gpr_class,
-            origin: VirtualRegisterOrigin::BlockParameter {
-                source_value: ValueId::new(1).unwrap(),
-                block: SelectedBlockId(0),
-                parameter_index: 0,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
+        vreg_plain(
+            VirtualRegisterId(0),
+            unsigned(64),
+            gpr_class,
+            orig_param(vid(1), SelectedBlockId(0), 0),
+        ),
         scratch(1, gpr_class, unsigned(64)),
     ];
     let bad_selected = program(
@@ -7447,15 +6461,7 @@ fn synthetic_instruction_result_without_definition_site_admits_spill_and_remater
         Vec::new(),
     );
     assert_eq!(
-        spill_selected_runtime_value(
-            &bad_selected,
-            0,
-            VirtualRegisterId(0),
-            &environment,
-            budget(),
-            &dominance(&bad_selected),
-        )
-        .err(),
+        run_spill(&bad_selected, VirtualRegisterId(0), &environment).err(),
         Some(RuntimeSpillError::UnsupportedValue),
         "BlockParameter with missing definition_site must still refuse"
     );
@@ -7463,8 +6469,6 @@ fn synthetic_instruction_result_without_definition_site_admits_spill_and_remater
 
 #[test]
 fn unreachable_block_uses_admit_spill_while_unreachable_def_to_reachable_use_rejects() {
-    use operation_evidence::provenance::ValueDefinitionSite;
-    use semantic_vocabulary::ValueId;
     let environment = environment();
     let keys = environment.selected_keys();
     let gpr_class = environment
@@ -7478,31 +6482,29 @@ fn unreachable_block_uses_admit_spill_while_unreachable_def_to_reachable_use_rej
 
     // Block 0 (entry) returns immediately; Block 1 is unreachable and holds a
     // self-contained def -> use pair (r0 -> r1).
-    let entry_block = SelectedBlock {
-        id: SelectedBlockId(0),
-        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-        instructions: Vec::new(),
-        terminator: SelectedTerminator::Return {
-            instruction: crate::allocation::rewrites::instruction(
+    let entry_block = make_block(
+        SelectedBlockId(0),
+        SelectedBlockOrigin::Source(bid(1)),
+        Vec::new(),
+        ret_term(
+            crate::allocation::rewrites::instruction(
                 SelectedInstructionId(0),
                 SelectedInstructionKind::ReturnUnit,
                 return_row,
                 &[],
             ),
-            psi_return_edge: EdgeId::new(1).unwrap(),
-        },
-    };
+            eid(1),
+        ),
+    );
     let dead_def_id = SelectedInstructionId(1);
     let dead_use_id = SelectedInstructionId(2);
-    let dead_block = SelectedBlock {
-        id: SelectedBlockId(1),
-        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-        instructions: vec![
+    let dead_block = make_block(
+        SelectedBlockId(1),
+        SelectedBlockOrigin::Source(bid(2)),
+        vec![
             crate::allocation::rewrites::instruction(
                 dead_def_id,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(77),
-                },
+                mat_u64(77),
                 mat_row,
                 &[VirtualRegisterId(0)],
             ),
@@ -7513,16 +6515,16 @@ fn unreachable_block_uses_admit_spill_while_unreachable_def_to_reachable_use_rej
                 &[VirtualRegisterId(0), VirtualRegisterId(1)],
             ),
         ],
-        terminator: SelectedTerminator::Return {
-            instruction: crate::allocation::rewrites::instruction(
+        ret_term(
+            crate::allocation::rewrites::instruction(
                 SelectedInstructionId(3),
                 SelectedInstructionKind::ReturnUnit,
                 return_row,
                 &[],
             ),
-            psi_return_edge: EdgeId::new(2).unwrap(),
-        },
-    };
+            eid(2),
+        ),
+    );
     let (_, base) = pointer_live_across_pressure(None, None);
     let mut function = base.plan().functions[0].clone();
     function.entry_block = SelectedBlockId(0);
@@ -7534,20 +6536,14 @@ fn unreachable_block_uses_admit_spill_while_unreachable_def_to_reachable_use_rej
     contracts.calls.clear();
     contracts.outgoing_arguments.clear();
     contracts.virtual_registers = vec![
-        VirtualRegister {
-            id: VirtualRegisterId(0),
-            scalar_type: unsigned(64),
-            class: gpr_class,
-            origin: VirtualRegisterOrigin::InstructionResult {
-                instruction: dead_def_id,
-                source_value: ValueId::new(1).unwrap(),
-            },
-            definition_site: Some(ValueDefinitionSite::Node {
-                block: BlockId::new(2).unwrap(),
-                node: 0,
-            }),
-            entry_fixed_view: None,
-        },
+        vreg_of(
+            VirtualRegisterId(0),
+            unsigned(64),
+            gpr_class,
+            orig_res(dead_def_id, vid(1)),
+            node_site(bid(2), 0),
+            None,
+        ),
         scratch(1, gpr_class, unsigned(64)),
     ];
     function.contracts = Arc::new(contracts);
@@ -7670,52 +6666,34 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
             &[0, 1],
         );
         let registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: fa_id,
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(256),
-                class: vec256_class,
-                origin: VirtualRegisterOrigin::AbiTransport {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_scratch(fa_id, 0),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(256),
+                vec256_class,
+                VirtualRegisterOrigin::AbiTransport {
                     instruction: load_id,
                     place,
                     byte_offset: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
             scratch(2, gpr_class, unsigned(64)),
         ];
         let selected = program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: local_slot,
-                byte_size: 64,
-                alignment: 32,
-                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
-            }],
+            vec![make_slot(local_slot, 64, 32)],
             registers,
             body,
             Vec::new(),
         );
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("Packed256 definition inside live flags must defer its spill store past flag end");
+        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment).expect(
+            "Packed256 definition inside live flags must defer its spill store past flag end",
+        );
         let insts = &spilled.selected_plan().functions[0].blocks[0].instructions;
         assert!(
             insts.iter().any(|inst| inst.id == mat_bool_id),
@@ -7775,52 +6753,33 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
             &[2],
         );
         let registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: fa_id,
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(256),
-                class: vec256_class,
-                origin: VirtualRegisterOrigin::AbiTransport {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_scratch(fa_id, 0),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(256),
+                vec256_class,
+                VirtualRegisterOrigin::AbiTransport {
                     instruction: load_id,
                     place,
                     byte_offset: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
             scratch(2, gpr_class, unsigned(64)),
         ];
         let selected = program(
             &environment,
-            vec![SelectedLocalStorageSlot {
-                id: local_slot,
-                byte_size: 64,
-                alignment: 32,
-                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
-            }],
+            vec![make_slot(local_slot, 64, 32)],
             registers,
             body,
             Vec::new(),
         );
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("16-byte aligned Packed256 spill does not clobber RFLAGS even with early use");
+        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment)
+            .expect("16-byte aligned Packed256 spill does not clobber RFLAGS even with early use");
         assign(&environment, &spilled)
             .expect("home assignment succeeds after 16-byte aligned Packed256 spill");
     }
@@ -7841,20 +6800,11 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
 
         let fa_id = SelectedInstructionId(0);
         let load_id = SelectedInstructionId(2);
-        let succ = |edge: u64| SelectedSuccessor {
-            role: SelectedSuccessorRole::Semantic,
-            psi_edge: Some(EdgeId::new(edge).unwrap()),
-            block: SelectedBlockId(1),
-            source_target: BlockId::new(2).unwrap(),
-            bindings: Vec::new(),
-            structural_bindings: Vec::new(),
-            structural_case: None,
-            work: Vec::new(),
-        };
-        let b0 = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions: vec![
+        let succ = |edge: u64| sem_succ(Some(eid(edge)), SelectedBlockId(1), bid(2), Vec::new());
+        let b0 = make_block(
+            SelectedBlockId(0),
+            SelectedBlockOrigin::Source(bid(1)),
+            vec![
                 crate::allocation::rewrites::instruction(
                     fa_id,
                     SelectedInstructionKind::FrameAddress {
@@ -7879,7 +6829,7 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
                     &[VirtualRegisterId(0), VirtualRegisterId(1)],
                 ),
             ],
-            terminator: SelectedTerminator::ConditionalBranch {
+            SelectedTerminator::ConditionalBranch {
                 instruction: crate::allocation::rewrites::instruction(
                     SelectedInstructionId(3),
                     SelectedInstructionKind::ConditionalBranchNonZero,
@@ -7889,65 +6839,53 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
                 when_nonzero: succ(1),
                 when_zero: succ(2),
             },
-        };
-        let b1 = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: vec![crate::allocation::rewrites::instruction(
+        );
+        let b1 = make_block(
+            SelectedBlockId(1),
+            SelectedBlockOrigin::Source(bid(2)),
+            vec![crate::allocation::rewrites::instruction(
                 SelectedInstructionId(4),
                 SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
                 pstore_row,
                 &[VirtualRegisterId(0), VirtualRegisterId(1)],
             )],
-            terminator: SelectedTerminator::Return {
-                instruction: crate::allocation::rewrites::instruction(
+            ret_term(
+                crate::allocation::rewrites::instruction(
                     SelectedInstructionId(5),
                     SelectedInstructionKind::ReturnUnit,
                     ret_row,
                     &[],
                 ),
-                psi_return_edge: EdgeId::new(3).unwrap(),
-            },
-        };
+                eid(3),
+            ),
+        );
         let (_, base) = pointer_live_across_pressure(None, None);
         let mut function = base.plan().functions[0].clone();
         function.entry_block = SelectedBlockId(0);
         function.blocks = vec![b0, b1].into();
         let mut contracts = (*function.contracts).clone();
-        contracts.local_storage_slots = vec![SelectedLocalStorageSlot {
-            id: local_slot,
-            byte_size: 64,
-            alignment: 32,
-            reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
-        }];
+        contracts.local_storage_slots = vec![make_slot(local_slot, 64, 32)];
         contracts.memory_accesses.clear();
         contracts.boundary_settlements.clear();
         contracts.calls.clear();
         contracts.outgoing_arguments.clear();
         contracts.virtual_registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: fa_id,
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(256),
-                class: vec256_class,
-                origin: VirtualRegisterOrigin::AbiTransport {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_scratch(fa_id, 0),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(256),
+                vec256_class,
+                VirtualRegisterOrigin::AbiTransport {
                     instruction: load_id,
                     place,
                     byte_offset: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
         ];
         function.contracts = Arc::new(contracts);
         let mut plan = (*base.plan()).clone();
@@ -7957,15 +6895,9 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
             optimization_unit: base.optimization_unit,
             work_schedule: base.work_schedule,
         };
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &environment,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("16-byte aligned Packed256 spill preserves live flags across conditional branch");
+        let spilled = run_spill(&selected, VirtualRegisterId(1), &environment).expect(
+            "16-byte aligned Packed256 spill preserves live flags across conditional branch",
+        );
         assign(&environment, &spilled)
             .expect("home assignment succeeds after 16-byte aligned Packed256 spill");
     }
@@ -8002,13 +6934,7 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
         let mut registers = Vec::new();
 
         // Seed register 0 (GPR) -> register 1 (scalar float base in FLOAT64 / VECTOR128).
-        body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(0x3ff0_0000_0000_0000),
-            },
-            materialize_i64,
-            &[0],
-        );
+        body.push(mat_u64(0x3ff0_0000_0000_0000), materialize_i64, &[0]);
         registers.push(scratch(0, gpr_class, unsigned(64)));
         body.push(SelectedInstructionKind::BitsToFloat64, bits_to_f64, &[0, 1]);
         registers.push(scratch(
@@ -8081,12 +7007,7 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
             &[ptr_reg, bits_reg],
         );
 
-        let slots = vec![SelectedLocalStorageSlot {
-            id: out_slot,
-            byte_size: 8,
-            alignment: 8,
-            reason: selected_instructions::StackSlotReason::for_test_slot(out_slot),
-        }];
+        let slots = vec![make_slot(out_slot, 8, 8)];
         let selected = program(&environment, slots, registers, body, Vec::new());
 
         let initial_err = assign(&environment, &selected).unwrap_err();
@@ -8246,12 +7167,7 @@ fn check_packed_pressure(zeros: bool) {
                 &[ptr, v],
             );
         }
-        let slots = vec![SelectedLocalStorageSlot {
-            id: array,
-            byte_size: 16 * COUNT,
-            alignment: 16,
-            reason: selected_instructions::StackSlotReason::for_test_slot(array),
-        }];
+        let slots = vec![make_slot(array, 16 * COUNT, 16)];
         let selected = program(&environment, slots, registers, body, Vec::new());
 
         let initial_err = assign(&environment, &selected).unwrap_err();
@@ -8456,10 +7372,7 @@ fn check_call_pressure(with_constants: bool) {
         target: SelectedCallTarget::Machine(MachineId::new(machine).unwrap()),
     };
     let result = |id, instruction| VirtualRegister {
-        origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction,
-            operand: 1,
-        },
+        origin: orig_scratch(instruction, 1),
         ..scratch(id, class, unsigned(64))
     };
 
@@ -8474,18 +7387,9 @@ fn check_call_pressure(with_constants: bool) {
     for call_index in 0..24 {
         let constant = registers.len() as u32;
         if with_constants {
-            let instruction = body.push(
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(call_index + 1),
-                },
-                keys.materialize_i64,
-                &[constant],
-            );
+            let instruction = body.push(mat_u64(call_index + 1), keys.materialize_i64, &[constant]);
             registers.push(VirtualRegister {
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction,
-                    operand: 0,
-                },
+                origin: orig_scratch(instruction, 0),
                 ..scratch(constant, class, unsigned(64))
             });
         }
@@ -8594,15 +7498,13 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
     }
     entry.instructions.insert(0, pointer);
     let exit_use = stores.pop().unwrap();
-    let successor = |id: u32, edge: u64| SelectedSuccessor {
-        role: SelectedSuccessorRole::Semantic,
-        psi_edge: Some(EdgeId::new(edge).unwrap()),
-        block: SelectedBlockId(id),
-        source_target: BlockId::new(u64::from(id) + 1).unwrap(),
-        bindings: vec![],
-        structural_bindings: vec![],
-        structural_case: None,
-        work: vec![],
+    let successor = |id: u32, edge: u64| {
+        sem_succ(
+            Some(eid(edge)),
+            SelectedBlockId(id),
+            BlockId::new(u64::from(id) + 1).unwrap(),
+            vec![],
+        )
     };
     let instruction = |id, kind, key, regs: &[VirtualRegisterId]| {
         crate::allocation::rewrites::instruction(
@@ -8614,20 +7516,22 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
     };
     let ret = std::mem::replace(
         &mut entry.terminator,
-        SelectedTerminator::Jump {
-            instruction: instruction(100, SelectedInstructionKind::Jump, keys.jump, &[]),
-            successor: successor(1, 2),
-        },
-    );
-    let branch = |id, block, edge| SelectedTerminator::ConditionalBranchZero {
-        instruction: instruction(
-            id,
-            SelectedInstructionKind::ConditionalBranchZero,
-            keys.conditional_branch,
-            &[],
+        jump_term(
+            instruction(100, SelectedInstructionKind::Jump, keys.jump, &[]),
+            successor(1, 2),
         ),
-        when_nonzero: successor(block, edge),
-        when_zero: successor(block + 1, edge + 1),
+    );
+    let branch = |id, block, edge| {
+        br_zero_term(
+            instruction(
+                id,
+                SelectedInstructionKind::ConditionalBranchZero,
+                keys.conditional_branch,
+                &[],
+            ),
+            successor(block + 1, edge + 1),
+            successor(block, edge),
+        )
     };
     let compare = |id| {
         instruction(
@@ -8654,12 +7558,12 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
         (2, later, branch(112, 2, 5)),
         (3, vec![], ret),
     ] {
-        function.blocks.push(SelectedBlock {
-            id: SelectedBlockId(id),
-            origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
+        function.blocks.push(make_block(
+            SelectedBlockId(id),
+            SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
             instructions,
             terminator,
-        });
+        ));
     }
     let (_, recovered) = recover_full_pressure(&env, &selected);
     let traffic: Vec<_> = recovered
@@ -8741,30 +7645,18 @@ fn x86_incoming_stack_arg_load_rematerializes_without_spill_slot_across_live_fla
         &[2],
     );
     let registers = vec![
-        VirtualRegister {
-            id: VirtualRegisterId(0),
-            scalar_type: unsigned(64),
-            class: gpr_class,
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: load_id,
-                operand: 0,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
+        vreg_plain(
+            VirtualRegisterId(0),
+            unsigned(64),
+            gpr_class,
+            orig_scratch(load_id, 0),
+        ),
         scratch(1, gpr_class, unsigned(64)),
         scratch(2, gpr_class, unsigned(64)),
     ];
     let selected = program(&environment, Vec::new(), registers, body, Vec::new());
-    let remat = rematerialize_selected_runtime_value(
-        &selected,
-        0,
-        VirtualRegisterId(0),
-        &environment,
-        budget(),
-        &dominance(&selected),
-    )
-    .expect("incoming stack-arg Load64Frame must rematerialize cleanly across live flags");
+    let remat = run_remat(&selected, VirtualRegisterId(0), &environment)
+        .expect("incoming stack-arg Load64Frame must rematerialize cleanly across live flags");
     assert!(
         remat.selected_plan().functions[0]
             .contracts
@@ -8819,30 +7711,18 @@ fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
         &[0, 2],
     );
     let regs_img = vec![
-        VirtualRegister {
-            id: VirtualRegisterId(0),
-            scalar_type: unsigned(64),
-            class: gpr_class,
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: img_def,
-                operand: 0,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
+        vreg_plain(
+            VirtualRegisterId(0),
+            unsigned(64),
+            gpr_class,
+            orig_scratch(img_def, 0),
+        ),
         scratch(1, gpr_class, unsigned(64)),
         scratch(2, gpr_class, unsigned(64)),
     ];
     let selected_img = program(&environment, Vec::new(), regs_img, body_img, Vec::new());
-    let remat_img = rematerialize_selected_runtime_value(
-        &selected_img,
-        0,
-        VirtualRegisterId(0),
-        &environment,
-        budget(),
-        &dominance(&selected_img),
-    )
-    .expect("ByteLiteral ImageAddress must rematerialize cleanly");
+    let remat_img = run_remat(&selected_img, VirtualRegisterId(0), &environment)
+        .expect("ByteLiteral ImageAddress must rematerialize cleanly");
     assert!(
         remat_img.selected_plan().functions[0]
             .contracts
@@ -8884,30 +7764,18 @@ fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
         &[2],
     );
     let regs_in = vec![
-        VirtualRegister {
-            id: VirtualRegisterId(0),
-            scalar_type: unsigned(64),
-            class: gpr_class,
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: frame_def,
-                operand: 0,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
+        vreg_plain(
+            VirtualRegisterId(0),
+            unsigned(64),
+            gpr_class,
+            orig_scratch(frame_def, 0),
+        ),
         scratch(1, gpr_class, unsigned(64)),
         scratch(2, gpr_class, unsigned(64)),
     ];
     let selected_in = program(&environment, Vec::new(), regs_in, body_in, Vec::new());
-    let remat_in = rematerialize_selected_runtime_value(
-        &selected_in,
-        0,
-        VirtualRegisterId(0),
-        &environment,
-        budget(),
-        &dominance(&selected_in),
-    )
-    .expect("Incoming FrameAddress must rematerialize cleanly across live flags");
+    let remat_in = run_remat(&selected_in, VirtualRegisterId(0), &environment)
+        .expect("Incoming FrameAddress must rematerialize cleanly across live flags");
     assert!(
         remat_in.selected_plan().functions[0]
             .contracts
@@ -8933,15 +7801,13 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
             regs,
         )
     };
-    let succ = |id: u32, edge: u64| SelectedSuccessor {
-        role: SelectedSuccessorRole::Semantic,
-        psi_edge: Some(EdgeId::new(edge).unwrap()),
-        block: SelectedBlockId(id),
-        source_target: BlockId::new(u64::from(id) + 1).unwrap(),
-        bindings: vec![],
-        structural_bindings: vec![],
-        structural_case: None,
-        work: vec![],
+    let succ = |id: u32, edge: u64| {
+        sem_succ(
+            Some(eid(edge)),
+            SelectedBlockId(id),
+            BlockId::new(u64::from(id) + 1).unwrap(),
+            vec![],
+        )
     };
     let count_frame_loads = |block: &SelectedBlock| -> usize {
         block
@@ -8964,28 +7830,21 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
             &[1, 0],
         );
         let registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: def_id,
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::EntryParameter {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_scratch(def_id, 1),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::EntryParameter {
                     parameter_index: 0,
-                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    source_value: vid(1),
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
             scratch(2, gpr_class, unsigned(64)),
             scratch(3, gpr_class, unsigned(64)),
         ];
@@ -8993,15 +7852,15 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
         let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
         let ret_term = std::mem::replace(
             &mut function.blocks[0].terminator,
-            SelectedTerminator::Jump {
-                instruction: make_inst(100, SelectedInstructionKind::Jump, keys.jump, &[]),
-                successor: succ(1, 2),
-            },
+            jump_term(
+                make_inst(100, SelectedInstructionKind::Jump, keys.jump, &[]),
+                succ(1, 2),
+            ),
         );
-        let loop_block = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: vec![
+        let loop_block = make_block(
+            SelectedBlockId(1),
+            SelectedBlockOrigin::Source(bid(2)),
+            vec![
                 make_inst(
                     101,
                     SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
@@ -9015,21 +7874,21 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
                     &[VirtualRegisterId(2)],
                 ),
             ],
-            terminator: SelectedTerminator::ConditionalBranchZero {
-                instruction: make_inst(
+            br_zero_term(
+                make_inst(
                     103,
                     SelectedInstructionKind::ConditionalBranchZero,
                     keys.conditional_branch,
                     &[],
                 ),
-                when_nonzero: succ(1, 3),
-                when_zero: succ(2, 4),
-            },
-        };
-        let call_block = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-            instructions: vec![
+                succ(2, 4),
+                succ(1, 3),
+            ),
+        );
+        let call_block = make_block(
+            SelectedBlockId(2),
+            SelectedBlockOrigin::Source(bid(3)),
+            vec![
                 make_inst(
                     104,
                     SelectedInstructionKind::CallUnit {
@@ -9047,20 +7906,13 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
                     &[VirtualRegisterId(0), VirtualRegisterId(3)],
                 ),
             ],
-            terminator: ret_term,
-        };
+            ret_term,
+        );
         function.blocks.push(loop_block);
         function.blocks.push(call_block);
 
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("call-boundary split spill succeeds");
+        let spilled = run_spill(&selected, VirtualRegisterId(0), &env)
+            .expect("call-boundary split spill succeeds");
         let f = &spilled.selected_plan().functions[0];
         assert_eq!(
             count_frame_loads(&f.blocks[1]),
@@ -9097,43 +7949,36 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
             &[],
         );
         let registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: def_id,
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::EntryParameter {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_scratch(def_id, 1),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::EntryParameter {
                     parameter_index: 0,
-                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    source_value: vid(1),
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
             scratch(2, gpr_class, unsigned(64)),
         ];
         let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
         let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
         let ret_term = std::mem::replace(
             &mut function.blocks[0].terminator,
-            SelectedTerminator::Jump {
-                instruction: make_inst(100, SelectedInstructionKind::Jump, keys.jump, &[]),
-                successor: succ(1, 2),
-            },
+            jump_term(
+                make_inst(100, SelectedInstructionKind::Jump, keys.jump, &[]),
+                succ(1, 2),
+            ),
         );
-        let loop_block = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: vec![
+        let loop_block = make_block(
+            SelectedBlockId(1),
+            SelectedBlockOrigin::Source(bid(2)),
+            vec![
                 make_inst(
                     101,
                     SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
@@ -9147,35 +7992,28 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
                     &[VirtualRegisterId(2)],
                 ),
             ],
-            terminator: SelectedTerminator::ConditionalBranchZero {
-                instruction: make_inst(
+            br_zero_term(
+                make_inst(
                     103,
                     SelectedInstructionKind::ConditionalBranchZero,
                     keys.conditional_branch,
                     &[],
                 ),
-                when_nonzero: succ(1, 3),
-                when_zero: succ(2, 4),
-            },
-        };
-        let exit_block = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-            instructions: Vec::new(),
-            terminator: ret_term,
-        };
+                succ(2, 4),
+                succ(1, 3),
+            ),
+        );
+        let exit_block = make_block(
+            SelectedBlockId(2),
+            SelectedBlockOrigin::Source(bid(3)),
+            Vec::new(),
+            ret_term,
+        );
         function.blocks.push(loop_block);
         function.blocks.push(exit_block);
 
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("call-free loop preheader hoist spill succeeds");
+        let spilled = run_spill(&selected, VirtualRegisterId(0), &env)
+            .expect("call-free loop preheader hoist spill succeeds");
         let f = &spilled.selected_plan().functions[0];
         assert_eq!(
             count_frame_loads(&f.blocks[0]),
@@ -9209,67 +8047,60 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
             &[1],
         );
         let registers = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: def_id,
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::EntryParameter {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_scratch(def_id, 1),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::EntryParameter {
                     parameter_index: 0,
-                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    source_value: vid(1),
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
             scratch(2, gpr_class, unsigned(64)),
         ];
         let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
         let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
         let ret_term = std::mem::replace(
             &mut function.blocks[0].terminator,
-            SelectedTerminator::ConditionalBranchZero {
-                instruction: make_inst(
+            br_zero_term(
+                make_inst(
                     100,
                     SelectedInstructionKind::ConditionalBranchZero,
                     keys.conditional_branch,
                     &[],
                 ),
-                when_nonzero: succ(1, 2),
-                when_zero: succ(2, 3),
-            },
+                succ(2, 3),
+                succ(1, 2),
+            ),
         );
-        let b1 = SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Jump {
-                instruction: make_inst(101, SelectedInstructionKind::Jump, keys.jump, &[]),
-                successor: succ(3, 4),
-            },
-        };
-        let b2 = SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Jump {
-                instruction: make_inst(102, SelectedInstructionKind::Jump, keys.jump, &[]),
-                successor: succ(3, 5),
-            },
-        };
-        let b3_loop = SelectedBlock {
-            id: SelectedBlockId(3),
-            origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
-            instructions: vec![
+        let b1 = make_block(
+            SelectedBlockId(1),
+            SelectedBlockOrigin::Source(bid(2)),
+            Vec::new(),
+            jump_term(
+                make_inst(101, SelectedInstructionKind::Jump, keys.jump, &[]),
+                succ(3, 4),
+            ),
+        );
+        let b2 = make_block(
+            SelectedBlockId(2),
+            SelectedBlockOrigin::Source(bid(3)),
+            Vec::new(),
+            jump_term(
+                make_inst(102, SelectedInstructionKind::Jump, keys.jump, &[]),
+                succ(3, 5),
+            ),
+        );
+        let b3_loop = make_block(
+            SelectedBlockId(3),
+            SelectedBlockOrigin::Source(bid(4)),
+            vec![
                 make_inst(
                     103,
                     SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
@@ -9283,37 +8114,30 @@ fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_rel
                     &[VirtualRegisterId(2)],
                 ),
             ],
-            terminator: SelectedTerminator::ConditionalBranchZero {
-                instruction: make_inst(
+            br_zero_term(
+                make_inst(
                     105,
                     SelectedInstructionKind::ConditionalBranchZero,
                     keys.conditional_branch,
                     &[],
                 ),
-                when_nonzero: succ(3, 6),
-                when_zero: succ(4, 7),
-            },
-        };
-        let b4_exit = SelectedBlock {
-            id: SelectedBlockId(4),
-            origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
-            instructions: Vec::new(),
-            terminator: ret_term,
-        };
+                succ(4, 7),
+                succ(3, 6),
+            ),
+        );
+        let b4_exit = make_block(
+            SelectedBlockId(4),
+            SelectedBlockOrigin::Source(bid(5)),
+            Vec::new(),
+            ret_term,
+        );
         function.blocks.push(b1);
         function.blocks.push(b2);
         function.blocks.push(b3_loop);
         function.blocks.push(b4_exit);
 
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("leaf multi-predecessor loop idom hoist spill succeeds");
+        let spilled = run_spill(&selected, VirtualRegisterId(0), &env)
+            .expect("leaf multi-predecessor loop idom hoist spill succeeds");
         let f = &spilled.selected_plan().functions[0];
         assert_eq!(
             count_frame_loads(&f.blocks[0]),
@@ -9436,10 +8260,7 @@ fn packed_broadcast_requires_a_stable_scalar_and_load_requires_a_shared_base() {
             let mut registers = vec![
                 scratch(0, scalar_class, unsigned(64)),
                 VirtualRegister {
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(1),
-                        operand: 1,
-                    },
+                    origin: orig_scratch(SelectedInstructionId(1), 1),
                     ..scratch(1, vector_class, unsigned(bits))
                 },
             ];
@@ -9447,14 +8268,7 @@ fn packed_broadcast_requires_a_stable_scalar_and_load_requires_a_shared_base() {
                 registers.push(scratch(2, scalar_class, unsigned(64)));
             }
             let selected = program(&environment, Vec::new(), registers, body, Vec::new());
-            let result = rematerialize_selected_runtime_value(
-                &selected,
-                0,
-                VirtualRegisterId(1),
-                &environment,
-                budget(),
-                &dominance(&selected),
-            );
+            let result = run_remat(&selected, VirtualRegisterId(1), &environment);
             if redefine || matches!(kind, Kind::PackedLoad512 { .. }) {
                 assert!(matches!(
                     result,
@@ -9516,10 +8330,7 @@ fn zmm_pressure_rematerializes_without_spill_slots() {
             let first = usize::from(kind == Kind::PackedMaterializeZero512);
             let instruction = body.push(kind, key, &operands[first..]);
             registers.push(VirtualRegister {
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction,
-                    operand: (1 - first) as u16,
-                },
+                origin: orig_scratch(instruction, (1 - first) as u16),
                 ..scratch(vector, vector_class, unsigned(512))
             });
         }
@@ -9536,10 +8347,7 @@ fn zmm_pressure_rematerializes_without_spill_slots() {
             &[34],
         );
         registers.push(VirtualRegister {
-            origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction,
-                operand: 0,
-            },
+            origin: orig_scratch(instruction, 0),
             ..scratch(34, scalar_class, unsigned(64))
         });
         for vector in (1..=33).rev() {
@@ -9551,12 +8359,7 @@ fn zmm_pressure_rematerializes_without_spill_slots() {
                 &[34, vector],
             );
         }
-        let slots = vec![SelectedLocalStorageSlot {
-            id: output,
-            byte_size: 33 * 64,
-            alignment: 16,
-            reason: selected_instructions::StackSlotReason::for_test_slot(output),
-        }];
+        let slots = vec![make_slot(output, 33 * 64, 16)];
         let mut selected = program(&environment, slots, registers, body, Vec::new());
         if matches!(kind, Kind::PackedLoad512 { .. }) {
             shared_borrow(&mut selected, place);
@@ -9662,42 +8465,28 @@ fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_b
         );
         let shared_place = PlaceId::new(1).unwrap();
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralParameter {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::StructuralParameter {
                     parameter_index: 0,
                     place: shared_place,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: vec256_ty,
-                class: vec256_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: load_def,
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                vec256_ty,
+                vec256_class,
+                orig_scratch(load_def, 1),
+            ),
             scratch(2, vec256_class, vec256_ty),
             scratch(3, vec256_class, vec256_ty),
         ];
         let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
         shared_borrow(&mut selected, shared_place);
-        let remat = rematerialize_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &env,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("read-only SharedBorrow PackedLoad256 must rematerialize cleanly");
+        let remat = run_remat(&selected, VirtualRegisterId(1), &env)
+            .expect("read-only SharedBorrow PackedLoad256 must rematerialize cleanly");
         assert!(
             remat.selected_plan().functions[0]
                 .contracts
@@ -9728,39 +8517,25 @@ fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_b
             &[1, 1, 2],
         );
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::EntryParameter {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::EntryParameter {
                     parameter_index: 0,
-                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    source_value: vid(1),
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: vec256_ty,
-                class: vec256_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: load_def,
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                vec256_ty,
+                vec256_class,
+                orig_scratch(load_def, 1),
+            ),
             scratch(2, vec256_class, vec256_ty),
         ];
         let selected = program(&env, Vec::new(), regs, body, Vec::new());
-        let err = rematerialize_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(1),
-            &env,
-            budget(),
-            &dominance(&selected),
-        );
+        let err = run_remat(&selected, VirtualRegisterId(1), &env);
         assert!(
             err.is_err(),
             "PackedLoad256 from non-proven-readonly base must NOT rematerialize"
@@ -9790,24 +8565,19 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
         );
         body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: def_v0,
-                    operand: 0,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_scratch(def_v0, 0),
+            ),
             scratch(1, gpr_class, unsigned(64)),
         ];
         let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
         let plan = Arc::make_mut(&mut selected.plan);
         let func = &mut plan.functions[0];
         let b0_insts = std::mem::take(&mut func.blocks[0].instructions);
-        let target_b = BlockId::new(2).unwrap();
+        let target_b = bid(2);
         let structural_case =
             attach_borrowed_case.then(|| selected_instructions::SelectedStructuralCaseEdge {
                 source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
@@ -9821,12 +8591,12 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
                 cleanup_actions: Vec::new(),
             });
         func.blocks = vec![
-            SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: b0_insts,
-                terminator: SelectedTerminator::Jump {
-                    instruction: SelectedInstruction {
+            make_block(
+                SelectedBlockId(0),
+                SelectedBlockOrigin::Source(bid(1)),
+                b0_insts,
+                jump_term(
+                    SelectedInstruction {
                         id: SelectedInstructionId(10),
                         kind: SelectedInstructionKind::Jump,
                         constraint: jump_row.key,
@@ -9836,9 +8606,9 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
                         clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: Default::default(),
                     },
-                    successor: SelectedSuccessor {
+                    SelectedSuccessor {
                         block: SelectedBlockId(1),
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        psi_edge: Some(eid(1)),
                         source_target: target_b,
                         role: SelectedSuccessorRole::Semantic,
                         bindings: Vec::new(),
@@ -9846,14 +8616,14 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
                         structural_case,
                         work: Vec::new(),
                     },
-                },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(target_b),
-                instructions: Vec::new(),
-                terminator: SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
+                ),
+            ),
+            make_block(
+                SelectedBlockId(1),
+                SelectedBlockOrigin::Source(target_b),
+                Vec::new(),
+                ret_term(
+                    SelectedInstruction {
                         id: SelectedInstructionId(11),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: ret_row.key,
@@ -9863,9 +8633,9 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
                         clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: Default::default(),
                     },
-                    psi_return_edge: EdgeId::new(2).unwrap(),
-                },
-            },
+                    eid(2),
+                ),
+            ),
         ]
         .into();
         selected
@@ -9874,27 +8644,11 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
     // Positive control without Borrowed case dispatch pointer: both rematerialization and spill succeed.
     let without_case = build_program(false);
     assert!(
-        rematerialize_selected_runtime_value(
-            &without_case,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&without_case),
-        )
-        .is_ok(),
+        run_remat(&without_case, VirtualRegisterId(0), &env).is_ok(),
         "control constant v0 without Borrowed case pointer should rematerialize"
     );
     assert!(
-        spill_selected_runtime_value(
-            &without_case,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&without_case),
-        )
-        .is_ok(),
+        run_spill(&without_case, VirtualRegisterId(0), &env).is_ok(),
         "control constant v0 without Borrowed case pointer should spill"
     );
 
@@ -9903,25 +8657,11 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
     // `structural_case.source.pointer` to the reloaded register.
     let with_case = build_program(true);
     assert!(matches!(
-        rematerialize_selected_runtime_value(
-            &with_case,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&with_case),
-        ),
+        run_remat(&with_case, VirtualRegisterId(0), &env),
         Err(RuntimeRematerializationError::UnsupportedUse)
     ));
-    let spilled = spill_selected_runtime_value(
-        &with_case,
-        0,
-        VirtualRegisterId(0),
-        &env,
-        budget(),
-        &dominance(&with_case),
-    )
-    .expect("runtime spill should reload and rewrite Borrowed case dispatch pointer");
+    let spilled = run_spill(&with_case, VirtualRegisterId(0), &env)
+        .expect("runtime spill should reload and rewrite Borrowed case dispatch pointer");
     let rewritten_fn = &spilled.transformed().functions[0];
     let SelectedTerminator::Jump { successor, .. } = &rewritten_fn.blocks[0].terminator else {
         panic!("expected Jump terminator");
@@ -10042,17 +8782,12 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
         let b2_insts = vec![use_before_origin, origin_def, use_after_origin];
 
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: origin_def_id,
-                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_res(origin_def_id, vid(1)),
+            ),
             scratch(1, gpr_class, unsigned(64)),
             scratch(2, gpr_class, unsigned(64)),
             scratch(3, gpr_class, unsigned(64)),
@@ -10067,15 +8802,15 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
         let mut selected = program(&env, Vec::new(), regs, dummy_body, Vec::new());
         let plan = Arc::make_mut(&mut selected.plan);
         let func = &mut plan.functions[0];
-        let b1_source = BlockId::new(2).unwrap();
-        let b2_source = BlockId::new(3).unwrap();
+        let b1_source = bid(2);
+        let b2_source = bid(3);
         func.blocks = vec![
-            SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: b0_insts,
-                terminator: SelectedTerminator::Jump {
-                    instruction: SelectedInstruction {
+            make_block(
+                SelectedBlockId(0),
+                SelectedBlockOrigin::Source(bid(1)),
+                b0_insts,
+                jump_term(
+                    SelectedInstruction {
                         id: SelectedInstructionId(100),
                         kind: SelectedInstructionKind::Jump,
                         constraint: jump_row.key,
@@ -10085,24 +8820,15 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
                         clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: Default::default(),
                     },
-                    successor: SelectedSuccessor {
-                        block: SelectedBlockId(1),
-                        psi_edge: Some(EdgeId::new(1).unwrap()),
-                        source_target: b1_source,
-                        role: SelectedSuccessorRole::Semantic,
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(b1_source),
-                instructions: b1_insts,
-                terminator: SelectedTerminator::Jump {
-                    instruction: SelectedInstruction {
+                    sem_succ(Some(eid(1)), SelectedBlockId(1), b1_source, Vec::new()),
+                ),
+            ),
+            make_block(
+                SelectedBlockId(1),
+                SelectedBlockOrigin::Source(b1_source),
+                b1_insts,
+                jump_term(
+                    SelectedInstruction {
                         id: SelectedInstructionId(101),
                         kind: SelectedInstructionKind::Jump,
                         constraint: jump_row.key,
@@ -10112,24 +8838,15 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
                         clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: Default::default(),
                     },
-                    successor: SelectedSuccessor {
-                        block: SelectedBlockId(2),
-                        psi_edge: Some(EdgeId::new(2).unwrap()),
-                        source_target: b2_source,
-                        role: SelectedSuccessorRole::Semantic,
-                        bindings: Vec::new(),
-                        structural_bindings: Vec::new(),
-                        structural_case: None,
-                        work: Vec::new(),
-                    },
-                },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::Source(b2_source),
-                instructions: b2_insts,
-                terminator: SelectedTerminator::Return {
-                    instruction: SelectedInstruction {
+                    sem_succ(Some(eid(2)), SelectedBlockId(2), b2_source, Vec::new()),
+                ),
+            ),
+            make_block(
+                SelectedBlockId(2),
+                SelectedBlockOrigin::Source(b2_source),
+                b2_insts,
+                ret_term(
+                    SelectedInstruction {
                         id: SelectedInstructionId(102),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: ret_row.key,
@@ -10139,9 +8856,9 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
                         clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: Default::default(),
                     },
-                    psi_return_edge: EdgeId::new(3).unwrap(),
-                },
-            },
+                    eid(3),
+                ),
+            ),
         ]
         .into();
         selected
@@ -10149,15 +8866,8 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
 
     // Positive: preheader defines v0 before any use in b1 or b2.
     let valid = build_program(true);
-    let spilled = spill_selected_runtime_value(
-        &valid,
-        0,
-        VirtualRegisterId(0),
-        &env,
-        budget(),
-        &dominance(&valid),
-    )
-    .expect("multi-def InstructionResult defined on all paths must admit spill");
+    let spilled = run_spill(&valid, VirtualRegisterId(0), &env)
+        .expect("multi-def InstructionResult defined on all paths must admit spill");
     assign(&env, &spilled).expect("home assignment succeeds after multi-def spill");
 
     // Verify both preheader def (b0) and origin def (b2) emitted spill stores,
@@ -10210,15 +8920,7 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
     // Negative twin: without the preheader def, b1 and b2 use v0 before any definition.
     let invalid = build_program(false);
     assert_eq!(
-        spill_selected_runtime_value(
-            &invalid,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&invalid),
-        )
-        .err(),
+        run_spill(&invalid, VirtualRegisterId(0), &env).err(),
         Some(RuntimeSpillError::UnsupportedUse),
         "single-def InstructionResult with use-before-def must still fail closed"
     );
@@ -10305,55 +9007,38 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
             &[2, 3, 4],
         );
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralParameter {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::StructuralParameter {
                     parameter_index: 0,
                     place: shared_place,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::AbiTransport {
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::AbiTransport {
                     instruction: ptr_load,
                     place: shared_place,
                     byte_offset: 0,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(2),
-                scalar_type: vec256_ty,
-                class: vec256_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: load_def,
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
+            vreg_plain(
+                VirtualRegisterId(2),
+                vec256_ty,
+                vec256_class,
+                orig_scratch(load_def, 1),
+            ),
             scratch(3, vec256_class, vec256_ty),
             scratch(4, vec256_class, vec256_ty),
         ];
         let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
         attach_shared_borrow(&mut selected);
         assert!(
-            rematerialize_selected_runtime_value(
-                &selected,
-                0,
-                VirtualRegisterId(2),
-                &env,
-                budget(),
-                &dominance(&selected),
-            )
-            .is_err(),
+            run_remat(&selected, VirtualRegisterId(2), &env).is_err(),
             "PackedLoad256 off a Load64-defined AbiTransport pointer must be refused"
         );
     }
@@ -10393,43 +9078,28 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
                 },
             );
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralParameter {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::StructuralParameter {
                     parameter_index: 0,
                     place: shared_place,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: vec256_ty,
-                class: vec256_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: load_def,
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                vec256_ty,
+                vec256_class,
+                orig_scratch(load_def, 1),
+            ),
             scratch(2, vec256_class, vec256_ty),
             scratch(3, vec256_class, vec256_ty),
         ];
         let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
         attach_shared_borrow(&mut selected);
         assert!(
-            rematerialize_selected_runtime_value(
-                &selected,
-                0,
-                VirtualRegisterId(1),
-                &env,
-                budget(),
-                &dominance(&selected),
-            )
-            .is_err(),
+            run_remat(&selected, VirtualRegisterId(1), &env).is_err(),
             "multi-use non-constant rematerialization with provenance.work must be refused"
         );
     }
@@ -10438,15 +9108,14 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
 #[test]
 fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors() {
     use selected_instructions::{SelectedBoundarySettlement, SelectedBoundarySettlementPayload};
-    use semantic_vocabulary::{IntegerValue, ValueId};
 
     let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let keys = env.selected_keys();
     let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
     let exit_key = keys.hosted_exit_process_i32.unwrap();
     let exit_row = env.constraint(exit_key).unwrap();
-    let exit_edge = EdgeId::new(9).unwrap();
-    let exit_value = ValueId::new(5).unwrap();
+    let exit_edge = eid(9);
+    let exit_value = vid(5);
     let claim_op = OperationId::new(11).unwrap();
 
     let claim_settlement = |instruction_index: u32| SelectedBoundarySettlement {
@@ -10530,44 +9199,20 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
             environment: &env,
             instructions: Vec::new(),
         };
-        let def_id = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(42),
-            },
-            keys.materialize_i64,
-            &[0],
-        );
-        body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(99),
-            },
-            keys.materialize_i64,
-            &[1],
-        );
+        let def_id = body.push(mat_u64(42), keys.materialize_i64, &[0]);
+        body.push(mat_u64(99), keys.materialize_i64, &[1]);
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: def_id,
-                    source_value: exit_value,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_res(def_id, exit_value),
+            ),
             scratch(1, gpr_class, unsigned(64)),
         ];
         let selected = build_exit_program(body, regs, 0);
-        let rewritten = rematerialize_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("terminator rematerialization must succeed");
+        let rewritten = run_remat(&selected, VirtualRegisterId(0), &env)
+            .expect("terminator rematerialization must succeed");
         let func = &rewritten.selected_plan().functions[0];
         assert_eq!(func.blocks[0].instructions.len(), 3);
         assert_eq!(
@@ -10590,44 +9235,22 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
             environment: &env,
             instructions: Vec::new(),
         };
-        let def0 = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(7),
-            },
-            keys.materialize_i64,
-            &[0],
-        );
-        let def1 = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(11),
-            },
-            keys.materialize_i64,
-            &[1],
-        );
+        let def0 = body.push(mat_u64(7), keys.materialize_i64, &[0]);
+        let def1 = body.push(mat_u64(11), keys.materialize_i64, &[1]);
         body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 2]);
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: def0,
-                    source_value: exit_value,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: def1,
-                    source_value: ValueId::new(6).unwrap(),
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_res(def0, exit_value),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(64),
+                gpr_class,
+                orig_res(def1, vid(6)),
+            ),
             scratch(2, gpr_class, unsigned(64)),
         ];
         build_exit_program(body, regs, 0)
@@ -10635,15 +9258,8 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
 
     {
         let selected = build_spill_case();
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("single terminator spill must succeed");
+        let spilled = run_spill(&selected, VirtualRegisterId(0), &env)
+            .expect("single terminator spill must succeed");
         let func = &spilled.selected_plan().functions[0];
         let new_len = func.blocks[0].instructions.len() as u32;
         assert!(new_len > 3);
@@ -10712,8 +9328,6 @@ fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors(
 
 #[test]
 fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instruction() {
-    use semantic_vocabulary::{IntegerValue, ValueId};
-
     let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let keys = env.selected_keys();
     let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
@@ -10727,20 +9341,8 @@ fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instru
             environment: &env,
             instructions: Vec::new(),
         };
-        let def0 = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(5),
-            },
-            keys.materialize_i64,
-            &[0],
-        );
-        let def1 = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(9),
-            },
-            keys.materialize_i64,
-            &[1],
-        );
+        let def0 = body.push(mat_u64(5), keys.materialize_i64, &[0]);
+        let def1 = body.push(mat_u64(9), keys.materialize_i64, &[1]);
         body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 3]);
         // Construct a synthetic instruction with two uses of v0 both pinned to `rax`.
         let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 2]);
@@ -10754,28 +9356,18 @@ fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instru
         use_inst.operands[2].tied_to = None;
 
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: def0,
-                    source_value: ValueId::new(1).unwrap(),
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: def1,
-                    source_value: ValueId::new(2).unwrap(),
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_res(def0, vid(1)),
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                unsigned(64),
+                gpr_class,
+                orig_res(def1, vid(2)),
+            ),
             scratch(2, gpr_class, unsigned(64)),
             scratch(3, gpr_class, unsigned(64)),
         ];
@@ -10785,15 +9377,8 @@ fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instru
     // Single spill
     {
         let (selected, use_id) = build_case();
-        let spilled = spill_selected_runtime_value(
-            &selected,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&selected),
-        )
-        .expect("single spill with duplicate fixed_view must succeed");
+        let spilled = run_spill(&selected, VirtualRegisterId(0), &env)
+            .expect("single spill with duplicate fixed_view must succeed");
         let rewritten = spilled.selected_plan().functions[0].blocks[0]
             .instructions
             .iter()
@@ -10856,8 +9441,6 @@ fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instru
 
 #[test]
 fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
-    use semantic_vocabulary::{IntegerValue, ValueId};
-
     let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let keys = env.selected_keys();
     let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
@@ -10869,20 +9452,8 @@ fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
         environment: &env,
         instructions: Vec::new(),
     };
-    let def0 = body.push(
-        SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(1),
-        },
-        keys.materialize_i64,
-        &[0],
-    );
-    let def1 = body.push(
-        SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(2),
-        },
-        keys.materialize_i64,
-        &[1],
-    );
+    let def0 = body.push(mat_u64(1), keys.materialize_i64, &[0]);
+    let def1 = body.push(mat_u64(2), keys.materialize_i64, &[1]);
     // Clobber `shared_slot` between `def0`/`def1` and their uses.
     body.push(
         SelectedInstructionKind::Store64 {
@@ -10895,28 +9466,18 @@ fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
     body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 4]);
     body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 5]);
     let regs = vec![
-        VirtualRegister {
-            id: VirtualRegisterId(0),
-            scalar_type: unsigned(64),
-            class: gpr_class,
-            origin: VirtualRegisterOrigin::InstructionResult {
-                instruction: def0,
-                source_value: ValueId::new(1).unwrap(),
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
-        VirtualRegister {
-            id: VirtualRegisterId(1),
-            scalar_type: unsigned(64),
-            class: gpr_class,
-            origin: VirtualRegisterOrigin::InstructionResult {
-                instruction: def1,
-                source_value: ValueId::new(2).unwrap(),
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
+        vreg_plain(
+            VirtualRegisterId(0),
+            unsigned(64),
+            gpr_class,
+            orig_res(def0, vid(1)),
+        ),
+        vreg_plain(
+            VirtualRegisterId(1),
+            unsigned(64),
+            gpr_class,
+            orig_res(def1, vid(2)),
+        ),
         scratch(2, gpr_class, unsigned(64)),
         scratch(3, gpr_class, unsigned(64)),
         scratch(4, gpr_class, unsigned(64)),
@@ -10924,12 +9485,7 @@ fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
     ];
     let selected = program(
         &env,
-        vec![SelectedLocalStorageSlot {
-            id: shared_slot,
-            byte_size: 8,
-            alignment: 8,
-            reason: selected_instructions::StackSlotReason::for_test_slot(shared_slot),
-        }],
+        vec![make_slot(shared_slot, 8, 8)],
         regs,
         body,
         Vec::new(),
@@ -11055,54 +9611,39 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
             &[1, 2, 3],
         );
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralParameter {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::StructuralParameter {
                     parameter_index: 0,
                     place: shared_place,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: vec256_ty,
-                class: vec256_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: load_def,
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                vec256_ty,
+                vec256_class,
+                orig_scratch(load_def, 1),
+            ),
             scratch(2, vec256_class, vec256_ty),
             scratch(3, vec256_class, vec256_ty),
             scratch(4, gpr_class, unsigned(64)),
         ];
-        let accesses = vec![SelectedMemoryAccess {
-            instruction: write_inst,
-            origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(
+        let accesses = vec![mem_access(
+            write_inst,
+            selected_instructions::SelectedMemoryAccessRole::WriteBacking,
+            selected_instructions::SelectedMemoryAccessOrigin::Operation(
                 OperationId::new(1).unwrap(),
             ),
-            place: shared_place,
-            byte_offset: 0,
-            byte_count: 32,
-            role: selected_instructions::SelectedMemoryAccessRole::WriteBacking,
-        }];
+            shared_place,
+            0,
+            32,
+        )];
         let mut selected = program(&env, Vec::new(), regs, body, accesses);
         attach_shared_borrow(&mut selected);
         assert!(
-            rematerialize_selected_runtime_value(
-                &selected,
-                0,
-                VirtualRegisterId(1),
-                &env,
-                budget(),
-                &dominance(&selected),
-            )
-            .is_err(),
+            run_remat(&selected, VirtualRegisterId(1), &env).is_err(),
             "ReadOnlyPackedLoad must refuse places written by non-WritePlace roles"
         );
     }
@@ -11144,43 +9685,28 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
                 },
             );
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::StructuralParameter {
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                VirtualRegisterOrigin::StructuralParameter {
                     parameter_index: 0,
                     place: shared_place,
                 },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
-            VirtualRegister {
-                id: VirtualRegisterId(1),
-                scalar_type: vec256_ty,
-                class: vec256_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
-                    instruction: load_def,
-                    operand: 1,
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            ),
+            vreg_plain(
+                VirtualRegisterId(1),
+                vec256_ty,
+                vec256_class,
+                orig_scratch(load_def, 1),
+            ),
             scratch(2, vec256_class, vec256_ty),
             scratch(3, gpr_class, unsigned(64)),
         ];
         let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
         attach_shared_borrow(&mut selected);
         assert!(
-            rematerialize_selected_runtime_value(
-                &selected,
-                0,
-                VirtualRegisterId(1),
-                &env,
-                budget(),
-                &dominance(&selected),
-            )
-            .is_err(),
+            run_remat(&selected, VirtualRegisterId(1), &env).is_err(),
             "single-use non-constant rematerialization with provenance.work must be refused"
         );
 
@@ -11196,15 +9722,7 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
             },
         );
         assert_eq!(
-            rematerialize_selected_runtime_value(
-                &with_direct_obl,
-                0,
-                VirtualRegisterId(1),
-                &env,
-                budget(),
-                &dominance(&with_direct_obl),
-            )
-            .err(),
+            run_remat(&with_direct_obl, VirtualRegisterId(1), &env).err(),
             Some(RuntimeRematerializationError::UnsupportedValue),
             "non-constant rematerialization with direct obligations must be refused"
         );
@@ -11219,15 +9737,7 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
             [0]
         .provenance = inlined_prov;
         assert_eq!(
-            rematerialize_selected_runtime_value(
-                &with_inlined_obl,
-                0,
-                VirtualRegisterId(1),
-                &env,
-                budget(),
-                &dominance(&with_inlined_obl),
-            )
-            .err(),
+            run_remat(&with_inlined_obl, VirtualRegisterId(1), &env).err(),
             Some(RuntimeRematerializationError::UnsupportedValue),
             "non-constant rematerialization with inlined obligations must be refused"
         );
@@ -11237,15 +9747,7 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
         std::sync::Arc::make_mut(&mut clean.plan).functions[0].blocks[0].instructions[0]
             .provenance = selected_instructions::SelectedInstructionProvenance::default();
         assert!(
-            rematerialize_selected_runtime_value(
-                &clean,
-                0,
-                VirtualRegisterId(1),
-                &env,
-                budget(),
-                &dominance(&clean),
-            )
-            .is_ok(),
+            run_remat(&clean, VirtualRegisterId(1), &env).is_ok(),
             "clean non-constant rematerialization without work or obligations should succeed"
         );
     }
@@ -11303,13 +9805,7 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
     let mut transports = Vec::new();
     for index in 0..2u32 {
         let source_value = ValueId::new(u64::from(index) + 1).unwrap();
-        let def = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(11),
-            },
-            keys.materialize_i64,
-            &[index * 2],
-        );
+        let def = body.push(mat_u64(11), keys.materialize_i64, &[index * 2]);
         let copy = body.push(
             SelectedInstructionKind::CopyI64,
             keys.copy_i64,
@@ -11320,10 +9816,7 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
                 id: VirtualRegisterId(instruction.0),
                 scalar_type: unsigned(64),
                 class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction,
-                    source_value,
-                },
+                origin: orig_res(instruction, source_value),
                 definition_site: None,
                 entry_fixed_view: None,
             });
@@ -11485,7 +9978,6 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
 #[test]
 fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef_conflict() {
     use crate::allocation::{RuntimeSplitError, ValidatedRuntimeSplit};
-    use semantic_vocabulary::{IntegerValue, ValueId};
 
     let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let keys = env.selected_keys();
@@ -11502,13 +9994,7 @@ fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef
             environment: &env,
             instructions: Vec::new(),
         };
-        let def0 = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(5),
-            },
-            keys.materialize_i64,
-            &[0],
-        );
+        let def0 = body.push(mat_u64(5), keys.materialize_i64, &[0]);
         let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 1]);
         let use_inst = body
             .instructions
@@ -11520,17 +10006,12 @@ fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef
         use_inst.operands[2].tied_to = None;
 
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: def0,
-                    source_value: ValueId::new(1).unwrap(),
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_res(def0, vid(1)),
+            ),
             scratch(1, gpr_class, unsigned(64)),
         ];
         let selected = program(&env, Vec::new(), regs, body, Vec::new());
@@ -11561,13 +10042,7 @@ fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef
             environment: &env,
             instructions: Vec::new(),
         };
-        let def0 = body.push(
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(5),
-            },
-            keys.materialize_i64,
-            &[0],
-        );
+        let def0 = body.push(mat_u64(5), keys.materialize_i64, &[0]);
         let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 1]);
         let use_inst = body
             .instructions
@@ -11580,17 +10055,12 @@ fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef
         use_inst.operands[2].tied_to = None;
 
         let regs = vec![
-            VirtualRegister {
-                id: VirtualRegisterId(0),
-                scalar_type: unsigned(64),
-                class: gpr_class,
-                origin: VirtualRegisterOrigin::InstructionResult {
-                    instruction: def0,
-                    source_value: ValueId::new(1).unwrap(),
-                },
-                definition_site: None,
-                entry_fixed_view: None,
-            },
+            vreg_plain(
+                VirtualRegisterId(0),
+                unsigned(64),
+                gpr_class,
+                orig_res(def0, vid(1)),
+            ),
             scratch(1, gpr_class, unsigned(64)),
         ];
         let selected = program(&env, Vec::new(), regs, body, Vec::new());
@@ -11620,11 +10090,6 @@ fn x86_loop_state_prefers_local_updates_to_sparse_inputs() {
 }
 
 fn check_loop_state(local: bool) {
-    use operation_evidence::provenance::ValueDefinitionSite;
-    use selected_instructions::{SelectedValueBinding, SelectedValueTransport};
-    use semantic_vocabulary::ValueId;
-    use target_vocabulary::ValueBinding;
-
     let env = environment();
     let keys = env.selected_keys();
     let class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
@@ -11637,7 +10102,7 @@ fn check_loop_state(local: bool) {
     let mut registers = vec![VirtualRegister {
         origin: VirtualRegisterOrigin::EntryParameter {
             parameter_index: 0,
-            source_value: ValueId::new(1).unwrap(),
+            source_value: vid(1),
         },
         ..scratch(0, class, unsigned(64))
     }];
@@ -11658,14 +10123,8 @@ fn check_loop_state(local: bool) {
             _ => (1, register - 1),
         };
         registers.push(VirtualRegister {
-            origin: VirtualRegisterOrigin::InstructionResult {
-                instruction,
-                source_value: ValueId::new(u64::from(register) + 1).unwrap(),
-            },
-            definition_site: Some(ValueDefinitionSite::Node {
-                block: BlockId::new(block).unwrap(),
-                node,
-            }),
+            origin: orig_res(instruction, ValueId::new(u64::from(register) + 1).unwrap()),
+            definition_site: node_site(bid(block), node),
             ..scratch(register, class, unsigned(64))
         });
     }
@@ -11688,26 +10147,13 @@ fn check_loop_state(local: bool) {
         &[18, 19],
     );
     registers.push(VirtualRegister {
-        origin: VirtualRegisterOrigin::BlockParameter {
-            source_value: ValueId::new(19).unwrap(),
-            block: SelectedBlockId(1),
-            parameter_index: 0,
-        },
-        definition_site: Some(ValueDefinitionSite::BlockParameter {
-            block: BlockId::new(2).unwrap(),
-            position: 0,
-        }),
+        origin: orig_param(vid(19), SelectedBlockId(1), 0),
+        definition_site: param_site(bid(2), 0),
         ..scratch(18, class, unsigned(64))
     });
     registers.push(VirtualRegister {
-        origin: VirtualRegisterOrigin::InstructionResult {
-            instruction: update,
-            source_value: ValueId::new(20).unwrap(),
-        },
-        definition_site: Some(ValueDefinitionSite::Node {
-            block: BlockId::new(2).unwrap(),
-            node: if local { 27 } else { 11 },
-        }),
+        origin: orig_res(update, vid(20)),
+        definition_site: node_site(bid(2), if local { 27 } else { 11 }),
         ..scratch(19, class, unsigned(64))
     });
     body.push(
@@ -11730,28 +10176,24 @@ fn check_loop_state(local: bool) {
             );
         }
     }
-    let successor = |block: u32, edge, argument: Option<u32>| SelectedSuccessor {
-        role: SelectedSuccessorRole::Semantic,
-        psi_edge: Some(EdgeId::new(edge).unwrap()),
-        block: SelectedBlockId(block),
-        source_target: BlockId::new(u64::from(block) + 1).unwrap(),
-        bindings: argument
-            .into_iter()
-            .map(|register| SelectedValueBinding {
-                semantic: ValueBinding {
-                    argument: ValueId::new(u64::from(register) + 1).unwrap(),
-                    parameter: ValueId::new(19).unwrap(),
-                    scalar_type: unsigned(64),
-                },
-                transport: SelectedValueTransport::Registers {
-                    argument: VirtualRegisterId(register),
-                    parameter: VirtualRegisterId(18),
-                },
-            })
-            .collect(),
-        structural_bindings: vec![],
-        structural_case: None,
-        work: vec![],
+    let successor = |block: u32, edge, argument: Option<u32>| {
+        sem_succ(
+            Some(eid(edge)),
+            SelectedBlockId(block),
+            BlockId::new(u64::from(block) + 1).unwrap(),
+            argument
+                .into_iter()
+                .map(|register| {
+                    reg_binding(
+                        ValueId::new(u64::from(register) + 1).unwrap(),
+                        vid(19),
+                        unsigned(64),
+                        VirtualRegisterId(register),
+                        VirtualRegisterId(18),
+                    )
+                })
+                .collect(),
+        )
     };
     let mut selected = program(&env, vec![], registers, body, vec![]);
     let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
@@ -11763,10 +10205,7 @@ fn check_loop_state(local: bool) {
     }
     let ret = std::mem::replace(
         &mut entry.terminator,
-        SelectedTerminator::Jump {
-            instruction: entry.instructions.pop().unwrap(),
-            successor: successor(1, 2, Some(17)),
-        },
+        jump_term(entry.instructions.pop().unwrap(), successor(1, 2, Some(17))),
     );
     assert!(matches!(
         inner.last().unwrap().kind,
@@ -11776,18 +10215,18 @@ fn check_loop_state(local: bool) {
         inner[inner.len() - 2].kind,
         SelectedInstructionKind::CompareI64Zero
     ));
-    let branch = SelectedTerminator::ConditionalBranchZero {
-        instruction: inner.pop().unwrap(),
-        when_nonzero: successor(1, 3, Some(19)),
-        when_zero: successor(2, 4, None),
-    };
+    let branch = br_zero_term(
+        inner.pop().unwrap(),
+        successor(2, 4, None),
+        successor(1, 3, Some(19)),
+    );
     for (block, instructions, terminator) in [(1, inner, branch), (2, exit, ret)] {
-        function.blocks.push(SelectedBlock {
-            id: SelectedBlockId(block),
-            origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(block) + 1).unwrap()),
+        function.blocks.push(make_block(
+            SelectedBlockId(block),
+            SelectedBlockOrigin::Source(BlockId::new(u64::from(block) + 1).unwrap()),
             instructions,
             terminator,
-        });
+        ));
     }
     for register in &function.virtual_registers {
         if let (
