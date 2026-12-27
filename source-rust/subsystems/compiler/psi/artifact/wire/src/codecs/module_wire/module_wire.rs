@@ -543,10 +543,8 @@ pub(crate) fn decode_module_body(
     account: &mut crate::LoadAccount,
 ) -> Result<(TerminalModule, crate::ClosedTypeCatalog), CodecError> {
     let vocabulary = Vocabulary::read(reader)?;
-    let mut storage = Tables::default();
-    for table in &mut storage {
-        *table = packed::read(reader, account)?;
-    }
+    let mut next = || packed::read(reader, account);
+    let storage: Tables<_> = [next()?, next()?, next()?, next()?, next()?, next()?];
     let mut tables = storage.each_ref().map(|table| Reader::new(table));
     let mut module = Module::read(&mut tables, vocabulary)?;
     module.pack_machine_columns();

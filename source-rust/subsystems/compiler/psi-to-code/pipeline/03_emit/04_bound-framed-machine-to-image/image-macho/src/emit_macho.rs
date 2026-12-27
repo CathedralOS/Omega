@@ -497,7 +497,7 @@ fn emit_macho_container_contents(
         .code_signature_offset
         .checked_add(plan.code_signature_size)
         .ok_or_else(|| macho_emission_error("Mach-O output file size overflows usize"))?;
-    let mut output = OutputBuffer::with_exact_capacity(file_size);
+    let mut output = OutputBuffer::with_exact_capacity(file_size)?;
     if identity.is_some() {
         write_macho_dylib_header(&mut output, plan.command_count, plan.sizeofcmds, isa)?;
     } else {
@@ -701,7 +701,7 @@ fn emit_macho_container_contents(
         }
     }
 
-    let bytes = output.into_image_bytes();
+    let bytes = output.into_image_bytes()?;
     let text_bytes = text.len();
     let data_bytes = data.len();
     Ok(ExecutableImageOutput {

@@ -378,50 +378,6 @@ impl CanonicalTerminalArtifact {
         Ok(self)
     }
 
-    fn with_publication_eager(
-        mut self,
-        metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
-        evidence: Option<std::sync::Arc<crate::EvidenceSeals>>,
-    ) -> Result<Self, CanonicalTerminalArtifactError> {
-        if self.publication.is_some()
-            || !metadata.validate_declarations(self.semantic_module())
-            || evidence
-                .as_ref()
-                .is_some_and(|evidence| evidence.module != self.view().identity())
-        {
-            return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
-        }
-        let metadata_bytes = record_storage::encode(metadata.as_ref(), Default::default())
-            .map_err(|error| {
-                CanonicalTerminalArtifactError::Publication(error.to_string().into())
-            })?;
-        let mut bytes = Vec::with_capacity(8 + metadata_bytes.len());
-        encode_section_len(&mut bytes, metadata_bytes.len());
-        bytes.extend_from_slice(&metadata_bytes);
-        let metadata_bytes: std::sync::Arc<[u8]> = metadata_bytes.into();
-        let evidence = evidence
-            .map(|evidence| {
-                crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut bytes)
-            })
-            .transpose()
-            .map_err(CanonicalTerminalArtifactError::Semantic)?;
-        let published_manifest = std::sync::OnceLock::new();
-        let _ = published_manifest.set(self.headers().base_manifest.with_publication(&bytes));
-        let wire_bytes = std::sync::OnceLock::new();
-        let _ = wire_bytes.set(bytes);
-        self.published_manifest = std::sync::Arc::new(published_manifest);
-        self.ledger = None;
-        self.ledger_bytes = None;
-        self.publication = Some(PublicationSection {
-            metadata,
-            metadata_bytes,
-            evidence,
-            wire_bytes: std::sync::Arc::new(wire_bytes),
-            rebind_seed: None,
-        });
-        Ok(self)
-    }
-
     pub fn publication_metadata(
         &self,
     ) -> Option<&std::sync::Arc<psi_publication_records::PublishedEntryMetadata>> {
@@ -585,8 +541,7 @@ impl CanonicalTerminalArtifact {
             return Err(CanonicalTerminalArtifactEnvelopeError::TrailingBytes(remaining).into());
         }
 
-        // The companion sections are parsed once and re-encoded once to prove
-        // their canonical form; pay for both before reading them.
+        // Charge the companion parse and canonical checks before reading any rows.
         let companion_bytes = optimization_bytes.len()
             + debug_bytes.map_or(0, <[u8]>::len)
             + publication_len
@@ -611,15 +566,15 @@ impl CanonicalTerminalArtifact {
                     None
                 } else {
                     let evidence =
-                        crate::decode_operation_evidence(fields.take(fields.remaining())?)
+                        crate::EncodedOperationEvidence::decode(fields.take(fields.remaining())?)
                             .map_err(CanonicalTerminalArtifactError::Semantic)?;
-                    Some(std::sync::Arc::new(evidence))
+                    Some(evidence)
                 };
                 Ok((section, metadata, evidence))
             })
             .transpose();
         let seals = match &decoded_publication {
-            Ok(Some((_, _, Some(evidence)))) => evidence.seals.as_slice(),
+            Ok(Some((_, _, Some(evidence)))) => evidence.evidence().seals.as_slice(),
             _ => &[],
         };
         let closed = ClosedTerminalModule::decode_within(semantic_bytes, &mut account, seals)
@@ -642,22 +597,37 @@ impl CanonicalTerminalArtifact {
         Self::require_portable_scope(&closed)?;
         let mut artifact = Self::from_validated_sections(closed, optimization, canonical_debug)?;
         if let Some((section, metadata, evidence)) = decoded_publication? {
-            let metadata =
+            let declarations: psi_publication_records::PublishedEntryMetadata =
                 record_storage::decode(metadata, Default::default()).map_err(|error| {
                     CanonicalTerminalArtifactError::Publication(error.to_string().into())
                 })?;
-            artifact = artifact.with_publication_eager(std::sync::Arc::new(metadata), evidence)?;
-            if !artifact
-                .publication
-                .as_ref()
-                .is_some_and(|stored| Self::publication_bytes(stored) == section)
+            if !declarations.validate_declarations(artifact.semantic_module())
+                || evidence
+                    .as_ref()
+                    .is_some_and(|encoded| encoded.evidence().module != artifact.view().identity())
             {
+                return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
+            }
+            let canonical =
+                record_storage::encode(&declarations, Default::default()).map_err(|error| {
+                    CanonicalTerminalArtifactError::Publication(error.to_string().into())
+                })?;
+            if canonical != metadata {
                 return Err(CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections.into());
             }
+            // Evidence and the semantic tables already checked their unique
+            // spellings. Commit the original section without assembling a copy.
+            let manifest = artifact.headers().base_manifest.with_publication(section);
+            artifact.published_manifest = std::sync::Arc::new(std::sync::OnceLock::from(manifest));
+            artifact.publication = Some(PublicationSection {
+                metadata: std::sync::Arc::new(declarations),
+                metadata_bytes: canonical.into(),
+                evidence,
+                wire_bytes: Default::default(),
+                rebind_seed: None,
+            });
         }
-        if artifact.semantic_bytes() != semantic_bytes
-            || artifact.optimization_bytes() != optimization_bytes
-        {
+        if artifact.optimization_bytes() != optimization_bytes {
             return Err(CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections.into());
         }
         if remaining != 0 {
@@ -1399,6 +1369,27 @@ mod tests {
             "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
         let received = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        assert!(received.closed_module().image.wire_is_deferred());
+        assert!(
+            received
+                .publication
+                .as_ref()
+                .unwrap()
+                .wire_bytes
+                .get()
+                .is_none()
+        );
+        let _ = received.manifest();
+        assert!(received.closed_module().image.wire_is_deferred());
+        assert!(
+            received
+                .publication
+                .as_ref()
+                .unwrap()
+                .wire_bytes
+                .get()
+                .is_none()
+        );
         // A fresh seal encodes the decoded fields without retaining the received semantic bytes.
         let closed = ClosedTerminalModule::new(received.semantic_module().clone()).unwrap();
         assert!(closed.semantic_bytes() == received.semantic_bytes());

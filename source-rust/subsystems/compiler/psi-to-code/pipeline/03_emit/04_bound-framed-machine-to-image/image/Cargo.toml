@@ -23,3 +23,6 @@ target-x86_64 = { path = "../../../../targets/target-x86_64" }
 
 [dev-dependencies]
 image = { path = ".", features = ["test-support"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.186"

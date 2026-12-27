@@ -2,7 +2,7 @@
 // tape, Wasm, and linked component files into a build directory and returns
 // receipts bound to the exact installed bytes.
 //
-// For flat native outputs (`publish_flat_native_files`), we verify each linked
+// For flat native outputs (`publish_flat_companions`), we verify each linked
 // component's bytes against its product record, deduplicate shared component
 // locators so two receivers referencing the same export write one file while
 // keeping separate receipts, generate `omega-components.tsv` and
@@ -31,6 +31,7 @@ use alpha::publish_alpha_tape;
 mod components_wasm;
 mod output;
 pub mod output_directory;
+pub use image::in_image_directory;
 
 pub use native_artifact::{
     AdmittedRuntimeProgram, ExecutableContainerDigest, ExecutableInstallationEvidenceDigest,
@@ -171,9 +172,8 @@ fn publish_executable(
         output_path
     } else {
         let output_path = build_dir.join(output.file_name.as_ref());
-        component_receipts = publish_flat_native_files(
+        component_receipts = publish_flat_companions(
             &output_path,
-            &output.bytes,
             artifact.target(),
             artifact
                 .image()
@@ -209,13 +209,7 @@ fn publish_riscv64(
         )
     })?;
     let path = build_dir.join(artifact.file_name());
-    publish_flat_native_files(
-        &path,
-        artifact.bytes(),
-        target::NativeTarget::linux_riscv64(),
-        [],
-        &[],
-    )?;
+    publish_flat_companions(&path, target::NativeTarget::linux_riscv64(), [], &[])?;
     Ok(path)
 }
 
@@ -240,9 +234,8 @@ fn publish_dynamic_elf(
     })?;
     let output_path = build_dir.join(output.file_name.as_ref());
     let symbol_map = artifact.machine_symbol_map_tsv();
-    let receipts = publish_flat_native_files(
+    let receipts = publish_flat_companions(
         &output_path,
-        &output.bytes,
         artifact.target(),
         std::iter::once(("omega-symbols.tsv", symbol_map.as_bytes())),
         components,
@@ -265,9 +258,8 @@ fn publish_wasm(
     components_wasm::publish_wasm_with_companions(artifact, components, build_dir)
 }
 
-fn publish_flat_native_files<'file>(
+fn publish_flat_companions<'file>(
     output_path: &Path,
-    output: &[u8],
     target: target::NativeTarget,
     root_companions: impl IntoIterator<Item = (&'file str, &'file [u8])>,
     components: &'file [Arc<NativeComponentProduct>],
@@ -324,7 +316,6 @@ fn publish_flat_native_files<'file>(
         export_index.as_bytes(),
         false,
     )?);
-    staged.push(stage_exact_bytes(output_path, output, true)?);
     let component_files = components
         .iter()
         .flat_map(|component| component.image().companion_images())
@@ -367,7 +358,7 @@ fn publish_flat_native_files<'file>(
 
 #[cfg(test)]
 mod tests {
-    use super::publish_flat_native_files;
+    use super::publish_flat_companions;
     use platform_custody::temporary_directory::TemporaryDirectory;
 
     #[test]
@@ -377,7 +368,8 @@ mod tests {
         let companion = ("omega_host.dll", b"issued companion".as_slice());
         let target = target::TargetProfile::WindowsX64.native_target();
 
-        publish_flat_native_files(&output, b"first", target, [companion, companion], &[]).unwrap();
+        std::fs::write(&output, b"first").unwrap();
+        publish_flat_companions(&output, target, [companion, companion], &[]).unwrap();
         for (files, reason) in [
             (
                 [companion, (companion.0, b"substituted".as_slice())],
@@ -388,8 +380,7 @@ mod tests {
                 "already uses",
             ),
         ] {
-            let error =
-                publish_flat_native_files(&output, b"second", target, files, &[]).unwrap_err();
+            let error = publish_flat_companions(&output, target, files, &[]).unwrap_err();
             assert!(error.contains(reason), "{error}");
         }
         assert_eq!(std::fs::read(output).unwrap(), b"first");
@@ -397,18 +388,6 @@ mod tests {
             std::fs::read(directory.path().join(companion.0)).unwrap(),
             companion.1
         );
-    }
-
-    #[test]
-    fn flat_wasm_publication_installs_wasm_binary() {
-        let directory = TemporaryDirectory::create("wasm-flat-publication", false).unwrap();
-        let output = directory.path().join("program.wasm");
-        let wasm_bytes = b"\0asm\x01\0\0\0";
-        let target = target::TargetProfile::Wasm32Freestanding.native_target();
-
-        let receipts = publish_flat_native_files(&output, wasm_bytes, target, [], &[]).unwrap();
-        assert!(receipts.is_empty());
-        assert_eq!(std::fs::read(&output).unwrap(), wasm_bytes);
     }
 
     #[test]

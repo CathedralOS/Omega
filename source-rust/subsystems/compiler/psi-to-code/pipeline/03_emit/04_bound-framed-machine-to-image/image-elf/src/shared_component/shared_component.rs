@@ -27,7 +27,7 @@ pub struct ElfComponentExport {
 pub struct ElfSharedComponentImage {
     image: FinalImage,
     exports: Vec<ElfComponentExport>,
-    contents: Vec<u8>,
+    contents: image::ImageBytes,
     text: std::ops::Range<usize>,
 }
 
@@ -83,13 +83,13 @@ pub struct ElfForeignSharedLibraryImage {
     image: FinalImage,
     library_name: Vec<u8>,
     exports: Vec<SharedLibraryExport>,
-    contents: Vec<u8>,
+    contents: image::ImageBytes,
     text: std::ops::Range<usize>,
 }
 
 impl ElfForeignSharedLibraryImage {
     pub fn into_output(self) -> image::SharedLibraryOutput {
-        let bytes = image::ImageBytes::from(self.contents);
+        let bytes = self.contents;
         image::SharedLibraryOutput {
             image: self.image,
             final_text_bytes: bytes.slice(self.text),

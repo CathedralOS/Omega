@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 // We implement the canonical binary wire codec (`PSITERM\0`), cryptographic domain

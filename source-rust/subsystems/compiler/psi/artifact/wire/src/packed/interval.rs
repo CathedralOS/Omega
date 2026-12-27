@@ -1,7 +1,7 @@
 //! Adaptive binary intervals for the dictionary token streams.
 //! The model is local to a page. Both directions use the same interval split,
 //! probability update and most-significant-byte normalization.
-use crate::{CodecError, Reader, Writer};
+use crate::{CodecError, Reader};
 
 struct Interval<'model> {
     low: u32,
@@ -48,15 +48,17 @@ impl<'model> Interval<'model> {
     }
 }
 
-pub(super) struct Encoder<'model> {
+pub(super) struct Encoder<'model, Emit> {
     interval: Interval<'model>,
-    bytes: Writer,
+    emit: Emit,
+    emitted: usize,
 }
-impl<'model> Encoder<'model> {
-    pub(super) fn new(probabilities: &'model mut [[u16; 256]]) -> Self {
+impl<'model, Emit: FnMut(u8)> Encoder<'model, Emit> {
+    pub(super) fn new(probabilities: &'model mut [[u16; 256]], emit: Emit) -> Self {
         Self {
             interval: Interval::new(probabilities),
-            bytes: Writer::default(),
+            emit,
+            emitted: 0,
         }
     }
     pub(super) fn byte(&mut self, context: usize, byte: u8) {
@@ -67,7 +69,8 @@ impl<'model> Encoder<'model> {
             self.interval.narrow(context, node, mid, one);
             node = node * 2 + usize::from(one);
             while let Some(high) = self.interval.shift() {
-                self.bytes.u8(high);
+                (self.emit)(high);
+                self.emitted += 1;
             }
         }
     }
@@ -80,11 +83,14 @@ impl<'model> Encoder<'model> {
         self.byte(context, value as u8);
     }
     pub(super) fn emitted(&self) -> usize {
-        self.bytes.as_bytes().len()
+        self.emitted
     }
-    pub(super) fn finish(mut self) -> Vec<u8> {
-        self.bytes.bytes(&self.interval.low.to_be_bytes());
-        self.bytes.finish()
+    pub(super) fn finish(self) {
+        self.interval
+            .low
+            .to_be_bytes()
+            .into_iter()
+            .for_each(self.emit);
     }
 }
 

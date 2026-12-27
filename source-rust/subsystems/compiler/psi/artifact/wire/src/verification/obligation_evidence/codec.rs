@@ -169,6 +169,15 @@ fn read_operation_evidence_hypotheses(
 
 /// Why in-memory evidence cannot be attached to the requested module or scope.
 impl EncodedOperationEvidence {
+    /// Only the canonical decoder can attest that received rows already
+    /// passed both the spelling check and their fingerprint check.
+    pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        Ok(Self {
+            evidence: std::sync::Arc::new(decode_operation_evidence(bytes)?),
+            validated_module: Default::default(),
+        })
+    }
+
     pub fn encode(evidence: std::sync::Arc<EvidenceSeals>) -> Result<(Self, Vec<u8>), CodecError> {
         let bytes = encode_operation_evidence(&evidence)?;
         Ok((

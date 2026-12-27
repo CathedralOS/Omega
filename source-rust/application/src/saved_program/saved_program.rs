@@ -154,12 +154,14 @@ fn publish_executable(
     root: &Path,
     directory: &Path,
 ) -> Result<PathBuf, SavedProgramError> {
-    let product = prepare(
-        program.clone().into(),
-        profile,
-        packages,
-        ExecutionProduct::Native,
-    )?;
+    let product = product_publication::in_image_directory(directory, || {
+        prepare(
+            program.clone().into(),
+            profile,
+            packages,
+            ExecutionProduct::Native,
+        )
+    })?;
     let published = product
         .publish(root, directory)
         .map_err(SavedProgramError::Output)?;

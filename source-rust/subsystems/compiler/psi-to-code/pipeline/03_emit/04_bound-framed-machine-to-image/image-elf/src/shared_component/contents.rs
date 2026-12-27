@@ -36,7 +36,7 @@ struct Section {
 pub(super) fn emit(
     image: &FinalImage,
     exports: &[ElfComponentExport],
-) -> Result<(Vec<u8>, std::ops::Range<usize>), Diagnostic> {
+) -> Result<(image::ImageBytes, std::ops::Range<usize>), Diagnostic> {
     if exports.is_empty() {
         return Err(invalid("shared component has no selected exports"));
     }
@@ -103,7 +103,7 @@ pub(super) fn emit_foreign(
     image: &FinalImage,
     soname: &[u8],
     exports: &[SharedLibraryExport],
-) -> Result<(Vec<u8>, std::ops::Range<usize>), Diagnostic> {
+) -> Result<(image::ImageBytes, std::ops::Range<usize>), Diagnostic> {
     if soname.is_empty() || soname.contains(&0) {
         return Err(invalid(
             "foreign shared library name must be non-empty and NUL-free",
@@ -127,7 +127,7 @@ fn emit_shared_entries(
     image: &FinalImage,
     soname: Option<&[u8]>,
     exports: &[(FinalImageSymbolHandle, &[u8])],
-) -> Result<(Vec<u8>, std::ops::Range<usize>), Diagnostic> {
+) -> Result<(image::ImageBytes, std::ops::Range<usize>), Diagnostic> {
     let machine = if image.target == NativeTarget::linux_x64() {
         62
     } else if image.target == NativeTarget::linux_arm64() {
@@ -425,11 +425,15 @@ fn emit_shared_entries(
     let predicted_total_bytes = predicted_section_offset
         .checked_add(SECTION_COUNT * 64)
         .ok_or_else(|| invalid("component section table extent overflow"))?;
-    if predicted_total_bytes > output.capacity() {
-        output.reserve_exact(predicted_total_bytes - output.len());
-    }
-    output.resize(initialized_end, 0);
-    put64(&mut output, got_offset, dynamic_offset as u64);
+    // Only the dynamic table prefix is built while computing the layout.
+    // Text, data, relocations and section headers occupy their final file pages.
+    let mut file = image::OutputBuffer::with_zeroed(predicted_total_bytes)?;
+    let output = {
+        let bytes = file.as_mut_bytes();
+        bytes[..output.len()].copy_from_slice(&output);
+        bytes
+    };
+    put64(output, got_offset, dynamic_offset as u64);
     let text = text_offset..text_offset + text_size;
     output[text_offset..text_offset + image.memory.text.len()].copy_from_slice(&image.memory.text);
     output[data_offset..data_offset + image.memory.data.len()].copy_from_slice(&image.memory.data);
@@ -454,7 +458,7 @@ fn emit_shared_entries(
             u32::try_from(index).map_err(|_| invalid("procedure ordinal overflow"))?;
     }
     image::relocate_sections(
-        &mut output,
+        output,
         image,
         &layout,
         text_offset,
@@ -504,21 +508,21 @@ fn emit_shared_entries(
             .checked_add_signed(reloc.addend)
             .ok_or_else(|| invalid("component relative relocation addend overflows"))?;
         put64(
-            &mut output,
+            output,
             entry_offset,
             (data_offset + reloc.data_offset) as u64,
         );
-        put64(&mut output, entry_offset + 8, relative_kind);
-        put64(&mut output, entry_offset + 16, addend);
+        put64(output, entry_offset + 8, relative_kind);
+        put64(output, entry_offset + 16, addend);
     }
     for (index, symbol) in tables.dynsym.iter().enumerate() {
         let offset = dynsym + index * 24;
-        put32(&mut output, offset, symbol.name);
+        put32(output, offset, symbol.name);
         output[offset + 4] = symbol.info;
         output[offset + 5] = symbol.other;
-        put16(&mut output, offset + 6, symbol.section_index);
-        put64(&mut output, offset + 8, symbol.value);
-        put64(&mut output, offset + 16, symbol.size);
+        put16(output, offset + 6, symbol.section_index);
+        put64(output, offset + 8, symbol.value);
+        put64(output, offset + 16, symbol.size);
     }
     let jump_slot_kind = match image.target.architecture {
         Architecture::X86_64 => 7u64,
@@ -533,20 +537,20 @@ fn emit_shared_entries(
     for (index, binding) in tables.bindings.iter().enumerate() {
         let offset = relocation_offset + index * 24;
         put64(
-            &mut output,
+            output,
             offset,
             (got_offset + (binding.request_index + 3) * 8) as u64,
         );
         put64(
-            &mut output,
+            output,
             offset + 8,
             (u64::from(binding.dynamic_symbol_index) << 32) | jump_slot_kind,
         );
-        put64(&mut output, offset + 16, 0);
+        put64(output, offset + 16, 0);
     }
     for (index, (tag, value)) in dynamic.iter().enumerate() {
-        put64(&mut output, dynamic_offset + index * 16, *tag);
-        put64(&mut output, dynamic_offset + index * 16 + 8, *value);
+        put64(output, dynamic_offset + index * 16, *tag);
+        put64(output, dynamic_offset + index * 16 + 8, *value);
     }
     set_section(&mut sections, 1, 1, 6, text_offset, text_size, 16);
     sec!(&mut sections => 2 => 1 => 3 => data_offset => image.memory.data.len() => 16);
@@ -569,18 +573,18 @@ fn emit_shared_entries(
     for (index, &name_offset) in SHARED_SECTION_NAME_OFFSETS.iter().enumerate() {
         sections[index + 1].name = name_offset;
     }
-    let names_offset = append(&mut output, 1, SHARED_SECTION_NAMES)?;
+    let names_offset = initialized_end;
+    output[names_offset..predicted_shstrtab_end].copy_from_slice(SHARED_SECTION_NAMES);
     sec!(&mut sections => 13 => 3 => 0 => names_offset => SHARED_SECTION_NAMES.len() => 1);
     sections[13].address = 0;
-    let section_offset = align(output.len(), 8)?;
-    output.resize(section_offset + SECTION_COUNT * 64, 0);
+    let section_offset = predicted_section_offset;
     for (index, section) in sections.iter().enumerate() {
         encode_section(
             &mut output[section_offset + index * 64..section_offset + (index + 1) * 64],
             section,
         );
     }
-    encode_header(&mut output, machine, section_offset as u64);
+    encode_header(output, machine, section_offset as u64);
     encode_program(
         &mut output[64..120],
         1,
@@ -619,7 +623,7 @@ fn emit_shared_entries(
     );
     // `PT_GNU_STACK` (`0x6474_e551`) with `PF_R | PF_W` (6) requests a non-executable stack.
     encode_program(&mut output[288..344], 0x6474_e551, 6, 0, 0, 0, 16);
-    validate_header(&output, machine, page as u64, section_offset)?;
+    validate_header(output, machine, page as u64, section_offset)?;
     for index in exported_symbols {
         let symbol = tables.dynsym[index];
         let (segment_start, segment_end) = if symbol.section_index == 1 {
@@ -639,7 +643,7 @@ fn emit_shared_entries(
             return Err(invalid("component export escaped its load segment"));
         }
     }
-    Ok((output, text))
+    Ok((file.into_image_bytes()?, text))
 }
 
 fn invalid(reason: &str) -> Diagnostic {

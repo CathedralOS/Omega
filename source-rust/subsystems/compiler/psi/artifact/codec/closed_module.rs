@@ -34,6 +34,10 @@ pub(crate) struct SemanticImage {
 }
 
 impl SemanticImage {
+    #[cfg(test)]
+    pub(crate) fn wire_is_deferred(&self) -> bool {
+        self.bytes.get().is_none()
+    }
     fn bytes(&self) -> Result<&[u8], CodecError> {
         self.bytes
             .get_or_init(|| {
@@ -159,9 +163,22 @@ impl ClosedTerminalModule {
         account: &mut terminal_wire::LoadAccount,
         seals: &[crate::ObligationEvidenceSeal],
     ) -> Result<Self, CodecError> {
-        let (module, bytes, types) =
+        let (module, types) =
             terminal_wire::sealing::decode_closed_parts_within(bytes, account, seals)?;
-        Ok(Self::from_parts(module, Some(bytes), types, Some(*account)))
+        // Fingerprint the validated input directly. A borrowed caller can
+        // release its bytes immediately. Only an explicit request for wire
+        // output needs to materialize them again.
+        let identity = TerminalPsiIdentity {
+            vocabulary_marker: module.vocabulary_marker,
+            program_fingerprint: terminal_wire::sealing::encoded_fingerprint(&module, bytes),
+        };
+        let closed = Self::from_parts(module, None, types, Some(*account));
+        closed
+            .image
+            .identity
+            .set(identity)
+            .expect("empty identity cell");
+        Ok(closed)
     }
 
     /// The work this module's load has used so far, for a module decoded from

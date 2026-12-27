@@ -164,12 +164,12 @@ pub fn module_decode_count() -> u64 {
 }
 
 pub fn decode_module(bytes: &[u8]) -> Result<TerminalModule, CodecError> {
-    decode_closed_parts(bytes).map(|(module, _, _)| module)
+    decode_closed_parts(bytes).map(|(module, _)| module)
 }
 
 pub fn decode_closed_parts(
     bytes: &[u8],
-) -> Result<(TerminalModule, Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
+) -> Result<(TerminalModule, crate::ClosedTypeCatalog), CodecError> {
     let mut account = crate::LoadAccount::open(Default::default(), bytes.len())?;
     decode_closed_parts_within(bytes, &mut account, &[])
 }
@@ -181,7 +181,7 @@ pub fn decode_closed_parts_within(
     bytes: &[u8],
     account: &mut crate::LoadAccount,
     seals: &[crate::ObligationEvidenceSeal],
-) -> Result<(TerminalModule, Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
+) -> Result<(TerminalModule, crate::ClosedTypeCatalog), CodecError> {
     account.charge_bytes("parse semantic module", bytes.len())?;
     MODULE_DECODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut reader = Reader::new(bytes);
@@ -250,7 +250,7 @@ pub fn decode_closed_parts_within(
         }
     })?;
     types.record_callables(&module);
-    Ok((module, bytes.to_vec(), types))
+    Ok((module, types))
 }
 
 /// Checks the lowered-form judgments that execution relies on, for

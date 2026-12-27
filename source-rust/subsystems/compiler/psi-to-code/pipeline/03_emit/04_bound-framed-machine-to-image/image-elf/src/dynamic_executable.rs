@@ -341,7 +341,7 @@ fn emit_dynamic_bytes(
     require_disjoint_fragments(&mut fragments)?;
 
     // Keep the relocated image for replay and borrow the published sections from the container.
-    let bytes = output.into_image_bytes();
+    let bytes = output.into_image_bytes()?;
     image.memory.text.copy_from_slice(&bytes[text.clone()]);
     image.memory.data.copy_from_slice(&bytes[data.clone()]);
     Ok(ExecutableImageOutput {

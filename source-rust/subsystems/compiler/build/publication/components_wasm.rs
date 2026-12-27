@@ -10,7 +10,17 @@ use native_artifact::{
 };
 use platform_custody::file_publication::{install_staged_files, stage_exact_bytes};
 
-use crate::publish_flat_native_files;
+fn publish_flat_native_files<'file>(
+    output_path: &Path,
+    output: &[u8],
+    target: target::NativeTarget,
+    companions: impl IntoIterator<Item = (&'file str, &'file [u8])>,
+    components: &'file [Arc<NativeComponentProduct>],
+) -> Result<Vec<NativeComponentPublicationReceipt>, String> {
+    let receipts = crate::publish_flat_companions(output_path, target, companions, components)?;
+    install_staged_files(&[stage_exact_bytes(output_path, output, false)?])?;
+    Ok(receipts)
+}
 
 pub fn companion_wit_file_name(wasm_file_name: &str) -> String {
     let stem = wasm_file_name
@@ -80,6 +90,18 @@ pub fn publish_wasm_with_companions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn flat_wasm_publication_installs_wasm_binary() {
+        let directory = TemporaryDirectory::create("wasm-flat-publication", false).unwrap();
+        let output = directory.path().join("program.wasm");
+        let wasm_bytes = b"\0asm\x01\0\0\0";
+        let target = target::TargetProfile::Wasm32Freestanding.native_target();
+
+        let receipts = publish_flat_native_files(&output, wasm_bytes, target, [], &[]).unwrap();
+        assert!(receipts.is_empty());
+        assert_eq!(std::fs::read(&output).unwrap(), wasm_bytes);
+    }
+
     use platform_custody::temporary_directory::TemporaryDirectory;
 
     #[test]

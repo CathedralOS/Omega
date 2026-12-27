@@ -304,7 +304,7 @@ pub(crate) fn emit_pe(
         sections.data_raw_size,
         "initialized data",
     )?;
-    let mut output = OutputBuffer::with_capacity(file_size, data_export_patches.len());
+    let mut output = OutputBuffer::with_capacity(file_size, data_export_patches.len())?;
     write_dos_header(&mut output);
     write_pe_headers(
         &mut output,
@@ -460,7 +460,7 @@ pub(crate) fn emit_pe(
         "initialized-data",
     )?;
 
-    let bytes = output.into_image_bytes();
+    let bytes = output.into_image_bytes()?;
     let text_bytes = text.len();
     let data_bytes = data.len();
     Ok(ExecutableImageOutput {

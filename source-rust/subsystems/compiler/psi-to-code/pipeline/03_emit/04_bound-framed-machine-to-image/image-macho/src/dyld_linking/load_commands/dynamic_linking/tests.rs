@@ -10,9 +10,10 @@ fn libsystem_command_size_matches_historical_constant() {
 #[test]
 fn dylib_command_is_self_describing_and_8_byte_aligned() {
     for dylib in [MachoDylib::LIBSYSTEM, MachoDylib::LIBOBJC] {
-        let mut output = image::OutputBuffer::new();
+        let mut output =
+            image::OutputBuffer::with_exact_capacity(dylib.command_size().unwrap()).unwrap();
         write_macho_load_dylib_command(&mut output, &dylib).expect("valid dylib load command");
-        let bytes = output.into_bytes();
+        let bytes = output.into_image_bytes().unwrap();
         let expected_size = dylib.command_size().unwrap();
         assert_eq!(bytes.len(), expected_size);
         assert_eq!(bytes.len() % 8, 0);

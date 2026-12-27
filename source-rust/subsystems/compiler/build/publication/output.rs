@@ -1109,9 +1109,11 @@ impl CompletedProduct {
                 );
             }
             let path = crate::publish_riscv64(&product.artifact, build_dir)?;
+            let bytes = product.artifact.bytes().clone();
             self.product = CompileProduct::PublishedStandalone(
-                product.published(std::sync::Arc::from(path), ()),
+                product.published(std::sync::Arc::from(path.as_path()), ()),
             );
+            bytes.install(&path, true)?;
             self.wrote_output = true;
             return Ok(self);
         }
@@ -1123,16 +1125,21 @@ impl CompletedProduct {
             return self.record_wasm_publication(receipt);
         }
         if let Some(artifact) = self.retained_dynamic_elf_artifact() {
+            let bytes = artifact.image().output().bytes.clone();
             let (receipt, companions) =
                 crate::publish_dynamic_elf(artifact, components, build_dir)?;
             if !companions.is_empty() {
                 self.record_component_publications(companions)?;
             }
-            return self.record_dynamic_elf_publication(receipt);
+            let path = receipt.output_path().to_owned();
+            let published = self.record_dynamic_elf_publication(receipt)?;
+            bytes.install(&path, true)?;
+            return Ok(published);
         }
         let artifact = self.retained_native_artifact().ok_or_else(|| {
             "native publication requires exactly one retained native artifact".to_owned()
         })?;
+        let bytes = artifact.image().output().bytes.clone();
         let published = crate::publish_executable(
             crate::ExecutableProduct {
                 artifact,
@@ -1146,7 +1153,14 @@ impl CompletedProduct {
         if !published.components.is_empty() {
             self.record_component_publications(published.components)?;
         }
-        self.record_native_publication(published.receipt, published.package)
+        // Retire every section view before exposing the image to another process.
+        let path = published.receipt.output_path().to_owned();
+        let flat = published.package.is_none();
+        let completed = self.record_native_publication(published.receipt, published.package)?;
+        if flat {
+            bytes.install(&path, true)?;
+        }
+        Ok(completed)
     }
 }
 
