@@ -129,6 +129,72 @@ impl RepresentationView {
         Ok((endpoint, leaf.scalar_type))
     }
 
+    /// The storage of one byte element within `view`, supporting arrays,
+    /// immutable bytes, provider bytes, and read-only typed representation
+    /// views.
+    pub(crate) fn element_byte_endpoint(
+        &self,
+        view: &ElementView,
+        element: usize,
+        writing: bool,
+    ) -> Result<
+        (
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint,
+            ScalarType,
+        ),
+        TerminalInterpretError,
+    > {
+        if !is_single_unsigned_byte_layout(&self.layout) {
+            return Err(malformed());
+        }
+        let [leaf] = self.layout.leaves.as_slice() else {
+            return Err(malformed());
+        };
+        if element >= self.length {
+            return Err(malformed());
+        }
+        let index = self.start.checked_add(element).ok_or(malformed())?;
+        let endpoint = match &self.storage {
+            ByteStorage::Array { .. } | ByteStorage::Immutable(_) => {
+                return self.byte_endpoint(element);
+            }
+            ByteStorage::Provider { offset, length, .. } => {
+                provider_byte_slice_bounds(*offset, *length, index, 1)?;
+                let view_index = element.checked_sub(view.window.start).ok_or(malformed())?;
+                if view_index >= view.len() {
+                    return Err(malformed());
+                }
+                if writing && view.access() != StructuralAccess::MutableBorrow {
+                    return Err(malformed());
+                }
+                crate::storage::primitive_storage::PrimitiveStorageEndpoint::RepresentationByte(
+                    crate::storage::primitive_storage::RepresentationByte {
+                        view: std::sync::Arc::new(view.clone()),
+                        index: view_index,
+                    },
+                )
+            }
+            ByteStorage::Typed { .. } if !writing => {
+                let view_index = element.checked_sub(view.window.start).ok_or(malformed())?;
+                if view_index >= view.len() {
+                    return Err(malformed());
+                }
+                crate::storage::primitive_storage::PrimitiveStorageEndpoint::RepresentationByte(
+                    crate::storage::primitive_storage::RepresentationByte {
+                        view: std::sync::Arc::new(view.clone()),
+                        index: view_index,
+                    },
+                )
+            }
+            ByteStorage::Typed { .. } | ByteStorage::Empty => {
+                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                    "byte element storage of a typed representation view",
+                ));
+            }
+        };
+        Ok((endpoint, leaf.scalar_type))
+    }
+
     pub(crate) fn empty(layout: RepresentationElementLayout) -> Self {
         Self {
             storage: ByteStorage::Empty,
@@ -1792,6 +1858,141 @@ mod closed_geometry_tests {
                     StructuralAccess::SharedBorrow,
                     word_layout(),
                 )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn element_byte_endpoint_handles_windowed_provider_and_readonly_typed_views() {
+        use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
+        use crate::storage_providers::{ProviderStorageSlot, backing::ProviderBytes};
+
+        let mut execution = TerminalExecution::start_with_program(
+            crate::engine::calls::frames::tests::empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let initial: Vec<u8> = (10u8..26).collect();
+        let allocation =
+            execution
+                .provider_storage
+                .allocations
+                .insert(ProviderStorageSlot::CoreBacking {
+                    bytes: ProviderBytes::Owned(initial),
+                });
+        let descriptor =
+            TerminalStructuralValue::minted(1, StructuralTypeId::new(1).unwrap(), vec![]);
+        let place = PlaceId::new(1).unwrap();
+        let base_rep = RepresentationView::of_provider_bytes(
+            allocation,
+            2,
+            12,
+            single_unsigned_byte_layout().unwrap(),
+        )
+        .unwrap();
+        let mutable_view = ElementView::representation(
+            base_rep,
+            descriptor.clone(),
+            StructuralAccess::MutableBorrow,
+            place,
+        );
+        let windowed_mutable = mutable_view
+            .subslice(3, 8, StructuralAccess::MutableBorrow)
+            .unwrap();
+        let (storage, scalar, shared) = windowed_mutable
+            .scalar_storage(&execution, &[StructuralPathSegment::FixedIndex(2)], false)
+            .unwrap();
+        assert_eq!(scalar, u8_scalar);
+        assert!(shared);
+        let PrimitiveStorageEndpoint::RepresentationByte(byte) = storage.endpoint else {
+            panic!("expected RepresentationByte endpoint for provider representation view");
+        };
+        assert_eq!(byte.index, 2);
+        // Provider offset 2 + window start 3 + element index 2 = initial[7] = 17.
+        assert_eq!(
+            execution
+                .read_representation_byte(&byte.view, byte.index)
+                .unwrap(),
+            17
+        );
+
+        let (write_storage, _, write_shared) = windowed_mutable
+            .scalar_storage(&execution, &[StructuralPathSegment::FixedIndex(2)], true)
+            .unwrap();
+        assert!(!write_shared);
+        let PrimitiveStorageEndpoint::RepresentationByte(write_byte) = write_storage.endpoint
+        else {
+            panic!("expected RepresentationByte endpoint for mutable provider view");
+        };
+        execution
+            .write_representation_byte(&write_byte.view, write_byte.index, 0xAB)
+            .unwrap();
+        assert_eq!(
+            execution
+                .read_representation_byte(&byte.view, byte.index)
+                .unwrap(),
+            0xAB
+        );
+
+        let windowed_shared = mutable_view
+            .subslice(3, 8, StructuralAccess::SharedBorrow)
+            .unwrap();
+        assert!(
+            windowed_shared
+                .scalar_storage(&execution, &[StructuralPathSegment::FixedIndex(2)], true)
+                .is_err()
+        );
+
+        // Read-only typed byte view projects each byte through RepresentationByte and rejects writes.
+        let word_rep =
+            RepresentationView::of_provider_bytes(allocation, 0, 8, word_layout()).unwrap();
+        let word_view = ElementView::representation(
+            word_rep,
+            descriptor.clone(),
+            StructuralAccess::SharedBorrow,
+            place,
+        );
+        let typed_rep = RepresentationView {
+            storage: ByteStorage::Typed {
+                source: word_view,
+                layout: word_layout(),
+            },
+            start: 0,
+            length: 8,
+            layout: single_unsigned_byte_layout().unwrap(),
+        };
+        let typed_view = ElementView::representation(
+            typed_rep,
+            descriptor,
+            StructuralAccess::SharedBorrow,
+            place,
+        )
+        .subslice(4, 8, StructuralAccess::SharedBorrow)
+        .unwrap();
+        let (typed_storage, typed_scalar, typed_shared) = typed_view
+            .scalar_storage(&execution, &[StructuralPathSegment::FixedIndex(1)], false)
+            .unwrap();
+        assert_eq!(typed_scalar, u8_scalar);
+        assert!(typed_shared);
+        let PrimitiveStorageEndpoint::RepresentationByte(typed_byte) = typed_storage.endpoint
+        else {
+            panic!("expected RepresentationByte endpoint for read-only typed view");
+        };
+        assert_eq!(typed_byte.index, 1);
+        // Word 1 starts at initial[4]; byte index 1 within subslice 4..8 is initial[5] = 15.
+        assert_eq!(
+            execution
+                .read_representation_byte(&typed_byte.view, typed_byte.index)
+                .unwrap(),
+            15
+        );
+        assert!(
+            typed_view
+                .scalar_storage(&execution, &[StructuralPathSegment::FixedIndex(1)], true)
                 .is_err()
         );
     }
