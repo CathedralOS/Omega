@@ -167,7 +167,12 @@ pub fn validate_wasm_binary(
                     sec_offset,
                 )?;
             }
-            _ => unreachable!(),
+            other => {
+                return Err(ValidationError::new(
+                    sec_offset,
+                    format!("unknown wasm section id {other}"),
+                ));
+            }
         }
         if spos != sec_bytes.len() {
             return Err(ValidationError::new(
@@ -1189,6 +1194,103 @@ impl<'a> TypeChecker<'a, '_> {
         Ok(())
     }
 
+    fn check_unop(
+        &mut self,
+        input: ValType,
+        result: ValType,
+        off: usize,
+    ) -> Result<(), ValidationError> {
+        self.pop_expect(input, off)?;
+        self.push_val(result);
+        Ok(())
+    }
+
+    fn check_binop(
+        &mut self,
+        top: ValType,
+        next: ValType,
+        result: ValType,
+        off: usize,
+    ) -> Result<(), ValidationError> {
+        self.pop_expect(top, off)?;
+        self.pop_expect(next, off)?;
+        self.push_val(result);
+        Ok(())
+    }
+
+    fn check_load(
+        &mut self,
+        body: &[u8],
+        pos: &mut usize,
+        max_align: u32,
+        addr: ValType,
+        result: ValType,
+        off: usize,
+    ) -> Result<(), ValidationError> {
+        let _ = self.read_memarg(body, pos, max_align)?;
+        self.pop_expect(addr, off)?;
+        self.push_val(result);
+        Ok(())
+    }
+
+    fn check_store(
+        &mut self,
+        body: &[u8],
+        pos: &mut usize,
+        max_align: u32,
+        addr: ValType,
+        value: ValType,
+        off: usize,
+    ) -> Result<(), ValidationError> {
+        let _ = self.read_memarg(body, pos, max_align)?;
+        self.pop_expect(value, off)?;
+        self.pop_expect(addr, off)?;
+        Ok(())
+    }
+
+    fn check_indirect_call(
+        &mut self,
+        body: &[u8],
+        pos: &mut usize,
+        caller_results: &[ValType],
+        is_return: bool,
+        off: usize,
+    ) -> Result<(), ValidationError> {
+        let label = if is_return {
+            "return_call_indirect"
+        } else {
+            "call_indirect"
+        };
+        let type_idx = decode_u32(body, pos).map_err(|e| with_off(self.base_off, e))?;
+        let table_idx = decode_u32(body, pos).map_err(|e| with_off(self.base_off, e))?;
+        let table = self.module.tables.get(table_idx as usize).ok_or_else(|| {
+            ValidationError::new(off, format!("{label} table index out of bounds"))
+        })?;
+        if table.elem_type != RefType::FuncRef {
+            return Err(ValidationError::new(
+                off,
+                format!("{label} table must have funcref element type"),
+            ));
+        }
+        let ft = self.module.types.get(type_idx as usize).ok_or_else(|| {
+            ValidationError::new(off, format!("{label} type index out of bounds"))
+        })?;
+        if is_return && ft.results != caller_results {
+            return Err(ValidationError::new(
+                off,
+                "return_call_indirect callee results do not match caller results",
+            ));
+        }
+        self.pop_expect(ValType::I32, off)?;
+        self.pop_expect_slice(&ft.params, off)?;
+        if is_return {
+            self.unreachable(off)?;
+        } else {
+            self.push_vals(&ft.results);
+        }
+        Ok(())
+    }
+
     fn pop_frame(&mut self, off: usize) -> Result<ControlFrame<'a>, ValidationError> {
         let frame = *self
             .scratch
@@ -1546,25 +1648,7 @@ fn validate_function_body<'a>(
                 })?;
                 tc.push_vals(&ft.results);
             }
-            0x11 => {
-                let type_idx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let table_idx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let table = module.tables.get(table_idx as usize).ok_or_else(|| {
-                    ValidationError::new(op_off, "call_indirect table index out of bounds")
-                })?;
-                if table.elem_type != RefType::FuncRef {
-                    return Err(ValidationError::new(
-                        op_off,
-                        "call_indirect table must have funcref element type",
-                    ));
-                }
-                let ft = module.types.get(type_idx as usize).ok_or_else(|| {
-                    ValidationError::new(op_off, "call_indirect type index out of bounds")
-                })?;
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.pop_expect_slice(&ft.params, op_off)?;
-                tc.push_vals(&ft.results);
-            }
+            0x11 => tc.check_indirect_call(body, &mut pos, &sig.results, false, op_off)?,
             0x12 => {
                 let fidx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
                 let ft = module.func_type(fidx).ok_or_else(|| {
@@ -1579,31 +1663,7 @@ fn validate_function_body<'a>(
                 tc.pop_expect_slice(&ft.params, op_off)?;
                 tc.unreachable(op_off)?;
             }
-            0x13 => {
-                let type_idx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let table_idx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let table = module.tables.get(table_idx as usize).ok_or_else(|| {
-                    ValidationError::new(op_off, "return_call_indirect table index out of bounds")
-                })?;
-                if table.elem_type != RefType::FuncRef {
-                    return Err(ValidationError::new(
-                        op_off,
-                        "return_call_indirect table must have funcref element type",
-                    ));
-                }
-                let ft = module.types.get(type_idx as usize).ok_or_else(|| {
-                    ValidationError::new(op_off, "return_call_indirect type index out of bounds")
-                })?;
-                if ft.results != sig.results {
-                    return Err(ValidationError::new(
-                        op_off,
-                        "return_call_indirect callee results do not match caller results",
-                    ));
-                }
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.pop_expect_slice(&ft.params, op_off)?;
-                tc.unreachable(op_off)?;
-            }
+            0x13 => tc.check_indirect_call(body, &mut pos, &sig.results, true, op_off)?,
             0x1A => {
                 let _ = tc.pop_val(op_off)?;
             }
@@ -1683,97 +1743,25 @@ fn validate_function_body<'a>(
                 tc.pop_expect(g.val_type, op_off)?;
             }
             // Loads
-            0x28 => {
-                let _ = tc.read_memarg(body, &mut pos, 2)?;
-                tc.pop_expect(addr_type, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0x29 => {
-                let _ = tc.read_memarg(body, &mut pos, 3)?;
-                tc.pop_expect(addr_type, op_off)?;
-                tc.push_val(ValType::I64);
-            }
-            0x2A => {
-                let _ = tc.read_memarg(body, &mut pos, 2)?;
-                tc.pop_expect(addr_type, op_off)?;
-                tc.push_val(ValType::F32);
-            }
-            0x2B => {
-                let _ = tc.read_memarg(body, &mut pos, 3)?;
-                tc.pop_expect(addr_type, op_off)?;
-                tc.push_val(ValType::F64);
-            }
-            0x2C | 0x2D => {
-                let _ = tc.read_memarg(body, &mut pos, 0)?;
-                tc.pop_expect(addr_type, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0x2E | 0x2F => {
-                let _ = tc.read_memarg(body, &mut pos, 1)?;
-                tc.pop_expect(addr_type, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0x30 | 0x31 => {
-                let _ = tc.read_memarg(body, &mut pos, 0)?;
-                tc.pop_expect(addr_type, op_off)?;
-                tc.push_val(ValType::I64);
-            }
-            0x32 | 0x33 => {
-                let _ = tc.read_memarg(body, &mut pos, 1)?;
-                tc.pop_expect(addr_type, op_off)?;
-                tc.push_val(ValType::I64);
-            }
-            0x34 | 0x35 => {
-                let _ = tc.read_memarg(body, &mut pos, 2)?;
-                tc.pop_expect(addr_type, op_off)?;
-                tc.push_val(ValType::I64);
-            }
+            0x28 => tc.check_load(body, &mut pos, 2, addr_type, ValType::I32, op_off)?,
+            0x29 => tc.check_load(body, &mut pos, 3, addr_type, ValType::I64, op_off)?,
+            0x2A => tc.check_load(body, &mut pos, 2, addr_type, ValType::F32, op_off)?,
+            0x2B => tc.check_load(body, &mut pos, 3, addr_type, ValType::F64, op_off)?,
+            0x2C | 0x2D => tc.check_load(body, &mut pos, 0, addr_type, ValType::I32, op_off)?,
+            0x2E | 0x2F => tc.check_load(body, &mut pos, 1, addr_type, ValType::I32, op_off)?,
+            0x30 | 0x31 => tc.check_load(body, &mut pos, 0, addr_type, ValType::I64, op_off)?,
+            0x32 | 0x33 => tc.check_load(body, &mut pos, 1, addr_type, ValType::I64, op_off)?,
+            0x34 | 0x35 => tc.check_load(body, &mut pos, 2, addr_type, ValType::I64, op_off)?,
             // Stores
-            0x36 => {
-                let _ = tc.read_memarg(body, &mut pos, 2)?;
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.pop_expect(addr_type, op_off)?;
-            }
-            0x37 => {
-                let _ = tc.read_memarg(body, &mut pos, 3)?;
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.pop_expect(addr_type, op_off)?;
-            }
-            0x38 => {
-                let _ = tc.read_memarg(body, &mut pos, 2)?;
-                tc.pop_expect(ValType::F32, op_off)?;
-                tc.pop_expect(addr_type, op_off)?;
-            }
-            0x39 => {
-                let _ = tc.read_memarg(body, &mut pos, 3)?;
-                tc.pop_expect(ValType::F64, op_off)?;
-                tc.pop_expect(addr_type, op_off)?;
-            }
-            0x3A => {
-                let _ = tc.read_memarg(body, &mut pos, 0)?;
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.pop_expect(addr_type, op_off)?;
-            }
-            0x3B => {
-                let _ = tc.read_memarg(body, &mut pos, 1)?;
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.pop_expect(addr_type, op_off)?;
-            }
-            0x3C => {
-                let _ = tc.read_memarg(body, &mut pos, 0)?;
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.pop_expect(addr_type, op_off)?;
-            }
-            0x3D => {
-                let _ = tc.read_memarg(body, &mut pos, 1)?;
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.pop_expect(addr_type, op_off)?;
-            }
-            0x3E => {
-                let _ = tc.read_memarg(body, &mut pos, 2)?;
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.pop_expect(addr_type, op_off)?;
-            }
+            0x36 => tc.check_store(body, &mut pos, 2, addr_type, ValType::I32, op_off)?,
+            0x37 => tc.check_store(body, &mut pos, 3, addr_type, ValType::I64, op_off)?,
+            0x38 => tc.check_store(body, &mut pos, 2, addr_type, ValType::F32, op_off)?,
+            0x39 => tc.check_store(body, &mut pos, 3, addr_type, ValType::F64, op_off)?,
+            0x3A => tc.check_store(body, &mut pos, 0, addr_type, ValType::I32, op_off)?,
+            0x3B => tc.check_store(body, &mut pos, 1, addr_type, ValType::I32, op_off)?,
+            0x3C => tc.check_store(body, &mut pos, 0, addr_type, ValType::I64, op_off)?,
+            0x3D => tc.check_store(body, &mut pos, 1, addr_type, ValType::I64, op_off)?,
+            0x3E => tc.check_store(body, &mut pos, 2, addr_type, ValType::I64, op_off)?,
             0x3F => {
                 let mem_idx = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
                 let mem_addr = module.addr_val_type(mem_idx).ok_or_else(|| {
@@ -1811,161 +1799,40 @@ fn validate_function_body<'a>(
                 pos += 8;
                 tc.push_val(ValType::F64);
             }
-            0x45 => {
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.push_val(ValType::I32);
+            0x45 | 0x67..=0x69 | 0xC0 | 0xC1 => {
+                tc.check_unop(ValType::I32, ValType::I32, op_off)?
             }
-            0x46..=0x4F => {
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.push_val(ValType::I32);
+            0x46..=0x4F | 0x6A..=0x78 => {
+                tc.check_binop(ValType::I32, ValType::I32, ValType::I32, op_off)?
             }
-            0x50 => {
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0x51..=0x5A => {
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0x5B..=0x60 => {
-                tc.pop_expect(ValType::F32, op_off)?;
-                tc.pop_expect(ValType::F32, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0x61..=0x66 => {
-                tc.pop_expect(ValType::F64, op_off)?;
-                tc.pop_expect(ValType::F64, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0x67..=0x69 => {
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0x6A..=0x78 => {
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0x79..=0x7B => {
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.push_val(ValType::I64);
-            }
-            0x7C..=0x8A => {
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.push_val(ValType::I64);
-            }
-            0x8B..=0x91 => {
-                tc.pop_expect(ValType::F32, op_off)?;
-                tc.push_val(ValType::F32);
-            }
-            0x92..=0x98 => {
-                tc.pop_expect(ValType::F32, op_off)?;
-                tc.pop_expect(ValType::F32, op_off)?;
-                tc.push_val(ValType::F32);
-            }
-            0x99..=0x9F => {
-                tc.pop_expect(ValType::F64, op_off)?;
-                tc.push_val(ValType::F64);
-            }
-            0xA0..=0xA6 => {
-                tc.pop_expect(ValType::F64, op_off)?;
-                tc.pop_expect(ValType::F64, op_off)?;
-                tc.push_val(ValType::F64);
-            }
-            0xA7 => {
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0xA8 | 0xA9 => {
-                tc.pop_expect(ValType::F32, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0xAA | 0xAB => {
-                tc.pop_expect(ValType::F64, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0xAC | 0xAD => {
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.push_val(ValType::I64);
-            }
-            0xAE | 0xAF => {
-                tc.pop_expect(ValType::F32, op_off)?;
-                tc.push_val(ValType::I64);
-            }
-            0xB0 | 0xB1 => {
-                tc.pop_expect(ValType::F64, op_off)?;
-                tc.push_val(ValType::I64);
-            }
-            0xB2 | 0xB3 => {
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.push_val(ValType::F32);
-            }
-            0xB4 | 0xB5 => {
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.push_val(ValType::F32);
-            }
-            0xB6 => {
-                tc.pop_expect(ValType::F64, op_off)?;
-                tc.push_val(ValType::F32);
-            }
-            0xB7 | 0xB8 => {
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.push_val(ValType::F64);
-            }
-            0xB9 | 0xBA => {
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.push_val(ValType::F64);
-            }
-            0xBB => {
-                tc.pop_expect(ValType::F32, op_off)?;
-                tc.push_val(ValType::F64);
-            }
-            0xBC => {
-                tc.pop_expect(ValType::F32, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0xBD => {
-                tc.pop_expect(ValType::F64, op_off)?;
-                tc.push_val(ValType::I64);
-            }
-            0xBE => {
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.push_val(ValType::F32);
-            }
-            0xBF => {
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.push_val(ValType::F64);
-            }
-            0xC0 | 0xC1 => {
-                tc.pop_expect(ValType::I32, op_off)?;
-                tc.push_val(ValType::I32);
-            }
-            0xC2..=0xC4 => {
-                tc.pop_expect(ValType::I64, op_off)?;
-                tc.push_val(ValType::I64);
-            }
+            0x50 | 0xA7 => tc.check_unop(ValType::I64, ValType::I32, op_off)?,
+            0x51..=0x5A => tc.check_binop(ValType::I64, ValType::I64, ValType::I32, op_off)?,
+            0x5B..=0x60 => tc.check_binop(ValType::F32, ValType::F32, ValType::I32, op_off)?,
+            0x61..=0x66 => tc.check_binop(ValType::F64, ValType::F64, ValType::I32, op_off)?,
+            0x79..=0x7B | 0xC2..=0xC4 => tc.check_unop(ValType::I64, ValType::I64, op_off)?,
+            0x7C..=0x8A => tc.check_binop(ValType::I64, ValType::I64, ValType::I64, op_off)?,
+            0x8B..=0x91 => tc.check_unop(ValType::F32, ValType::F32, op_off)?,
+            0x92..=0x98 => tc.check_binop(ValType::F32, ValType::F32, ValType::F32, op_off)?,
+            0x99..=0x9F => tc.check_unop(ValType::F64, ValType::F64, op_off)?,
+            0xA0..=0xA6 => tc.check_binop(ValType::F64, ValType::F64, ValType::F64, op_off)?,
+            0xA8 | 0xA9 | 0xBC => tc.check_unop(ValType::F32, ValType::I32, op_off)?,
+            0xAA | 0xAB => tc.check_unop(ValType::F64, ValType::I32, op_off)?,
+            0xAC | 0xAD => tc.check_unop(ValType::I32, ValType::I64, op_off)?,
+            0xAE | 0xAF => tc.check_unop(ValType::F32, ValType::I64, op_off)?,
+            0xB0 | 0xB1 | 0xBD => tc.check_unop(ValType::F64, ValType::I64, op_off)?,
+            0xB2 | 0xB3 | 0xBE => tc.check_unop(ValType::I32, ValType::F32, op_off)?,
+            0xB4 | 0xB5 => tc.check_unop(ValType::I64, ValType::F32, op_off)?,
+            0xB6 => tc.check_unop(ValType::F64, ValType::F32, op_off)?,
+            0xB7 | 0xB8 => tc.check_unop(ValType::I32, ValType::F64, op_off)?,
+            0xB9 | 0xBA | 0xBF => tc.check_unop(ValType::I64, ValType::F64, op_off)?,
+            0xBB => tc.check_unop(ValType::F32, ValType::F64, op_off)?,
             0xFC => {
                 let sub = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
                 match sub {
-                    0 | 1 => {
-                        tc.pop_expect(ValType::F32, op_off)?;
-                        tc.push_val(ValType::I32);
-                    }
-                    2 | 3 => {
-                        tc.pop_expect(ValType::F64, op_off)?;
-                        tc.push_val(ValType::I32);
-                    }
-                    4 | 5 => {
-                        tc.pop_expect(ValType::F32, op_off)?;
-                        tc.push_val(ValType::I64);
-                    }
-                    6 | 7 => {
-                        tc.pop_expect(ValType::F64, op_off)?;
-                        tc.push_val(ValType::I64);
-                    }
+                    0 | 1 => tc.check_unop(ValType::F32, ValType::I32, op_off)?,
+                    2 | 3 => tc.check_unop(ValType::F64, ValType::I32, op_off)?,
+                    4 | 5 => tc.check_unop(ValType::F32, ValType::I64, op_off)?,
+                    6 | 7 => tc.check_unop(ValType::F64, ValType::I64, op_off)?,
                     8 => {
                         let data_idx =
                             decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
@@ -2043,44 +1910,29 @@ fn validate_function_body<'a>(
                 match sub {
                     // v128.load / v128.load8x8_{s,u} / 16x4_{s,u} / 32x2_{s,u} / 8..64_splat / 32_zero / 64_zero
                     0x00 => {
-                        let _ = tc.read_memarg(body, &mut pos, 4)?;
-                        tc.pop_expect(tc.addr_type, op_off)?;
-                        tc.push_val(ValType::V128);
+                        tc.check_load(body, &mut pos, 4, tc.addr_type, ValType::V128, op_off)?
                     }
                     0x01..=0x06 | 0x0A | 0x5D => {
-                        let _ = tc.read_memarg(body, &mut pos, 3)?;
-                        tc.pop_expect(tc.addr_type, op_off)?;
-                        tc.push_val(ValType::V128);
+                        tc.check_load(body, &mut pos, 3, tc.addr_type, ValType::V128, op_off)?
                     }
                     0x07 => {
-                        let _ = tc.read_memarg(body, &mut pos, 0)?;
-                        tc.pop_expect(tc.addr_type, op_off)?;
-                        tc.push_val(ValType::V128);
+                        tc.check_load(body, &mut pos, 0, tc.addr_type, ValType::V128, op_off)?
                     }
                     0x08 => {
-                        let _ = tc.read_memarg(body, &mut pos, 1)?;
-                        tc.pop_expect(tc.addr_type, op_off)?;
-                        tc.push_val(ValType::V128);
+                        tc.check_load(body, &mut pos, 1, tc.addr_type, ValType::V128, op_off)?
                     }
                     0x09 | 0x5C => {
-                        let _ = tc.read_memarg(body, &mut pos, 2)?;
-                        tc.pop_expect(tc.addr_type, op_off)?;
-                        tc.push_val(ValType::V128);
+                        tc.check_load(body, &mut pos, 2, tc.addr_type, ValType::V128, op_off)?
                     }
                     // v128.store
                     0x0B => {
-                        let _ = tc.read_memarg(body, &mut pos, 4)?;
-                        tc.pop_expect(ValType::V128, op_off)?;
-                        tc.pop_expect(tc.addr_type, op_off)?;
+                        tc.check_store(body, &mut pos, 4, tc.addr_type, ValType::V128, op_off)?
                     }
-                    // v128.load{8,16,32,64}_lane
-                    0x54..=0x57 => {
-                        let (max_align, max_lane) = match sub {
-                            0x54 => (0u32, 16u8),
-                            0x55 => (1, 8),
-                            0x56 => (2, 4),
-                            _ => (3, 2),
-                        };
+                    // v128.{load,store}{8,16,32,64}_lane
+                    0x54..=0x5B => {
+                        let is_store = sub >= 0x58;
+                        let shift = sub - if is_store { 0x58 } else { 0x54 };
+                        let (max_align, max_lane) = (shift, 16u8 >> shift);
                         let _ = tc.read_memarg(body, &mut pos, max_align)?;
                         let lane = read_u8(body, &mut pos, base_off)?;
                         if lane >= max_lane {
@@ -2091,26 +1943,9 @@ fn validate_function_body<'a>(
                         }
                         tc.pop_expect(ValType::V128, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
-                        tc.push_val(ValType::V128);
-                    }
-                    // v128.store{8,16,32,64}_lane
-                    0x58..=0x5B => {
-                        let (max_align, max_lane) = match sub {
-                            0x58 => (0u32, 16u8),
-                            0x59 => (1, 8),
-                            0x5A => (2, 4),
-                            _ => (3, 2),
-                        };
-                        let _ = tc.read_memarg(body, &mut pos, max_align)?;
-                        let lane = read_u8(body, &mut pos, base_off)?;
-                        if lane >= max_lane {
-                            return Err(ValidationError::new(
-                                op_off,
-                                format!("SIMD lane index {lane} out of bounds (< {max_lane})"),
-                            ));
+                        if !is_store {
+                            tc.push_val(ValType::V128);
                         }
-                        tc.pop_expect(ValType::V128, op_off)?;
-                        tc.pop_expect(tc.addr_type, op_off)?;
                     }
                     // v128.const
                     0x0C => {
@@ -2141,28 +1976,12 @@ fn validate_function_body<'a>(
                         tc.push_val(ValType::V128);
                     }
                     // i8x16.swizzle
-                    0x0E => {
-                        tc.pop_expect(ValType::V128, op_off)?;
-                        tc.pop_expect(ValType::V128, op_off)?;
-                        tc.push_val(ValType::V128);
-                    }
+                    0x0E => tc.check_binop(ValType::V128, ValType::V128, ValType::V128, op_off)?,
                     // splats
-                    0x0F..=0x11 => {
-                        tc.pop_expect(ValType::I32, op_off)?;
-                        tc.push_val(ValType::V128);
-                    }
-                    0x12 => {
-                        tc.pop_expect(ValType::I64, op_off)?;
-                        tc.push_val(ValType::V128);
-                    }
-                    0x13 => {
-                        tc.pop_expect(ValType::F32, op_off)?;
-                        tc.push_val(ValType::V128);
-                    }
-                    0x14 => {
-                        tc.pop_expect(ValType::F64, op_off)?;
-                        tc.push_val(ValType::V128);
-                    }
+                    0x0F..=0x11 => tc.check_unop(ValType::I32, ValType::V128, op_off)?,
+                    0x12 => tc.check_unop(ValType::I64, ValType::V128, op_off)?,
+                    0x13 => tc.check_unop(ValType::F32, ValType::V128, op_off)?,
+                    0x14 => tc.check_unop(ValType::F64, ValType::V128, op_off)?,
                     // extract_lane / replace_lane
                     0x15..=0x22 => {
                         let (is_replace, lane_limit, scalar) = match sub {
@@ -2204,14 +2023,11 @@ fn validate_function_body<'a>(
                     }
                     // v128.any_true, all_true, bitmask -> (v128) -> i32
                     0x53 | 0x63 | 0x64 | 0x83 | 0x84 | 0xA3 | 0xA4 | 0xC3 | 0xC4 => {
-                        tc.pop_expect(ValType::V128, op_off)?;
-                        tc.push_val(ValType::I32);
+                        tc.check_unop(ValType::V128, ValType::I32, op_off)?;
                     }
                     // SIMD shifts: (v128, i32) -> v128
                     0x6B..=0x6D | 0x8B..=0x8D | 0xAB..=0xAD | 0xCB..=0xCD => {
-                        tc.pop_expect(ValType::I32, op_off)?;
-                        tc.pop_expect(ValType::V128, op_off)?;
-                        tc.push_val(ValType::V128);
+                        tc.check_binop(ValType::I32, ValType::V128, ValType::V128, op_off)?;
                     }
                     // Unary v128 -> v128
                     0x4D
