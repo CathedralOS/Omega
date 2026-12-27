@@ -139,77 +139,37 @@ pub(super) fn index_scoped_aliases(
             let stripped_relative = file.path.strip_prefix(&file.package_root).ok();
             if let Some(relative) = stripped_relative
                 && let Some(bundled) = BundledFile::from_core_relative_path(relative)
+                && source_map.source_is_selected(file.source_id)
+                && source_map.bundled_core_file(file.source_id) == Some(bundled)
             {
-                // Intentionally matches only the core files that register special-purpose source tags.
-                #[allow(clippy::wildcard_enum_match_arm)]
-                match bundled {
-                    hardware @ (BundledFile::CoreX86_64 | BundledFile::CoreAarch64)
-                        if source_map.source_is_selected(file.source_id)
-                            && source_map.bundled_core_file(file.source_id) == Some(hardware) =>
-                    {
-                        let module = symbols.ensure_source_module(file.source_id);
-                        symbols.local.cpu_feature_modules.push((module, hardware));
-                    }
-                    BundledFile::CoreReflect
-                        if file.dependency_scope == source_provenance::DependencyScope::Build
-                            && source_map.source_is_selected(file.source_id)
-                            && source_map.bundled_core_file(file.source_id)
-                                == Some(BundledFile::CoreReflect) =>
-                    {
-                        let module = symbols.ensure_source_module(file.source_id);
-                        symbols.local.build_reflection_modules.push(module);
-                    }
-                    BundledFile::CoreLayout
-                        if source_map.source_is_selected(file.source_id)
-                            && source_map.bundled_core_file(file.source_id)
-                                == Some(BundledFile::CoreLayout) =>
-                    {
-                        let module = symbols.ensure_source_module(file.source_id);
-                        symbols.local.layout_modules.push(module);
-                    }
-                    BundledFile::CoreCodeLayout
-                        if source_map.source_is_selected(file.source_id)
-                            && source_map.bundled_core_file(file.source_id)
-                                == Some(BundledFile::CoreCodeLayout) =>
-                    {
-                        let module = symbols.ensure_source_module(file.source_id);
-                        symbols.code_layout_modules.push(module);
-                    }
-                    BundledFile::CoreExternalBinding
-                        if source_map.source_is_selected(file.source_id)
-                            && source_map.bundled_core_file(file.source_id)
-                                == Some(BundledFile::CoreExternalBinding) =>
-                    {
-                        sink.side_table
-                            .external_binding_sources
-                            .push(file.source_id);
-                    }
-                    BundledFile::CoreProcessExit
-                        if source_map.source_is_selected(file.source_id)
-                            && source_map.bundled_core_file(file.source_id)
-                                == Some(BundledFile::CoreProcessExit) =>
-                    {
-                        sink.side_table.core_exit_sources.push(file.source_id);
-                    }
-                    BundledFile::CoreFloatOperations
-                        if source_map.source_is_selected(file.source_id)
-                            && source_map.bundled_core_file(file.source_id)
-                                == Some(BundledFile::CoreFloatOperations) =>
-                    {
-                        sink.side_table
-                            .core_float_operation_sources
-                            .push(file.source_id);
-                    }
-                    BundledFile::CoreProcessExitNative
-                        if source_map.source_is_selected(file.source_id)
-                            && source_map.bundled_core_file(file.source_id)
-                                == Some(BundledFile::CoreProcessExitNative) =>
-                    {
-                        sink.side_table
-                            .core_exit_primitive_sources
-                            .push(file.source_id);
-                    }
-                    _ => {}
+                if matches!(bundled, BundledFile::CoreX86_64 | BundledFile::CoreAarch64) {
+                    let module = symbols.ensure_source_module(file.source_id);
+                    symbols.local.cpu_feature_modules.push((module, bundled));
+                } else if bundled == BundledFile::CoreReflect
+                    && file.dependency_scope == source_provenance::DependencyScope::Build
+                {
+                    let module = symbols.ensure_source_module(file.source_id);
+                    symbols.local.build_reflection_modules.push(module);
+                } else if bundled == BundledFile::CoreLayout {
+                    let module = symbols.ensure_source_module(file.source_id);
+                    symbols.local.layout_modules.push(module);
+                } else if bundled == BundledFile::CoreCodeLayout {
+                    let module = symbols.ensure_source_module(file.source_id);
+                    symbols.code_layout_modules.push(module);
+                } else if bundled == BundledFile::CoreExternalBinding {
+                    sink.side_table
+                        .external_binding_sources
+                        .push(file.source_id);
+                } else if bundled == BundledFile::CoreProcessExit {
+                    sink.side_table.core_exit_sources.push(file.source_id);
+                } else if bundled == BundledFile::CoreFloatOperations {
+                    sink.side_table
+                        .core_float_operation_sources
+                        .push(file.source_id);
+                } else if bundled == BundledFile::CoreProcessExitNative {
+                    sink.side_table
+                        .core_exit_primitive_sources
+                        .push(file.source_id);
                 }
             }
             // Most files sit under an absolute package root and cannot be Build

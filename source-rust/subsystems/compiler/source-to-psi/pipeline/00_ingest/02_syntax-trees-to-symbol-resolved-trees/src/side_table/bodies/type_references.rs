@@ -234,9 +234,6 @@ pub(super) fn resolve_reference(
     if !handle.is_valid() {
         return None;
     }
-    if let Some(existing) = sink.type_symbol(handle) {
-        return Some(existing);
-    }
     // Iteratively unwrap linear type spines (`Slice`, `Reference`, `Generic` single-arg
     // wrappers) on a heap stack so deep valid types (e.g. 1,000-level `[[...u8...]]` or
     // `Wrap<Wrap<...>>`) never grow the Rust call stack while still failing closed at
@@ -245,7 +242,6 @@ pub(super) fn resolve_reference(
     let mut current_position = position;
     let mut returns_inner = true;
     let mut iterative_depth: u16 = 0;
-    let mut deferred_generic_args: Vec<(TypeReferenceHandle, u16)> = Vec::new();
     let mut top_resolved: Option<SymbolId> = None;
     let mut top_recorded = false;
     loop {
@@ -345,7 +341,6 @@ pub(super) fn resolve_reference(
             }
         }
     }
-    let _ = &mut deferred_generic_args;
     top_resolved
 }
 

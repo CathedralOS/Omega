@@ -1278,8 +1278,31 @@ impl SideTableSymbolIndex {
         final_namespace_mask: u32,
     ) -> QualifiedNameLookup {
         if let Some(name_id) = self.names.lookup_hashed(segment.as_bytes(), hash_low) {
+            if let Some(binding) = self.last_runtime
+                && binding.scope == scope
+                && binding.name_id == name_id
+                && binding.namespace == final_namespace_mask
+            {
+                return QualifiedNameLookup::Resolved {
+                    symbol: binding.symbol,
+                    call_route: None,
+                    public_only: false,
+                };
+            }
             if let Some(symbol) = self.lexical_candidate_by_id(scope, name_id, final_namespace_mask)
             {
+                if self.transient_active
+                    && self
+                        .record(symbol)
+                        .is_some_and(|record| record.kind.is_runtime_binding())
+                {
+                    self.last_runtime = Some(RuntimeLookup {
+                        scope,
+                        name_id,
+                        namespace: final_namespace_mask,
+                        symbol,
+                    });
+                }
                 return QualifiedNameLookup::Resolved {
                     symbol,
                     call_route: None,

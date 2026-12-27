@@ -157,22 +157,33 @@ pub(crate) fn resolve_all_bodies(
         }
     }
 
-    let item_handle_key = |handle: ItemHandle| -> u64 {
-        u64::from(handle.arena_index()) | (u64::from(handle.generation()) << 32)
-    };
-    let mut remaining_deferred: Vec<(ItemHandle, SymbolId)> = Vec::new();
-    let deferred_item_set: arena::FlatFnvMap<u64, ()> = if deferred_body_items.is_empty() {
-        arena::FlatFnvMap::new()
-    } else {
-        let mut set = arena::FlatFnvMap::with_capacity(deferred_body_items.len());
+    let mut remaining_deferred = Vec::with_capacity(deferred_body_items.len());
+    // Dense slots include the syntax page generation. Use one bit per
+    // slot and recycle the same storage for declaration liveness below.
+    let mut referenced = Vec::new();
+    if !deferred_body_items.is_empty() {
+        referenced.resize(
+            sink.dense_index.table_counts().item_count.div_ceil(64),
+            0u64,
+        );
         for &handle in deferred_body_items {
-            set.insert(item_handle_key(handle), ());
+            let Some(slot) = sink.dense_index.item_index(handle) else {
+                SideTableSymbolIndex::record_refusal(
+                    sink.side_table,
+                    ResolveRefusalKind::InvalidHandle,
+                    SourceSpan::default(),
+                    None,
+                    None,
+                );
+                return;
+            };
+            referenced[slot / 64] |= 1u64 << (slot % 64);
         }
-        set
-    };
+    }
     for &item_handle in root_items {
-        if !deferred_item_set.is_empty()
-            && deferred_item_set.contains_key(item_handle_key(item_handle))
+        if !referenced.is_empty()
+            && let Some(slot) = sink.dense_index.item_index(item_handle)
+            && referenced[slot / 64] & (1u64 << (slot % 64)) != 0
             && let Some(symbol) = sink.item_symbol(item_handle)
         {
             remaining_deferred.push((item_handle, symbol));
@@ -182,62 +193,64 @@ pub(crate) fn resolve_all_bodies(
         let module_scope = symbols.ensure_source_module(source_id);
         symbols.begin_body_scope();
         resolve_item_body(ast, sink, symbols, module_scope, item_handle);
-        symbols.reset_body_scope();
+        symbols.reset_body_scope(&mut sink.pending_expressions);
     }
+    // A symbol once referenced stays live. Mark declaration slots directly,
+    // ignoring transient IDs beyond the declaration range. Keep source order
+    // within each wave so newly resolved bodies cannot reorder diagnostics.
+    referenced.clear();
+    if !remaining_deferred.is_empty() {
+        referenced.resize((symbols.declaration_count() + 1).div_ceil(64), 0);
+    }
+    let mut woken = Vec::new();
     while !remaining_deferred.is_empty() {
-        let mut deferred_symbol_set: arena::FlatFnvMap<u32, ()> =
-            arena::FlatFnvMap::with_capacity(remaining_deferred.len());
-        for &(_, symbol) in &remaining_deferred {
-            deferred_symbol_set.insert(symbol.raw(), ());
-        }
-        let mut referenced_symbols: arena::FlatFnvMap<u32, ()> = arena::FlatFnvMap::new();
-        for &sym_raw in sink.side_table.expr_syms.as_slice() {
-            if sym_raw != 0 && deferred_symbol_set.contains_key(sym_raw) {
-                referenced_symbols.insert(sym_raw, ());
+        let mut mark = |raw: u32| {
+            if let Some(word) = referenced.get_mut(raw as usize / 64) {
+                *word |= 1u64 << (raw % 64);
             }
+        };
+        for &raw in sink.side_table.expr_syms.as_slice() {
+            mark(raw);
         }
         for &(_, selected) in &sink.side_table.selected_machines {
-            let sym_raw = selected.raw();
-            if deferred_symbol_set.contains_key(sym_raw) {
-                referenced_symbols.insert(sym_raw, ());
-            }
+            mark(selected.raw());
         }
         for entry in &sink.side_table.call_routes {
-            if let CallRouteKind::ParameterMember(target) = entry.route.kind
-                && deferred_symbol_set.contains_key(target.raw())
-            {
-                referenced_symbols.insert(target.raw(), ());
+            if let CallRouteKind::ParameterMember(target) = entry.route.kind {
+                mark(target.raw());
             }
         }
-        let mut woken = Vec::new();
-        for (index, &(item_handle, symbol)) in remaining_deferred.iter().enumerate() {
-            if referenced_symbols.contains_key(symbol.raw()) {
-                woken.push((index, item_handle));
+        remaining_deferred.retain(|&(item_handle, symbol)| {
+            let live = referenced[symbol.raw() as usize / 64] & (1u64 << (symbol.raw() % 64)) != 0;
+            if live {
+                woken.push(item_handle);
             }
-        }
+            !live
+        });
         if woken.is_empty() {
             break;
         }
-        for &(index, _) in woken.iter().rev() {
-            remaining_deferred.remove(index);
-        }
-        for &(_, item_handle) in &woken {
+        for item_handle in woken.drain(..) {
             let source_id = item_source_id(ast, ast.root_item(item_handle));
             let module_scope = symbols.ensure_source_module(source_id);
             symbols.begin_body_scope();
             resolve_item_body(ast, sink, symbols, module_scope, item_handle);
-            symbols.reset_body_scope();
+            symbols.reset_body_scope(&mut sink.pending_expressions);
         }
     }
     if !remaining_deferred.is_empty() {
-        let mut existing_deferred: arena::FlatFnvMap<u32, ()> = arena::FlatFnvMap::with_capacity(
-            sink.side_table.deferred_body_symbols.len() + remaining_deferred.len(),
-        );
+        // Remaining declarations have no reference bit. Reuse those bits
+        // for duplicate suppression when appending to an existing program.
         for &existing in &sink.side_table.deferred_body_symbols {
-            existing_deferred.insert(existing.raw(), ());
+            if let Some(word) = referenced.get_mut(existing.raw() as usize / 64) {
+                *word |= 1u64 << (existing.raw() % 64);
+            }
         }
         for (_, symbol) in remaining_deferred {
-            if existing_deferred.insert(symbol.raw(), ()).is_none() {
+            let word = &mut referenced[symbol.raw() as usize / 64];
+            let mask = 1u64 << (symbol.raw() % 64);
+            if *word & mask == 0 {
+                *word |= mask;
                 sink.side_table.deferred_body_symbols.push(symbol);
             }
         }
@@ -317,7 +330,7 @@ pub(crate) fn resolve_all_bodies(
             }
             MathematicalDefinitionBody::Assumption => {}
         }
-        symbols.reset_body_scope();
+        symbols.reset_body_scope(&mut sink.pending_expressions);
     }
 }
 
@@ -495,7 +508,7 @@ fn resolve_item_body_inner(
                     }
                 }
             }
-            let mut direct_field_names: Vec<u32> = Vec::new();
+            let mut field_names = std::mem::take(&mut symbols.pending_fields);
             let data_field_scope = symbols.insert_symbol(
                 SideTableSymbolKind::BlockScope,
                 Some(item_scope),
@@ -508,7 +521,7 @@ fn resolve_item_body_inner(
                 match member {
                     DataMember::Field(field) => {
                         let field_name_id = symbols.intern_identifier(ast, &field.name);
-                        direct_field_names.push(field_name_id);
+                        field_names.push(field_name_id);
                         if field.type_reference.is_valid() {
                             resolve_type_reference(
                                 ast,
@@ -606,7 +619,7 @@ fn resolve_item_body_inner(
                 false,
                 None,
             );
-            for field_name in direct_field_names {
+            for field_name in field_names.drain(..) {
                 symbols.insert_symbol(
                     SideTableSymbolKind::Parameter,
                     Some(fact_scope),
@@ -616,6 +629,7 @@ fn resolve_item_body_inner(
                     None,
                 );
             }
+            symbols.pending_fields = field_names;
             resolve_proof_facts(
                 ast,
                 sink,
@@ -729,9 +743,9 @@ fn resolve_item_body_inner(
                 let signature = ast.items.state_signature(sig_handle);
                 resolve_state_signature(ast, sink, symbols, item_scope, source_id, signature);
             }
-            let mut trait_field_names: Vec<u32> = Vec::new();
+            let mut field_names = std::mem::take(&mut symbols.pending_fields);
             for field in ast.items.trait_fields(trait_def.fields) {
-                trait_field_names.push(symbols.intern_identifier(ast, &field.name));
+                field_names.push(symbols.intern_identifier(ast, &field.name));
                 if field.type_reference.is_valid() {
                     resolve_type_reference(
                         ast,
@@ -763,7 +777,7 @@ fn resolve_item_body_inner(
                 false,
                 None,
             );
-            for field_name in trait_field_names {
+            for field_name in field_names.drain(..) {
                 symbols.insert_symbol(
                     SideTableSymbolKind::Parameter,
                     Some(fact_scope),
@@ -773,6 +787,7 @@ fn resolve_item_body_inner(
                     None,
                 );
             }
+            symbols.pending_fields = field_names;
             resolve_proof_facts(
                 ast,
                 sink,

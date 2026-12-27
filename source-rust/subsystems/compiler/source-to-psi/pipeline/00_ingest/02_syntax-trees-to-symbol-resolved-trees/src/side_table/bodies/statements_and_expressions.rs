@@ -497,55 +497,54 @@ pub(super) fn resolve_expression(
     handle: ExpressionHandle,
     in_call_callee_position: bool,
 ) -> Option<SymbolId> {
-    if !handle.is_valid() {
-        return None;
-    }
-    // Iteratively resolve `Binary` and `Unary` expression spines on a heap worklist
-    // so deep valid arithmetic/boolean chains (e.g. 250-1,000 levels) never grow the
-    // Rust call stack while deeper adversarial chains fail closed at `MAX_ITERATIVE_DEPTH`.
-    if matches!(
-        ast.expressions.expression(handle),
-        ExpressionNode::Binary(_) | ExpressionNode::Unary(_)
-    ) {
-        // A leaf can recurse through a call argument into another chain. Leave
-        // the enclosing chain's pending right operands below this frame.
-        let base = sink.pending_expressions.len();
-        sink.pending_expressions.push((handle, 0));
-        while sink.pending_expressions.len() > base {
-            let (current, depth) = sink.pending_expressions.pop().expect("nonempty frame");
-            if !current.is_valid() {
-                continue;
-            }
+    // Follow the left spine in registers. Only pending right operands need
+    // storage. Calls can nest another frame above this one's pending work.
+    let base = sink.pending_expressions.len();
+    let mut current = handle;
+    let mut depth = 0;
+    loop {
+        if current.is_valid() {
             if depth >= ResolveSink::MAX_ITERATIVE_DEPTH {
                 sink.record_depth_limit(ast.expressions.source_span(current));
-                continue;
-            }
-            if let ExpressionNode::Binary(binary) = ast.expressions.expression(current) {
-                sink.pending_expressions.push((binary.right, depth + 1));
-                sink.pending_expressions.push((binary.left, depth + 1));
-            } else if let ExpressionNode::Unary(unary) = ast.expressions.expression(current) {
-                sink.pending_expressions.push((unary.operand, depth + 1));
-            } else if sink.enter_depth(ast.expressions.source_span(current)) {
-                resolve_expression_inner(ast, sink, symbols, scope, source_id, current, false);
-                sink.leave_depth();
+            } else {
+                let node = ast.expressions.expression(current);
+                if let ExpressionNode::Binary(binary) = node {
+                    depth += 1;
+                    sink.pending_expressions.push((binary.right, depth));
+                    current = binary.left;
+                    continue;
+                } else if let ExpressionNode::Unary(unary) = node {
+                    depth += 1;
+                    current = unary.operand;
+                    continue;
+                } else if sink.recursion_depth >= ResolveSink::MAX_RESOLUTION_DEPTH {
+                    sink.record_depth_limit(ast.expressions.source_span(current));
+                } else {
+                    sink.recursion_depth += 1;
+                    let resolved = resolve_expression_inner(
+                        ast,
+                        sink,
+                        symbols,
+                        scope,
+                        source_id,
+                        (current, node),
+                        depth == 0 && in_call_callee_position,
+                    );
+                    sink.leave_depth();
+                    if depth == 0 {
+                        return resolved;
+                    }
+                }
             }
         }
-        return None;
+        if sink.pending_expressions.len() == base {
+            return None;
+        }
+        (current, depth) = sink
+            .pending_expressions
+            .pop()
+            .expect("pending right operand");
     }
-    if !sink.enter_depth(ast.expressions.source_span(handle)) {
-        return None;
-    }
-    let resolved = resolve_expression_inner(
-        ast,
-        sink,
-        symbols,
-        scope,
-        source_id,
-        handle,
-        in_call_callee_position,
-    );
-    sink.leave_depth();
-    resolved
 }
 
 fn resolve_expression_inner(
@@ -554,10 +553,10 @@ fn resolve_expression_inner(
     symbols: &mut SideTableSymbolIndex,
     scope: SymbolId,
     source_id: SourceId,
-    handle: ExpressionHandle,
+    (handle, node): (ExpressionHandle, &ExpressionNode),
     in_call_callee_position: bool,
 ) -> Option<SymbolId> {
-    match ast.expressions.expression(handle) {
+    match node {
         ExpressionNode::Name {
             members,
             application,
@@ -809,22 +808,8 @@ fn resolve_expression_inner(
             }
             None
         }
-        ExpressionNode::Binary(binary) => {
-            let mut rights = vec![binary.right];
-            let mut cursor = binary.left;
-            while let ExpressionNode::Binary(inner) = ast.expressions.expression(cursor) {
-                rights.push(inner.right);
-                cursor = inner.left;
-            }
-            resolve_expression(ast, sink, symbols, scope, source_id, cursor, false);
-            for right in rights.into_iter().rev() {
-                resolve_expression(ast, sink, symbols, scope, source_id, right, false);
-            }
-            None
-        }
-        ExpressionNode::Unary(unary) => {
-            resolve_expression(ast, sink, symbols, scope, source_id, unary.operand, false);
-            None
+        ExpressionNode::Binary(_) | ExpressionNode::Unary(_) => {
+            unreachable!("operator spines are consumed by resolve_expression")
         }
         ExpressionNode::Cast(cast_handle) => {
             let cast = ast.expressions.cast(*cast_handle);
@@ -1322,18 +1307,16 @@ fn resolve_call_expression(
         if let ExpressionNode::Name { members, .. } = ast.expressions.expression(call.receiver)
             && let Some(receiver_ident) = ast.expressions.identifier_path_members(*members).last()
         {
-            match (receiver_ident.as_str(ast), method_name) {
+            route.kind = match (receiver_ident.as_str(ast), method_name) {
                 ("root", "file" | "directory" | "package" | "source" | "sources") => {
-                    route.kind = CallRouteKind::RootPath;
+                    CallRouteKind::RootPath
                 }
-                ("root", "description" | "project" | "metadata") => {
-                    route.kind = CallRouteKind::RootDescription;
-                }
+                ("root", "description" | "project" | "metadata") => CallRouteKind::RootDescription,
                 ("product", "executable" | "library" | "test" | "artifact") => {
-                    route.kind = CallRouteKind::Product;
+                    CallRouteKind::Product
                 }
-                _ => {}
-            }
+                _ => CallRouteKind::Ordinary,
+            };
         }
     }
 

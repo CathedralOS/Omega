@@ -1338,4 +1338,42 @@ mod tests {
             "only the deferred machine handle in its own generation may be marked deferred"
         );
     }
+
+    #[test]
+    fn deferred_bodies_wake_transitively_and_leave_unreferenced_errors_deferred() {
+        use super::{
+            ResolveSink, ResolvedSyntaxProgram, SideTableSymbolIndex, bodies, declarations,
+        };
+        let source = "machine root() -> u64 { first() }
+                      machine first() -> u64 { second() }
+                      machine second() -> u64 { unknown }
+                      machine unused() -> u64 { also_unknown }";
+        let mut scratch = tokens::TokenScratch::default();
+        let tokens = source_lexer::lex_unit_reusing(source, &mut scratch).unwrap();
+        let source_id = SourceId(1);
+        let mut syntax = SyntaxTrees::new(source_id);
+        source_parser::parse_into(&mut syntax, source_id, &tokens).unwrap();
+        let mut program = ResolvedSyntaxProgram::from_syntax_trees(syntax);
+        let mut symbols =
+            SideTableSymbolIndex::with_table_counts(program.dense_index.table_counts());
+        let mut sink = ResolveSink {
+            dense_index: &program.dense_index,
+            side_table: &mut program.side_table,
+            member_types: None,
+            pending_expressions: Vec::new(),
+            recursion_depth: 0,
+            current_item: None,
+        };
+        let ast = &program.ast;
+        declarations::index_all_declarations(ast, &mut sink, &mut symbols, None);
+        let deferred = &ast.root_item_handles()[1..];
+        bodies::resolve_all_bodies(ast, &mut sink, &mut symbols, deferred);
+        assert_eq!(
+            sink.side_table.deferred_body_symbols,
+            [sink.item_symbol(deferred[2]).unwrap()]
+        );
+        let refusals = sink.side_table.refusals();
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0].kind, ResolveRefusalKind::UndeclaredIdentifier);
+    }
 }
