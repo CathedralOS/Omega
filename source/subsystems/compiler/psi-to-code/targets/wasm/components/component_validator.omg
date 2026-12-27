@@ -4336,6 +4336,211 @@ machine finish_spaces_section(
     }
 }
 
+const MAX_NESTED_COMPONENT_DEPTH: u64 = 8u64;
+
+data NestedComponentFrame [copy] {
+    cursor: u64;
+    end: u64;
+}
+
+// Returns true when a core Wasm module has a non-empty Import section (or fails
+// closed on unreadable/truncated headers or section framing).
+machine has_non_empty_core_import_section(
+    bytes: @[u8],
+    byte_length: u64
+) -> bool8 {
+    let outcome: bool8 = match (byte_length > bytes.length) || (byte_length < 8u64) {
+        true -> true,
+        false ->
+            match |vb|::validate_wasm_header(@bytes[0..byte_length]) != |vb|::VALIDATE_OK {
+                true -> true,
+                false -> scan_core_import_section(bytes, byte_length, 8u64, byte_length - 8u64)
+            }
+    };
+    outcome
+
+    machine scan_core_import_section(
+        buffer: @[u8],
+        end_limit: u64,
+        cursor: u64,
+        remaining_budget: u64
+    ) -> bool8
+        requires end_limit <= buffer.length && cursor <= end_limit
+        terminates by remaining_budget
+    {
+        let outcome: bool8 = match {
+            cursor >= end_limit -> false,
+            remaining_budget == 0u64 -> true,
+            _ -> {
+                let sec_id: u8 = buffer[cursor];
+                let len_res: U32ReadResult = read_u32_leb_bounded(buffer, cursor + 1u64, end_limit);
+                let payload_start: u64 = len_res.next_cursor;
+                let payload_len: u64 = len_res.value as u64;
+                let remaining_bytes: u64 = end_limit - payload_start;
+                match {
+                    len_res.status != COMP_VAL_OK -> true,
+                    payload_len > remaining_bytes -> true,
+                    _ -> {
+                        let slack: u64 = remaining_bytes - payload_len;
+                        let sec_end: u64 = end_limit - slack;
+                        match (sec_end <= cursor) || (sec_end > end_limit) || (payload_start > sec_end) {
+                            true -> true,
+                            false ->
+                                match sec_id == 2u8 {
+                                    true -> {
+                                        let count_res: U32ReadResult = read_u32_leb_bounded(buffer, payload_start, sec_end);
+                                        match {
+                                            count_res.status != COMP_VAL_OK -> true,
+                                            count_res.value > 0u32 -> true,
+                                            _ -> scan_core_import_section(buffer, end_limit, sec_end, remaining_budget - 1u64)
+                                        }
+                                    },
+                                    false -> scan_core_import_section(buffer, end_limit, sec_end, remaining_budget - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Validates a nested component section payload (`sec_id == 4u8`). An 8-byte
+// header-only component stays valid; larger payloads are validated iteratively
+// with an explicit bounded stack (`MAX_NESTED_COMPONENT_DEPTH`) checking inner
+// section framing (`0..=11`), custom UTF-8 names, and embedded core Wasm bodies.
+machine validate_nested_component_payload(
+    buffer: @[u8],
+    payload_start: u64,
+    payload_len: u64,
+    sec_end: u64
+) -> CursorResult
+    requires payload_start <= sec_end && sec_end <= buffer.length && payload_len == sec_end - payload_start
+{
+    let outcome: CursorResult = match (payload_len < 8u64) || (validate_component_header(@buffer[payload_start..sec_end], payload_len) != COMP_VAL_OK) {
+        true -> cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, payload_start),
+        false ->
+            match (sec_end - payload_start) <= 8u64 {
+                true -> cursor_result(COMP_VAL_OK, sec_end),
+                false -> {
+                    let body_start: u64 = payload_start + 8u64;
+                    let span_len: u64 = sec_end - body_start;
+                    let initial_budget: u64 = span_len + 1u64;
+                    mutable frames: [NestedComponentFrame; 8];
+                    nested_loop(buffer, sec_end, body_start, sec_end, 0u64, initial_budget, @mutable frames[..])
+                }
+            }
+    };
+    outcome
+
+    machine nested_loop(
+        buffer: @[u8],
+        outer_end: u64,
+        frame_cursor: u64,
+        frame_end: u64,
+        depth: u64,
+        remaining_budget: u64,
+        frames: @mutable [NestedComponentFrame]
+    ) -> CursorResult
+        requires outer_end <= buffer.length
+            && frame_end <= outer_end
+            && frame_cursor <= frame_end
+            && depth < MAX_NESTED_COMPONENT_DEPTH
+            && frames.length == MAX_NESTED_COMPONENT_DEPTH
+        terminates by remaining_budget
+    {
+        let outcome: CursorResult = match {
+            remaining_budget == 0u64 -> cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, frame_cursor),
+            frame_cursor >= frame_end ->
+                match depth == 0u64 {
+                    true -> cursor_result(COMP_VAL_OK, outer_end),
+                    false -> {
+                        let parent: NestedComponentFrame = frames[depth - 1u64];
+                        match (parent.cursor <= parent.end) && (parent.end <= outer_end) {
+                            true -> nested_loop(buffer, outer_end, parent.cursor, parent.end, depth - 1u64, remaining_budget - 1u64, frames),
+                            false -> cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, outer_end)
+                        }
+                    }
+                },
+            _ -> {
+                let inner_sec_id: u8 = buffer[frame_cursor];
+                let len_res: U32ReadResult = read_u32_leb_bounded(buffer, frame_cursor + 1u64, frame_end);
+                let inner_payload_start: u64 = len_res.next_cursor;
+                let inner_payload_len: u64 = len_res.value as u64;
+                let remaining_bytes: u64 = frame_end - inner_payload_start;
+                match {
+                    len_res.status != COMP_VAL_OK -> cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, frame_cursor),
+                    inner_payload_len > remaining_bytes -> cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, frame_cursor),
+                    _ -> {
+                        let slack: u64 = remaining_bytes - inner_payload_len;
+                        let inner_sec_end: u64 = frame_end - slack;
+                        match (inner_sec_end <= frame_cursor) || (inner_sec_end > frame_end) || (inner_payload_start > inner_sec_end) {
+                            true -> cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, frame_cursor),
+                            false ->
+                                match inner_sec_id {
+                                    0u8 -> {
+                                        let name_res: CursorResult = read_utf8_name_bounded(buffer, inner_payload_start, inner_sec_end);
+                                        match name_res.status != COMP_VAL_OK {
+                                            true -> cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, name_res.next_cursor),
+                                            false -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames)
+                                        }
+                                    },
+                                    1u8 -> {
+                                        let core_scan: |vb|::SectionScanResult = |vbody|::validate_core_wasm_sections_and_bodies(
+                                            @buffer[inner_payload_start..inner_sec_end],
+                                            inner_payload_len
+                                        );
+                                        match core_scan.status != |vb|::VALIDATE_OK {
+                                            true ->
+                                                cursor_result(COMP_VAL_ERR_INVALID_CORE_MODULE, checked_add_offset(inner_payload_start, core_scan.error_offset)),
+                                            false -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames)
+                                        }
+                                    },
+                                    4u8 ->
+                                        match (inner_sec_end >= 8u64) && (inner_payload_start <= inner_sec_end - 8u64) && (inner_payload_start <= 0xFFFFFFFFFFFFFFFFu64 - 8u64) {
+                                            false -> cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, inner_payload_start),
+                                            true -> {
+                                                let inner_body_start: u64 = inner_payload_start + 8u64;
+                                                match {
+                                                    validate_component_header(@buffer[inner_payload_start..inner_sec_end], inner_payload_len) != COMP_VAL_OK ->
+                                                        cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, inner_payload_start),
+                                                    depth + 1u64 >= MAX_NESTED_COMPONENT_DEPTH -> cursor_result(COMP_VAL_ERR_NESTING_LIMIT, inner_payload_start),
+                                                    _ -> {
+                                                        frames[depth] = NestedComponentFrame { cursor: inner_sec_end, end: frame_end };
+                                                        nested_loop(
+                                                            buffer,
+                                                            outer_end,
+                                                            inner_body_start,
+                                                            inner_sec_end,
+                                                            depth + 1u64,
+                                                            remaining_budget - 1u64,
+                                                            frames
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    2u8 -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames),
+                                    3u8 -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames),
+                                    5u8 -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames),
+                                    6u8 -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames),
+                                    7u8 -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames),
+                                    8u8 -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames),
+                                    9u8 -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames),
+                                    10u8 -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames),
+                                    11u8 -> nested_loop(buffer, outer_end, inner_sec_end, frame_end, depth, remaining_budget - 1u64, frames),
+                                    _ -> cursor_result(COMP_VAL_ERR_BAD_NESTED_COMPONENT, frame_cursor)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine validate_one_component_section(
     buffer: @[u8],
     sec_id: u8,
@@ -4373,8 +4578,16 @@ machine validate_one_component_section(
         },
         1u8 -> {
             let core_scan: |vb|::SectionScanResult = |vbody|::validate_core_wasm_sections_and_bodies(@buffer[payload_start..sec_end], payload_len);
-            match core_scan.status != |vb|::VALIDATE_OK {
+            let helper_import_rejected: bool8 = match (core_scan.status == |vb|::VALIDATE_OK) && require_exact && (allowed_spans.length == 0u64) {
                 true ->
+                    !is_component_helper_core_module(@buffer[payload_start..sec_end], payload_len) && has_non_empty_core_import_section(
+                        @buffer[payload_start..sec_end],
+                        payload_len
+                    ),
+                false -> false
+            };
+            match {
+                core_scan.status != |vb|::VALIDATE_OK ->
                     section_adv_err(
                         COMP_VAL_ERR_INVALID_CORE_MODULE,
                         checked_add_offset(payload_start, core_scan.error_offset),
@@ -4384,7 +4597,9 @@ machine validate_one_component_section(
                         seen_exports,
                         spaces
                     ),
-                false -> {
+                helper_import_rejected ->
+                    section_adv_err(COMP_VAL_ERR_INVALID_CORE_MODULE, payload_start, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
+                _ -> {
                     let inc_res: SpacesUpdateResult = increment_component_kind(COMP_KIND_CORE_MODULE, spaces);
                     match (inc_res.status != COMP_VAL_OK) || (core_module_sections == 0xFFFFFFFFu32) {
                         true ->
@@ -4403,10 +4618,9 @@ machine validate_one_component_section(
             finish_spaces_section(computed, sec_end, core_module_sections, custom_sections, seen_imports, seen_exports, spaces)
         },
         4u8 -> {
-            let inner_header_status: u8 = validate_component_header(@buffer[payload_start..sec_end], payload_len);
-            match inner_header_status != COMP_VAL_OK {
-                true ->
-                    section_adv_err(COMP_VAL_ERR_BAD_NESTED_COMPONENT, payload_start, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
+            let nested_res: CursorResult = validate_nested_component_payload(buffer, payload_start, payload_len, sec_end);
+            match nested_res.status != COMP_VAL_OK {
+                true -> section_adv_err(nested_res.status, nested_res.next_cursor, core_module_sections, custom_sections, seen_imports, seen_exports, spaces),
                 false -> {
                     let inc_res: SpacesUpdateResult = increment_component_kind(COMP_KIND_COMPONENT, spaces);
                     match inc_res.status != COMP_VAL_OK {
