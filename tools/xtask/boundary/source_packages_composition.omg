@@ -10,38 +10,44 @@ public const GRANT_DENIED: u64 = 2u64;
 
 machine psi_root(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source/subsystems/compiler/psi"
 }
 
 machine semantics_root(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source/subsystems/compiler/psi/semantics"
 }
 
 machine wire_root(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source/subsystems/compiler/psi/artifact/wire"
 }
 
 machine codec_root(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source/subsystems/compiler/psi/artifact/codec"
 }
 
 machine interpreter_root(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "source/subsystems/interpreter"
 }
 
 machine bool_to_grant(
     permitted: bool8
 ) -> u64
-    reaches none {
+    reaches none
+{
     transition permitted {
         true -> GRANT_PERMITTED,
         false -> GRANT_DENIED
@@ -52,27 +58,30 @@ machine check_children(
     root: @[u8],
     dependency: @[u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     bool_to_grant(!|byte_buffers|::slice_equal(dependency, root) && |runtime|::under(dependency, root))
 }
 
 machine is_interpreter_extra_package(
     dependency: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_buffers|::slice_equal(dependency, codec_root()) || |byte_buffers|::slice_equal(dependency, wire_root()) || |byte_buffers|::slice_equal(
         dependency,
         "source/subsystems/compiler/psi/artifact/declaration-encoding"
-    ) || |byte_buffers|::slice_equal(dependency, "source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire") || |byte_buffers|::slice_equal(
+    ) || |byte_buffers|::slice_equal(dependency, "source/subsystems/compiler/psi/artifact/wire/codecs/calls/call_operations") || |byte_buffers|::slice_equal(
         dependency,
-        "source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire"
-    )
+        "source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire"
+    ) || |byte_buffers|::slice_equal(dependency, "source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire")
 }
 
 machine is_own_tree_listed(
     owner: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_buffers|::slice_equal(owner, psi_root()) || |byte_buffers|::slice_equal(owner, semantics_root()) || |byte_buffers|::slice_equal(
         owner,
         "source/subsystems/compiler/psi/semantics/proofs"
@@ -82,7 +91,8 @@ machine is_own_tree_listed(
 machine is_verifier_owner(
     owner: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier") || |byte_buffers|::slice_equal(
         owner,
         "source/subsystems/compiler/psi/semantics/verifiers/ownership_and_sync_verifier"
@@ -92,7 +102,8 @@ machine is_verifier_owner(
 machine is_native_codec_owner(
     owner: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi-to-code") || |byte_buffers|::slice_equal(
         owner,
         "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline"
@@ -107,7 +118,8 @@ public machine permits(
     owner: @[u8],
     dependency: @[u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match is_own_tree_listed(owner) {
         true -> bool_to_grant(|runtime|::under(dependency, owner)),
         false ->

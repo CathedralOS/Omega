@@ -980,6 +980,19 @@ public data DescriptorRead [copy] {
     result_type: |places|::ScalarTypeWire;
 }
 
+public data GuestMachineAddr [copy] {
+    machine_id: u64;
+    address: u32;
+}
+
+public data GuestStorageAddr [copy] {
+    namespace: u64;
+    root_id: u64;
+    path: PathKey;
+    address: u32;
+    byte_len: u32;
+}
+
 public data InterpreterState [linear] {
     entry_result: EntryResult;
     prepared_record: PreparedRecord;
@@ -1132,6 +1145,16 @@ public data InterpreterState [linear] {
     released_count: u64;
     decomposed_count: u64;
 
+    // Per-instance synthetic guest address space for MachineAddress (150) and StorageAddress (123).
+    exposure_namespace: u64;
+    exposure_namespace_exhausted: bool8;
+    guest_machine_cursor: u32;
+    guest_storage_cursor: u32;
+    guest_machine_addrs: OptionalBuffer<GuestMachineAddr>;
+    guest_machine_addr_count: u64;
+    guest_storage_addrs: OptionalBuffer<GuestStorageAddr>;
+    guest_storage_addr_count: u64;
+
     // Reusable queue for pop_frame backing-root discovery.
     backing_roots: OptionalBuffer<u64>;
 
@@ -1242,6 +1265,12 @@ public machine create_interpreter_state(
                             tracked_path_count: 0u64,
                             released_count: 0u64,
                             decomposed_count: 0u64,
+                            exposure_namespace: 0u64,
+                            exposure_namespace_exhausted: false,
+                            guest_machine_cursor: 0x00008000u32,
+                            guest_storage_cursor: 0x10000000u32,
+                            guest_machine_addr_count: 0u64,
+                            guest_storage_addr_count: 0u64,
                             work: |meter|::WorkMeter { .. },
                             next_root_id: 0u64,
                             host_adapters: opt_empty::<HostAdapterSlot>(),
@@ -1285,7 +1314,9 @@ public machine create_interpreter_state(
                             cleanup_scalars: opt_empty::<|vals|::ScalarVal>(),
                             cleanup_places: opt_empty::<PlaceBinding>(),
                             cleanup_place_quals: opt_empty::<ArgumentQualifications>(),
-                            tracked_paths: opt_empty::<TrackedPathEntry>()
+                            tracked_paths: opt_empty::<TrackedPathEntry>(),
+                            guest_machine_addrs: opt_empty::<GuestMachineAddr>(),
+                            guest_storage_addrs: opt_empty::<GuestStorageAddr>()
                         }
                     }
                 }
@@ -1375,6 +1406,12 @@ public machine release_interpreter_state(
         tracked_path_count as _,
         released_count as _,
         decomposed_count as _,
+        exposure_namespace as _,
+        exposure_namespace_exhausted as _,
+        guest_machine_cursor as _,
+        guest_storage_cursor as _,
+        guest_machine_addr_count as _,
+        guest_storage_addr_count as _,
         work as _,
         next_root_id as _,
         host_adapters,
@@ -1418,8 +1455,12 @@ public machine release_interpreter_state(
         cleanup_scalars,
         cleanup_places,
         cleanup_place_quals,
-        tracked_paths
+        tracked_paths,
+        guest_machine_addrs,
+        guest_storage_addrs
     } = move vm;
+    opt_release::<GuestStorageAddr>(move guest_storage_addrs);
+    opt_release::<GuestMachineAddr>(move guest_machine_addrs);
     opt_release::<TrackedPathEntry>(move tracked_paths);
     opt_release::<ArgumentQualifications>(move cleanup_place_quals);
     opt_release::<PlaceBinding>(move cleanup_places);
@@ -1779,6 +1820,21 @@ public machine reset_run_buffers(
     vm.tracked_path_count = 0u64;
     vm.released_count = 0u64;
     vm.decomposed_count = 0u64;
+    match vm.exposure_namespace_exhausted || vm.exposure_namespace == MAX_U64 {
+        true -> {
+            vm.exposure_namespace = 0u64;
+            vm.exposure_namespace_exhausted = true;
+        },
+        false -> {
+            vm.exposure_namespace = vm.exposure_namespace + 1u64;
+        }
+    };
+    vm.guest_machine_cursor = 0x00008000u32;
+    vm.guest_storage_cursor = 0x10000000u32;
+    opt_clear::<GuestMachineAddr>(@mutable vm.guest_machine_addrs);
+    vm.guest_machine_addr_count = 0u64;
+    opt_clear::<GuestStorageAddr>(@mutable vm.guest_storage_addrs);
+    vm.guest_storage_addr_count = 0u64;
 }
 
 machine is_power_of_two(
@@ -8802,6 +8858,181 @@ public machine mark_projected_released(
             }
         }
     };
+    outcome
+}
+
+public const GUEST_MACHINE_BASE: u32 = 0x00008000u32;
+public const GUEST_MACHINE_LIMIT: u32 = 0x000fffffu32;
+public const GUEST_STORAGE_BASE: u32 = 0x10000000u32;
+public const GUEST_STORAGE_LIMIT: u32 = 0x3fffffffu32;
+
+machine align_up_16_u32(
+    value: u32
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match value > 0xfffffff0u32 {
+        true -> 0u32,
+        false -> (value + 15u32) & 0xfffffff0u32
+    };
+    outcome
+}
+
+machine find_guest_machine_addr_loop(
+    entries: @[GuestMachineAddr],
+    machine_id: u64,
+    index: u64,
+    limit: u64
+) -> u32
+    requires limit <= entries.length, index <= limit
+    terminates by limit - index
+    reaches none
+{
+    transition {
+        index >= limit -> 0u32,
+        entries[index].machine_id == machine_id -> entries[index].address,
+        _ -> find_guest_machine_addr_loop(entries, machine_id, index + 1u64, limit)
+    }
+}
+
+public machine alloc_guest_machine_address(
+    vm: @mutable InterpreterState,
+    machine_id: u64
+) -> u32
+    reaches |vmem|::OsPageMemory
+{
+    let count: u64 = vm.guest_machine_addr_count;
+    let outcome: u32 = match machine_id == 0u64 || vm.exposure_namespace == 0u64 {
+        true -> 0u32,
+        false -> {
+            let entries: @[GuestMachineAddr] = opt_as_slice::<GuestMachineAddr>(@vm.guest_machine_addrs);
+            match count <= entries.length {
+                false -> 0u32,
+                true -> {
+                    let existing: u32 = find_guest_machine_addr_loop(entries, machine_id, 0u64, count);
+                    match existing != 0u32 {
+                        true -> existing,
+                        false -> {
+                            let cursor: u32 = vm.guest_machine_cursor;
+                            match cursor == 0u32 || cursor > GUEST_MACHINE_LIMIT - 8u32 || count == MAX_U64 {
+                                true -> 0u32,
+                                false -> {
+                                    let next_count: u64 = count + 1u64;
+                                    match opt_ensure_len_zeroed_in_place::<GuestMachineAddr>(@mutable vm.guest_machine_addrs, next_count) {
+                                        false -> 0u32,
+                                        true -> {
+                                            match opt_set_at::<GuestMachineAddr>(
+                                                    @mutable vm.guest_machine_addrs,
+                                                    count,
+                                                    GuestMachineAddr { machine_id: machine_id, address: cursor }
+                                                ) {
+                                                false -> 0u32,
+                                                true -> {
+                                                    vm.guest_machine_cursor = cursor + 8u32;
+                                                    vm.guest_machine_addr_count = next_count;
+                                                    cursor
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_guest_storage_addr_loop(
+    entries: @[GuestStorageAddr],
+    namespace: u64,
+    root_id: u64,
+    path: @PathKey,
+    index: u64,
+    limit: u64
+) -> u32
+    requires limit <= entries.length, index <= limit
+    terminates by limit - index
+    reaches none
+{
+    let outcome: u32 = match index >= limit {
+        true -> 0u32,
+        false ->
+            match entries[index].namespace == namespace && entries[index].root_id == root_id && path_equal_ref(@entries[index].path, path) {
+                true -> entries[index].address,
+                false -> find_guest_storage_addr_loop(entries, namespace, root_id, path, index + 1u64, limit)
+            }
+    };
+    outcome
+}
+
+public machine alloc_guest_storage_address(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    byte_len: u32
+) -> u32
+    reaches |vmem|::OsPageMemory
+{
+    let count: u64 = vm.guest_storage_addr_count;
+    let namespace: u64 = vm.exposure_namespace;
+    let outcome: u32 = match root_id == 0u64 ||
+    namespace == 0u64 || !path_is_valid(@path) {
+        true -> 0u32, false -> {
+            let entries: @[GuestStorageAddr] = opt_as_slice::<GuestStorageAddr>(@vm.guest_storage_addrs);
+            match count <= entries.length {
+                false -> 0u32,
+                true -> {
+                    let existing: u32 = find_guest_storage_addr_loop(entries, namespace, root_id, @path, 0u64, count);
+                    match existing != 0u32 {
+                        true -> existing,
+                        false -> {
+                            let min_bytes: u32 = match byte_len < 16u32 {
+                                true -> 16u32,
+                                false -> byte_len
+                            };
+                            let advance: u32 = align_up_16_u32(min_bytes);
+                            let cursor: u32 = vm.guest_storage_cursor;
+                            match advance == 0u32 || cursor == 0u32 || cursor > GUEST_STORAGE_LIMIT || advance > GUEST_STORAGE_LIMIT - cursor
+                                    || count == MAX_U64 {
+                                true -> 0u32,
+                                false -> {
+                                    let next_count: u64 = count + 1u64;
+                                    match opt_ensure_len_zeroed_in_place::<GuestStorageAddr>(@mutable vm.guest_storage_addrs, next_count) {
+                                        false -> 0u32,
+                                        true -> {
+                                            match opt_set_at::<GuestStorageAddr>(
+                                                    @mutable vm.guest_storage_addrs,
+                                                    count,
+                                                    GuestStorageAddr {
+                                                        namespace: namespace,
+                                                        root_id: root_id,
+                                                        path: path,
+                                                        address: cursor,
+                                                        byte_len: byte_len
+                                                    }
+                                                ) {
+                                                false -> 0u32,
+                                                true -> {
+                                                    vm.guest_storage_cursor = cursor + advance;
+                                                    vm.guest_storage_addr_count = next_count;
+                                                    cursor
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ;
     outcome
 }
 
